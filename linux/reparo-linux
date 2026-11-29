@@ -9,10 +9,10 @@ umask 077
 # Interactive Esc cancellation is Windows-only: this POSIX runner does not own
 # a portable cooperative-cancel API for native package managers. No fake skip,
 # keyboard polling, or wrapper kill is substituted for installer completion.
-REPARO_LINUX_VERSION='1.4.4.13'
-REPARO_VERSION_QUOTE='I can bring you in warm, or I can bring you in cold.'
-REPARO_VERSION_SOURCE='The Mandalorian (2019), Season 1 Chapter 1, Din Djarin'
-REPARO_VERSION_ART='  [|T|]  DIN DJARIN'
+REPARO_LINUX_VERSION='1.4.4.14'
+REPARO_VERSION_QUOTE='It is possible to commit no mistakes and still lose.'
+REPARO_VERSION_SOURCE='Star Trek: The Next Generation, Peak Performance (1989), Jean-Luc Picard'
+REPARO_VERSION_ART='  (====)---|  USS ENTERPRISE-D'
 REPARO_INSTALLER_URL="${REPARO_INSTALLER_URL:-}"
 REPARO_RELEASE_URL="${REPARO_RELEASE_URL:-https://raw.githubusercontent.com/16thdoc/Reparo/main/deploy/reparo-release.json}"
 LATEST=0
