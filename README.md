@@ -1,5 +1,8 @@
 # Reparo
 
+Release **1.4.4.14** suppresses a stray .NET task result in Windows reporting.
+See [the release notes](docs/release-1.4.4.14.md).
+
 Release **1.4.4.13** adds automatic device/update reporting during installation,
 self-update and normal runs. No manual enrollment or Node dependency is required.
 Unknown facts stay unknown, and reporting failures preserve Reparo's outcome.

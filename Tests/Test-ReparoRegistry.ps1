@@ -216,6 +216,8 @@ try {
     } finally { $child.Dispose() }
     $childState = Get-Content -LiteralPath (Join-Path $inputData.state_root 'state.json') -Raw | ConvertFrom-Json
     Assert-Fixture (@($childState.queue).Count -eq 1 -and $childState.queue[0].facts.machine_name -eq 'FIXTURE-DEVICE') 'Actual child lost its synthetic receipt.'
+    $quietWorkerOutput = @(Invoke-ReparoRegistryProcess -StartInfo $start -Worker '# Quiet stdin fixture')
+    Assert-Fixture ($quietWorkerOutput.Count -eq 0) 'Registry worker leaked output onto the success stream.'
     # A hung child which never reads stdin must not bypass the total deadline.
     # Kill only the process tree created by this fixture, then verify its exit.
     $pidFile = Join-Path $testBase 'hung-child.pid'

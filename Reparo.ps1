@@ -172,7 +172,7 @@ function Initialize-ReparoHostModulePath {
 }
 Initialize-ReparoHostModulePath
 
-$script:ReparoVersion = '1.4.4.13'
+$script:ReparoVersion = '1.4.4.14'
 $script:ReparoSourcePath = $PSCommandPath
 $script:ReparoBoundParameters = $PSBoundParameters
 if ($SignOut) {
@@ -351,6 +351,7 @@ function Get-ReparoVersionFlavor {
     # On every runtime version bump, add a fresh Quote/Source pair here instead
     # of reusing the previous version's quote.
     $versionFlavors = @{
+        '1.4.4.14' = [pscustomobject]@{ Quote = 'It is possible to commit no mistakes and still lose.'; Source = 'Star Trek: The Next Generation, Peak Performance (1989), Jean-Luc Picard'; Art = '  (====)---|  USS ENTERPRISE-D' }
         '1.4.4.13' = [pscustomobject]@{ Quote = 'I can bring you in warm, or I can bring you in cold.'; Source = 'The Mandalorian (2019), Season 1 Chapter 1, Din Djarin'; Art = '  [|T|]  DIN DJARIN' }
         '1.4.4.12' = [pscustomobject]@{ Quote = 'Sorry about the mess.'; Source = 'Star Wars: A New Hope (1977), Han Solo'; Art = '  --[ DL-44 ]-->  HAN SOLO' }
         '1.4.4.11' = [pscustomobject]@{ Quote = 'Parting is such sweet sorrow.'; Source = 'Star Trek VI: The Undiscovered Country (1991), General Chang'; Art = '  <==[ KLINGON ]==>  CHANG' }
@@ -2258,7 +2259,7 @@ function Invoke-ReparoRegistryProcess {
         $process.StandardInput.AutoFlush = $true
         $write = $process.StandardInput.WriteAsync($Worker)
         if (-not $write.Wait([Math]::Max(1, $TimeoutMilliseconds - [int]$clock.ElapsedMilliseconds))) { throw 'Registry worker input deadline.' }
-        $write.GetAwaiter().GetResult()
+        [void]$write.GetAwaiter().GetResult()
         $process.StandardInput.Close()
         if (-not $process.WaitForExit([Math]::Max(1, $TimeoutMilliseconds - [int]$clock.ElapsedMilliseconds))) { throw 'Registry worker deadline.' }
     } finally {
