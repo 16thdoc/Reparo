@@ -8,6 +8,48 @@ foreach($name in @('ConvertTo-ReparoSafeFileName','ConvertTo-ReparoPowerShellLit
     $node=$ast.Find({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true)
     Invoke-Expression $node.Extent.Text
 }
+# Exercise the real deferred loop with a typed policy refusal and an unrelated error.
+& {
+    $guard = $ast.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Start-ReparoWingetWorker' }, $true)
+    Invoke-Expression $guard.Extent.Text
+    $loop = $ast.Find({ param($node) $node -is [Management.Automation.Language.ForEachStatementAst] -and $node.Variable.Extent.Text -eq '$deferredUpdate' }, $true)
+    if (-not $loop) { throw 'Deferred WinGet loop missing from source.' }
+    $run = [scriptblock]::Create($loop.Extent.Text)
+    $events = New-Object 'System.Collections.Generic.List[string]'
+    function Add-ReparoOutcome {
+        param($Backend, $Package, $Phase, $Outcome, $Reason)
+        [void]$events.Add("$($Package):$Outcome")
+    }
+    function Add-ReparoSummaryRecord {
+        param($Bucket, $Software, $CurrentVersion, $Version, $Method, $Reason, $PackageId, [switch]$OutcomeAlreadyRecorded)
+        if ($Software -eq 'PowerShell' -and -not $OutcomeAlreadyRecorded) { throw 'Known blocked result would create a duplicate outcome.' }
+        [void]$events.Add("$($Software):$Bucket")
+    }
+    function Write-ReparoLog { param($Message) }
+    function Invoke-ReparoDeferredWingetUpdate {
+        param($Id, $Source, $WaitForProcessId, $TimeoutSeconds)
+        if ($Id -eq 'Microsoft.PowerShell') { return Start-ReparoWingetWorker -Id $Id -Source $Source }
+        if ($Id -eq 'Broken.Fixture') { throw 'Unrelated fixture failure' }
+        return [pscustomobject]@{StatusPath = 'fixture.status.json'}
+    }
+    $WingetTimeoutSeconds = 1
+    $deferredWingetUpdates = @(
+        @{Id='Microsoft.PowerShell'; Source='winget'; Software='PowerShell'; CurrentVersion='7.6.10'; Version='7.7.0'; Method='winget'}
+        @{Id='Other.Fixture'; Source='winget'; Software='Other'; CurrentVersion='1'; Version='2'; Method='winget'}
+    )
+    & $run
+    if (($events -join ',') -ne 'Microsoft.PowerShell:blocked,PowerShell:Failed,Other:Skipped') {
+        throw "Wrong deferred outcomes or remaining queue abandoned: $($events -join ',')"
+    }
+    $deferredWingetUpdates = @(@{Id='Broken.Fixture'; Source='winget'})
+    try {
+        & $run
+        throw 'Unrelated failure was suppressed'
+    }
+    catch {
+        if ($_.Exception.Message -ne 'Unrelated fixture failure') { throw }
+    }
+}
 $script:ReparoVersion='1.4.4.8'
 $root=Join-Path ([IO.Path]::GetTempPath()) ('reparo-worker-receipts-'+[guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($root)
