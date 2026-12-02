@@ -866,7 +866,7 @@ For client endpoints, a public repo or Ninja-hosted script copy is usually clean
 | `-Preview` | Logs what would run without executing package manager commands. |
 | `-Update` | Runs the managed-client pass: `Winget`, `Winget(msstore)`, `Choco`, `PowerShell7`, and `WindowsUpdate`. |
 | `-FU` / `-FeatureUpdate` / `-11` / `-Win11` | Uses Microsoft's Windows 11 Installation Assistant to move Windows 10 or Windows 11 to the latest applicable Windows 11 feature release. Requires elevation. Automatic reboot is suppressed unless `-AllowReboot` is explicit. Use `-Preview -FU` first to inspect the signed-installer path and arguments without launching the upgrade goblin. |
-| `-7` / `-PowerShell7` | Runs only the machine-wide PowerShell 7 MSI section. It is intended to be launched from Windows PowerShell 5.1 and does not update the host process. |
+| `-7` / `-PowerShell7` | Installs or updates the latest stable PowerShell 7 for the machine, using its official MSI or verified ZIP package. Launch from elevated Windows PowerShell 5.1; running hosts are preserved. |
 | `-Winget` | Runs a winget-focused pass that attempts repair/registration if needed, logs discovery output, and then runs the winget sections. In preview mode, discovery still runs so you can refresh the visible upgrade list. |
 | `-WingetDiscover` | Repairs/refreshes winget if needed and runs only winget discovery commands. |
 | `-WG` | Windows only. Repairs/checks App Installer and winget without package upgrades, records `OK`, `USER`, `OLD`, or `FAIL` in `C:\ProgramData\Reparo\winget-health.json`, and when run through Ninja publishes `<Reparo version> \| WG:<status>` to its `Reparo` custom field. `OK` is healthy; `USER` requires an interactive user session rather than Ninja/SYSTEM; `OLD` means Windows 8.1, Server 2012 R2, or an older build where current App Installer/WinGet is unsupported; `FAIL` needs investigation. |
@@ -1062,13 +1062,49 @@ These commands return promptly with the unsupported/unverified receipt, regardle
 
 ### PowerShell 7
 
-The `PowerShell7` section installs or updates Microsoft's machine-wide
-MSI at `C:\Program Files\PowerShell\7\pwsh.exe`. The stable path is suitable for
-OpenSSH Server, scheduled tasks, and other machine-level automation. Reparo
-queries the latest stable GitHub release and skips installation only when the
-executable version and Windows Installer registration confirm that the machine-wide
-MSI is already current. HTTPS release provenance, version checks, MSI registration,
-and embedded-payload SHA-256 verification remain in place.
+The `PowerShell7` section installs or updates the **latest stable PowerShell 7**
+for the machine. It queries the official PowerShell GitHub latest-release endpoint,
+requires a published stable `v7.x.y` tag, and selects an exact package for the
+machine's x64 or ARM64 architecture. It does not pin the machine to an older LTS
+release when the latest release changes package format.
+
+- **MSI available:** use the official MSI and its existing machine installation
+  path, normally `C:\Program Files\PowerShell\7\pwsh.exe`. Verify Microsoft's
+  Authenticode signature before invoking Windows Installer, then check the
+  executable and MSI registration.
+- **MSI absent:** use the official ZIP, as required by PowerShell 7.7's published
+  Windows assets. Require its GitHub-provided SHA-256 digest, verify the archive
+  and Microsoft-signed executable, and install it into a Reparo-managed version
+  directory under `C:\Program Files\PowerShell\Reparo\<version>-<architecture>`.
+  The existing MSI installation remains available.
+
+Microsoft [stopped publishing MSI packages for PowerShell 7.7 and newer](https://devblogs.microsoft.com/powershell/powershell-msi-deprecation/).
+An available but invalid MSI is an error; it does not trigger a ZIP fallback.
+Missing packages, noncanonical download URLs, or a ZIP without a valid official
+digest also fail before activation. The machine update path does not substitute
+an MSIX per-user installation or silently choose an older PowerShell release.
+
+The managed ZIP installation persists the machine PATH. Reparo's own resolver
+prefers the verified managed installation unless the legacy machine installation
+is newer. Processes need a refreshed environment to use the changed PATH; a new
+tab in an already-running terminal can still inherit the old environment.
+Existing PowerShell processes keep running.
+
+Existing explicit executable paths, including OpenSSH `DefaultShell` and
+scheduled-task actions pointing to the legacy MSI path, keep their configured
+target. Reparo does not migrate those integrations or copy `$PSHOME`-scoped
+all-users profiles and configuration into the managed directory. Existing
+per-user profile paths remain unchanged. Reparo services this ZIP installation
+through future `-7` runs; it does not register the ZIP with Windows Installer or
+Microsoft Update.
+
+For the MSI path, Reparo skips an installation when its executable and newest
+registration match and are at the selected version or newer. Three-part release
+versions and four-part MSI versions ending in zero compare equally. Newer or
+unreadable installation evidence that cannot establish a matching installation
+is preserved with an actionable failure; older installations remain repairable.
+The managed ZIP path also verifies its installed payload before activation and
+preserves existing installations rather than performing an automatic downgrade.
 
 The section is included in `-Update` but deliberately excluded from `-Force`, so
 an unattended full pass cannot update the PowerShell host beneath itself. Run it
@@ -1087,8 +1123,12 @@ reparo -Force -VersionLock winget:Microsoft.PowerShell=7.5.2
 
 When that lock is active, Reparo skips the dedicated `PowerShell7` section.
 The general winget pass also excludes `Microsoft.PowerShell` whenever this
-dedicated section is selected, preventing an MSIX/MSI installer-technology
-knife fight.
+dedicated section is selected, so two package installation paths do not update
+PowerShell during the same pass.
+
+The native Linux runner rejects `-7`, `-PowerShell7`, and `-PowerShell7Only` as
+Windows-only before creating maintenance state. Its package-manager updates
+continue to use their existing native paths.
 
 ### WSL apt
 

@@ -61,6 +61,21 @@ jobs:
             Write-Error $_
             exit 1
           }
+      - name: PowerShell stable release selection and signature regression
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          .\Tests\Test-ReparoPowerShell7Release.ps1
+          .\Tests\Test-ReparoPowerShell7Resolver.ps1
+          .\Tests\Test-ReparoPowerShell7Zip.ps1
+          .\Tests\Test-ReparoPowerShell7MsiSignature.ps1
+      - name: PowerShell stable release selection PowerShell 7 boundary
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          .\Tests\Test-ReparoPowerShell7Release.ps1
+          .\Tests\Test-ReparoPowerShell7Resolver.ps1
+          .\Tests\Test-ReparoPowerShell7Zip.ps1
       - name: Release parity, manifest and offline installer regression
         shell: powershell
         run: |

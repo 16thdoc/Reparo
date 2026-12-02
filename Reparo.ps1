@@ -172,7 +172,7 @@ function Initialize-ReparoHostModulePath {
 }
 Initialize-ReparoHostModulePath
 
-$script:ReparoVersion = '1.4.4.14'
+$script:ReparoVersion = '1.4.4.15'
 $script:ReparoSourcePath = $PSCommandPath
 $script:ReparoBoundParameters = $PSBoundParameters
 if ($SignOut) {
@@ -351,6 +351,7 @@ function Get-ReparoVersionFlavor {
     # On every runtime version bump, add a fresh Quote/Source pair here instead
     # of reusing the previous version's quote.
     $versionFlavors = @{
+        '1.4.4.15' = [pscustomobject]@{ Quote = 'The right package is half the repair.'; Source = 'Reparo maintenance log'; Art = '  [ ZIP ] -> [ STABLE ]' }
         '1.4.4.14' = [pscustomobject]@{ Quote = 'It is possible to commit no mistakes and still lose.'; Source = 'Star Trek: The Next Generation, Peak Performance (1989), Jean-Luc Picard'; Art = '  (====)---|  USS ENTERPRISE-D' }
         '1.4.4.13' = [pscustomobject]@{ Quote = 'I can bring you in warm, or I can bring you in cold.'; Source = 'The Mandalorian (2019), Season 1 Chapter 1, Din Djarin'; Art = '  [|T|]  DIN DJARIN' }
         '1.4.4.12' = [pscustomobject]@{ Quote = 'Sorry about the mess.'; Source = 'Star Wars: A New Hope (1977), Han Solo'; Art = '  --[ DL-44 ]-->  HAN SOLO' }
@@ -809,7 +810,7 @@ Modes:
                        Assistant automation is unverified on Windows 10 and Windows 11.
                        Use Settings > Windows Update for an offered Download & install action.
                        Excluded from -Force and -Update; no staging or reboot is attempted.
-   -7,-PowerShell7      Run only the machine-wide PowerShell 7 MSI section. This is safe
+   -7,-PowerShell7      Update machine-wide PowerShell 7 to the latest stable release. This is safe
                         to invoke from Windows PowerShell 5.1; Reparo does not replace its host.
   -7Zip,-7z             Install 7-Zip through winget when missing, or update it when present.
   -Winget              Run a winget-focused pass. Reparo attempts to repair/register App Installer,
@@ -5023,9 +5024,472 @@ Log: $script:ReparoLogPath
     }
 }
 
+function Get-ReparoPowerShell7Target {
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][ValidateSet('x64', 'arm64')][string]$Architecture)
+
+    $Architecture = $Architecture.ToLowerInvariant()
+    $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/PowerShell/PowerShell/releases/latest' -Headers @{ 'User-Agent' = 'Reparo-PowerShell7' } -TimeoutSec 30 -ErrorAction Stop
+    $version = $null
+    $match = [regex]::Match([string]$release.tag_name, '^v(7\.\d+\.\d+)$')
+    if (-not $match.Success -or -not [version]::TryParse($match.Groups[1].Value, [ref]$version) -or $release.draft -ne $false -or $release.prerelease -ne $false) {
+        throw 'Official PowerShell latest-release metadata is not a published stable PowerShell 7 release.'
+    }
+    $versionText = $match.Groups[1].Value
+    $packageType = 'msi'
+    $assetName = 'PowerShell-{0}-win-{1}.msi' -f $versionText, $Architecture
+    $assets = @($release.assets | Where-Object { $_.name -ieq $assetName })
+    if ($assets.Count -eq 0) {
+        # PowerShell 7.7+ ships ZIP/MSIX, not MSI. ZIP preserves machine/SYSTEM
+        # availability without replacing the existing MSI-owned installation.
+        $packageType = 'zip'
+        $assetName = 'PowerShell-{0}-win-{1}.zip' -f $versionText, $Architecture
+        $assets = @($release.assets | Where-Object { $_.name -ieq $assetName })
+    }
+    $expectedUrl = 'https://github.com/PowerShell/PowerShell/releases/download/{0}/{1}' -f $release.tag_name, $assetName
+    if ($assets.Count -ne 1 -or $assets[0].name -cne $assetName -or $assets[0].browser_download_url -cne $expectedUrl) {
+        throw "Official latest stable PowerShell package is missing or invalid: $assetName. No older release was selected."
+    }
+    $sha256 = ''
+    if ($packageType -eq 'zip') {
+        $digest = if ($assets[0].PSObject.Properties['digest']) { [string]$assets[0].digest } else { '' }
+        $hashMatch = [regex]::Match($digest, '^sha256:([0-9a-fA-F]{64})$')
+        if (-not $hashMatch.Success) {
+            throw "Official SHA-256 metadata is missing or invalid for $assetName; refusing an unverified ZIP installation."
+        }
+        $sha256 = $hashMatch.Groups[1].Value.ToUpperInvariant()
+    }
+    return [pscustomobject]@{
+        Channel = 'Stable'; Version = $version; VersionText = $versionText
+        Architecture = $Architecture; Release = $release; Asset = $assets[0]
+        AssetName = $assetName; PackageType = $packageType; Sha256 = $sha256
+    }
+}
+
+function Get-ReparoPowerShell7MsiAction {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][version]$TargetVersion,
+        [AllowNull()][version]$CurrentVersion,
+        [version[]]$RegisteredVersions = @(),
+        [bool]$ExecutablePresent = $false
+    )
+
+    if ($ExecutablePresent -and $null -eq $CurrentVersion) {
+        throw 'The existing machine-wide PowerShell executable version could not be verified. It was left unchanged to avoid an unintended downgrade.'
+    }
+    # MSI commonly writes a fourth zero component; 7.6.10 and 7.6.10.0
+    # describe the same release, not a downgrade. Preserve nonzero revisions.
+    $normalizeVersion = {
+        param([version]$Value)
+        if ($null -ne $Value) {
+            [version]::new($Value.Major, $Value.Minor, [Math]::Max(0, $Value.Build), [Math]::Max(0, $Value.Revision))
+        }
+    }
+    $TargetVersion = & $normalizeVersion $TargetVersion
+    $CurrentVersion = & $normalizeVersion $CurrentVersion
+    $RegisteredVersions = @($RegisteredVersions | ForEach-Object { & $normalizeVersion $_ })
+    $newestRegistration = $RegisteredVersions | Sort-Object -Descending | Select-Object -First 1
+    if ($ExecutablePresent -and $CurrentVersion -ge $TargetVersion -and $CurrentVersion -eq $newestRegistration) {
+        return 'Current'
+    }
+    $newerRegistration = @($RegisteredVersions | Where-Object { $_ -gt $TargetVersion })
+    if (($CurrentVersion -and $CurrentVersion -gt $TargetVersion) -or $newerRegistration.Count -gt 0) {
+        throw "A newer machine-wide PowerShell executable or MSI registration was found, but a complete current installation could not be verified. It was left unchanged; refusing to downgrade to $TargetVersion."
+    }
+    return 'Install'
+}
+
+function Get-ReparoPowerShell7ManagedRoot {
+    param([string]$ManagedRoot)
+    if (-not $ManagedRoot) {
+        $programFilesRoot = if ($env:ProgramW6432) { $env:ProgramW6432 } else { $env:ProgramFiles }
+        $ManagedRoot = Join-Path $programFilesRoot 'PowerShell\Reparo'
+    }
+    if (-not [IO.Path]::IsPathRooted($ManagedRoot)) { throw 'PowerShell managed root must be absolute.' }
+    $fullRoot = [IO.Path]::GetFullPath($ManagedRoot)
+    if ($fullRoot.TrimEnd('\','/') -eq ([IO.Path]::GetPathRoot($fullRoot)).TrimEnd('\','/')) { throw 'PowerShell managed root cannot be a volume root.' }
+    $root = $fullRoot.TrimEnd([IO.Path]::DirectorySeparatorChar)
+    Test-ReparoPowerShell7SafePath -Path $root
+    return $root
+}
+
+function Install-ReparoPowerShell7ManagedRoot {
+    param([string]$ManagedRoot)
+    $root = Get-ReparoPowerShell7ManagedRoot -ManagedRoot $ManagedRoot
+    $windowsPlatform = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
+    $parent = [IO.Path]::GetDirectoryName($root)
+    if ($windowsPlatform) {
+        [void][IO.Directory]::CreateDirectory($parent)
+        # A writable parent could replace a protected child. Validate existing
+        # ancestors without changing them; volume roots have separate ACL policy.
+        $ancestor = $parent
+        while ($ancestor -and $ancestor -ne [IO.Path]::GetPathRoot($ancestor)) {
+            Test-ReparoPowerShell7SafePath -Path $ancestor
+            Test-ReparoPowerShell7ManagedRootAccess -Path $ancestor
+            $ancestor = [IO.Path]::GetDirectoryName($ancestor)
+        }
+    }
+    if (Test-Path -LiteralPath $root) {
+        if (-not (Test-Path -LiteralPath $root -PathType Container)) { throw 'PowerShell managed root is not a directory.' }
+        Test-ReparoPowerShell7ManagedRootAccess -Path $root
+        return $root
+    }
+    if (-not $windowsPlatform) { [void][IO.Directory]::CreateDirectory($root); return $root }
+    $security = New-Object Security.AccessControl.DirectorySecurity
+    $security.SetAccessRuleProtection($true,$false)
+    $security.SetOwner((New-Object Security.Principal.SecurityIdentifier('S-1-5-32-544')))
+    $inherit = [Security.AccessControl.InheritanceFlags]'ContainerInherit,ObjectInherit'
+    $rights = [ordered]@{
+        'S-1-5-18'='FullControl'; 'S-1-5-32-544'='FullControl'; 'S-1-5-32-545'='ReadAndExecute'
+        # Child owners are not inherited. OWNER RIGHTS removes their implicit
+        # WRITE_DAC while elevated administrators retain the explicit full grant.
+        'S-1-3-4'='ReadPermissions'
+    }
+    foreach ($entry in $rights.GetEnumerator()) {
+        $sid = New-Object Security.Principal.SecurityIdentifier($entry.Key)
+        $rule = New-Object Security.AccessControl.FileSystemAccessRule($sid,([Security.AccessControl.FileSystemRights]$entry.Value),$inherit,([Security.AccessControl.PropagationFlags]::None),([Security.AccessControl.AccessControlType]::Allow))
+        $security.AddAccessRule($rule)
+    }
+    $directory = New-Object IO.DirectoryInfo($root)
+    if ([IO.DirectoryInfo].GetMethod('Create',[type[]]@([Security.AccessControl.DirectorySecurity]))) {
+        $directory.Create($security) # Windows PowerShell 5.1 / .NET Framework.
+    } else {
+        [IO.FileSystemAclExtensions]::Create($directory,$security) # PowerShell 7 / .NET.
+    }
+    Test-ReparoPowerShell7SafePath -Path $root
+    Test-ReparoPowerShell7ManagedRootAccess -Path $root
+    return $root
+}
+
+function Test-ReparoPowerShell7SafePath {
+    param([Parameter(Mandatory=$true)][string]$Path)
+    $itemPath = [IO.Path]::GetFullPath($Path)
+    while ($itemPath) {
+        if (Test-Path -LiteralPath $itemPath) {
+            if ((Get-Item -LiteralPath $itemPath -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                throw "PowerShell managed path contains a reparse point: $itemPath"
+            }
+        }
+        $parent = [IO.Path]::GetDirectoryName($itemPath)
+        if ($parent -eq $itemPath) { break }
+        $itemPath = $parent
+    }
+}
+
+function Test-ReparoPowerShell7ManagedRootAccess {
+    param([Parameter(Mandatory=$true)][string]$Path)
+    if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { return }
+    $writeMask = [Security.AccessControl.FileSystemRights]'Write,Delete,DeleteSubdirectoriesAndFiles,ChangePermissions,TakeOwnership'
+    $trustedSids = @('S-1-5-18','S-1-5-32-544','S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
+    $acl = Get-Acl -LiteralPath $Path -ErrorAction Stop
+    $ownerRestricted = $false
+    foreach ($rule in $acl.Access) {
+        if ($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) { continue }
+        $sid = $rule.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value
+        if ($sid -eq 'S-1-3-4') { $ownerRestricted = $true }
+        if ($rule.AccessControlType -eq 'Allow' -and ($rule.FileSystemRights -band $writeMask) -and $sid -notin $trustedSids) {
+            throw "PowerShell managed path allows writes outside Administrators/SYSTEM/TrustedInstaller: $Path ($sid)"
+        }
+    }
+    # An untrusted owner can otherwise rewrite a read-only DACL through its
+    # implicit WRITE_DAC right, even without an explicit writable access rule.
+    if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $trustedSids -and -not $ownerRestricted) {
+        throw "PowerShell managed path has an unrestricted untrusted owner: $Path"
+    }
+}
+
+function Get-ReparoPowerShell7Record {
+    param([Parameter(Mandatory=$true)][string]$Path)
+    Test-ReparoPowerShell7SafePath -Path $Path
+    Test-ReparoPowerShell7ManagedRootAccess -Path $Path
+    $record = [IO.File]::ReadAllText($Path) | ConvertFrom-Json -ErrorAction Stop
+    if ($record.schema -cne 'reparo-powershell/1' -or
+        [string]$record.Version -cnotmatch '^7\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' -or
+        [string]$record.Architecture -cnotmatch '^(x64|arm64)$' -or
+        [string]$record.Sha256 -notmatch '^[0-9a-fA-F]{64}$') { throw 'Invalid PowerShell managed package record.' }
+    $expectedUrl = 'https://github.com/PowerShell/PowerShell/releases/download/v{0}/PowerShell-{0}-win-{1}.zip' -f $record.Version,$record.Architecture
+    if ($record.Url -cne $expectedUrl) { throw 'PowerShell managed package record has an unexpected download URL.' }
+    return $record
+}
+
+function Get-ReparoPowerShell7ProductVersion {
+    param([Parameter(Mandatory=$true)][string]$Path)
+    $text = [Diagnostics.FileVersionInfo]::GetVersionInfo($Path).ProductVersion
+    if ($text -notmatch '^\s*(?<Version>[0-9]+\.[0-9]+\.[0-9]+)(?:\.0)?(?:\s+SHA:\s*[0-9a-fA-F]+|\+[0-9A-Za-z.-]+)?\s*$') {
+        throw "PowerShell executable has an unrecognized product version: $text"
+    }
+    return [version]$matches.Version
+}
+
+function Get-ReparoPowerShell7ProbeVersion {
+    param([Parameter(Mandatory=$true)][string]$Path)
+    $output = @(& $Path -NoProfile -NonInteractive -Command '$PSVersionTable.PSVersion.ToString()' 2>&1)
+    if ($LASTEXITCODE -ne 0 -or $output.Count -ne 1 -or [string]$output[0] -notmatch '^7\.[0-9]+\.[0-9]+$') {
+        throw 'PowerShell managed executable did not pass its startup/version probe.'
+    }
+    return [version]([string]$output[0])
+}
+
+function Test-ReparoPowerShell7RuntimeTree {
+    param([Parameter(Mandatory=$true)][string]$Directory)
+    $pending = New-Object 'System.Collections.Generic.Queue[string]'
+    $pending.Enqueue($Directory)
+    while ($pending.Count) {
+        $folder = $pending.Dequeue()
+        Test-ReparoPowerShell7SafePath -Path $folder
+        Test-ReparoPowerShell7ManagedRootAccess -Path $folder
+        foreach ($item in (Get-ChildItem -LiteralPath $folder -Force -ErrorAction Stop)) {
+            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "PowerShell managed runtime contains a reparse point: $($item.FullName)" }
+            Test-ReparoPowerShell7ManagedRootAccess -Path $item.FullName
+            if ($item.PSIsContainer) { $pending.Enqueue($item.FullName) }
+        }
+    }
+}
+
+function Get-ReparoManagedPowerShell7Path {
+    param([string]$ManagedRoot)
+    $root = Get-ReparoPowerShell7ManagedRoot -ManagedRoot $ManagedRoot
+    $currentPath = Join-Path $root 'current.json'
+    if (-not (Test-Path -LiteralPath $currentPath)) { return $null }
+    # Discovery must enforce the same parent trust as installation before an
+    # elevated caller uses a runtime beneath a replaceable directory.
+    $ancestor = [IO.Path]::GetDirectoryName($root)
+    while ($ancestor -and $ancestor -ne [IO.Path]::GetPathRoot($ancestor)) {
+        Test-ReparoPowerShell7ManagedRootAccess -Path $ancestor
+        $ancestor = [IO.Path]::GetDirectoryName($ancestor)
+    }
+    Test-ReparoPowerShell7ManagedRootAccess -Path $root
+    $record = Get-ReparoPowerShell7Record -Path $currentPath
+    $directory = Join-Path $root ('{0}-{1}' -f $record.Version,$record.Architecture)
+    $executable = Join-Path $directory 'pwsh.exe'
+    Test-ReparoPowerShell7SafePath -Path $executable
+    if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) { throw 'PowerShell managed executable is missing.' }
+    $owner = Get-ReparoPowerShell7Record -Path (Join-Path $directory 'reparo-package.json')
+    foreach ($name in @('Version','Architecture','Sha256','Url')) {
+        if ([string]$owner.$name -cne [string]$record.$name) { throw 'PowerShell active record does not match its owned package.' }
+    }
+    Test-ReparoPowerShell7RuntimeTree -Directory $directory
+    if ((Get-ReparoPowerShell7ProductVersion -Path $executable) -ne [version]$record.Version) { throw 'PowerShell managed executable version does not match its record.' }
+    return $executable
+}
+
+function Get-ReparoPowerShell7MachinePath {
+    $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Control\Session Manager\Environment',$false)
+    if (-not $key) { throw 'Machine environment registry key is unavailable.' }
+    try {
+        if ($key.GetValueNames() -notcontains 'Path') { return $null }
+        if ($key.GetValueKind('Path') -notin @([Microsoft.Win32.RegistryValueKind]::String,[Microsoft.Win32.RegistryValueKind]::ExpandString)) { throw 'Machine PATH registry type is unsupported.' }
+        return $key.GetValue('Path',$null,[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    } finally { $key.Dispose() }
+}
+function Set-ReparoPowerShell7MachinePath {
+    param([AllowNull()][object]$Value)
+    $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Control\Session Manager\Environment',$true)
+    if (-not $key) { throw 'Machine environment registry key is not writable.' }
+    try {
+        if ($null -eq $Value) { $key.DeleteValue('Path',$false); return }
+        $kind = if ($key.GetValueNames() -contains 'Path') { $key.GetValueKind('Path') } else { [Microsoft.Win32.RegistryValueKind]::ExpandString }
+        if ($kind -notin @([Microsoft.Win32.RegistryValueKind]::String,[Microsoft.Win32.RegistryValueKind]::ExpandString)) { throw 'Machine PATH registry type is unsupported.' }
+        $key.SetValue('Path',[string]$Value,$kind)
+    } finally { $key.Dispose() }
+}
+
+function Test-ReparoPowerShell7RecordBytes {
+    param([Parameter(Mandatory=$true)][string]$Path,[AllowNull()][byte[]]$Bytes)
+    Test-ReparoPowerShell7SafePath -Path $Path
+    if (-not [IO.File]::Exists($Path)) { return $null -eq $Bytes }
+    if ($null -eq $Bytes) { return $false }
+    return [Convert]::ToBase64String([IO.File]::ReadAllBytes($Path)) -ceq [Convert]::ToBase64String($Bytes)
+}
+
+function Set-ReparoPowerShell7Record {
+    param([Parameter(Mandatory=$true)][string]$Path,[AllowNull()][byte[]]$Bytes)
+    if ($null -eq $Bytes) { [IO.File]::Delete($Path); return }
+    $temporary = $Path + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
+    $backup = $temporary + '.bak'
+    try {
+        [IO.File]::WriteAllBytes($temporary,$Bytes)
+        if ([IO.File]::Exists($Path)) { [IO.File]::Replace($temporary,$Path,$backup) }
+        else { [IO.File]::Move($temporary,$Path) }
+    } finally {
+        if ([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) }
+        if ([IO.File]::Exists($backup)) { [IO.File]::Delete($backup) }
+    }
+}
+
+function Install-ReparoPowerShell7Archive {
+    param([Parameter(Mandatory=$true)][string]$Archive,[Parameter(Mandatory=$true)][string]$Destination)
+    Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction Stop
+    $archiveFile = [IO.Compression.ZipFile]::OpenRead($Archive)
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    try {
+        foreach ($entry in $archiveFile.Entries) {
+            $relative = $entry.FullName.Replace('\','/')
+            $segments = $relative.TrimEnd('/').Split('/')
+            if (-not $relative -or $relative.StartsWith('/') -or ($entry.ExternalAttributes -band 0x400) -or
+                (($entry.ExternalAttributes -shr 16) -band 0xF000) -eq 0xA000 -or
+                ($segments | Where-Object { $_ -in @('','.', '..') -or $_ -match '[<>:"|?*\x00-\x1f]' -or $_ -match '[ .]$' -or $_ -match '^(?i:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)' })) {
+                throw "Unsafe PowerShell archive entry: $($entry.FullName)"
+            }
+            if (-not $seen.Add($relative.TrimEnd('/'))) { throw 'PowerShell archive has duplicate or ambiguous paths.' }
+            $target = [IO.Path]::GetFullPath((Join-Path $Destination ($segments -join [IO.Path]::DirectorySeparatorChar)))
+            if (-not $target.StartsWith(([IO.Path]::GetFullPath($Destination) + [IO.Path]::DirectorySeparatorChar),[StringComparison]::OrdinalIgnoreCase)) { throw 'PowerShell archive entry escapes its staging directory.' }
+            if ($relative.EndsWith('/')) { [void][IO.Directory]::CreateDirectory($target); continue }
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))
+            $inputStream = $entry.Open(); $outputStream = $null
+            try { $outputStream = [IO.File]::Open($target,[IO.FileMode]::CreateNew); $inputStream.CopyTo($outputStream) }
+            finally { if ($outputStream) { $outputStream.Dispose() }; $inputStream.Dispose() }
+        }
+    } finally { $archiveFile.Dispose() }
+}
+
+function Test-ReparoPowerShell7ZipExecutable {
+    param([Parameter(Mandatory=$true)][string]$Path,[Parameter(Mandatory=$true)][version]$Version)
+    Test-ReparoPowerShell7SafePath -Path $Path
+    Test-ReparoPowerShell7RuntimeTree -Directory ([IO.Path]::GetDirectoryName($Path))
+    $signature = Get-AuthenticodeSignature -FilePath $Path -ErrorAction Stop
+    if ($signature.Status -ne 'Valid' -or -not $signature.SignerCertificate -or
+        $signature.SignerCertificate.Subject -notmatch '(^|,\s*)CN=Microsoft Corporation(,|$)') { throw 'PowerShell ZIP executable lacks a valid Microsoft Authenticode signature.' }
+    if ((Get-ReparoPowerShell7ProductVersion -Path $Path) -ne $Version -or
+        (Get-ReparoPowerShell7ProbeVersion -Path $Path) -ne $Version) { throw 'PowerShell ZIP executable version differs from the selected release.' }
+}
+
+function Install-ReparoPowerShell7Zip {
+    param([Parameter(Mandatory=$true)]$Target,[string]$ManagedRoot)
+    $versionText = [string]$Target.VersionText
+    if ($Target.PackageType -cne 'zip' -or $versionText -cnotmatch '^7\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' -or
+        [version]$Target.Version -ne [version]$versionText -or [string]$Target.Sha256 -notmatch '^[0-9a-fA-F]{64}$') { throw 'Invalid PowerShell ZIP target.' }
+    if ([string]$Target.AssetName -cnotmatch ('^PowerShell-' + [regex]::Escape($versionText) + '-win-(?<Architecture>x64|arm64)\.zip$')) { throw 'Unexpected PowerShell ZIP asset name.' }
+    $architecture = $matches.Architecture
+    $url = 'https://github.com/PowerShell/PowerShell/releases/download/v{0}/{1}' -f $versionText,$Target.AssetName
+    if ($Target.Asset.browser_download_url -cne $url) { throw 'Unexpected PowerShell ZIP download URL.' }
+    $root = Install-ReparoPowerShell7ManagedRoot -ManagedRoot $ManagedRoot
+    $lockHasher = [Security.Cryptography.SHA256]::Create()
+    try { $lockId = [BitConverter]::ToString($lockHasher.ComputeHash([Text.Encoding]::UTF8.GetBytes($root.ToLowerInvariant()))).Replace('-','') }
+    finally { $lockHasher.Dispose() }
+    $lockPrefix = if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { 'Global\' } else { '' }
+    $mutex = New-Object Threading.Mutex($false,($lockPrefix + 'Reparo.PowerShell7.' + $lockId)); $locked = $false; $stage = $null
+    try {
+        try { $locked = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $locked = $true }
+        if (-not $locked) { throw 'Another PowerShell managed installation is already active.' }
+        $currentPath = Join-Path $root 'current.json'
+        $oldExecutable = Get-ReparoManagedPowerShell7Path -ManagedRoot $root
+        $oldBytes = if ([IO.File]::Exists($currentPath)) { [IO.File]::ReadAllBytes($currentPath) } else { $null }
+        if ($oldExecutable) {
+            $oldRecord = Get-ReparoPowerShell7Record -Path $currentPath
+            if ($oldRecord.Architecture -cne $architecture) { throw 'Existing managed PowerShell architecture differs from the selected target.' }
+            if ([version]$oldRecord.Version -gt [version]$versionText) { Write-Host "Preserving newer managed PowerShell $($oldRecord.Version)."; return $oldExecutable }
+        }
+        $record = [ordered]@{ schema='reparo-powershell/1'; Version=$versionText; Architecture=$architecture; Sha256=([string]$Target.Sha256).ToUpperInvariant(); Url=$url }
+        $bytes = ([Text.UTF8Encoding]::new($false)).GetBytes(($record | ConvertTo-Json -Compress))
+        $finalDirectory = Join-Path $root ($versionText + '-' + $architecture)
+        $executable = Join-Path $finalDirectory 'pwsh.exe'
+        Test-ReparoPowerShell7SafePath -Path $finalDirectory
+        if (Test-Path -LiteralPath $finalDirectory) {
+            $owned = Get-ReparoPowerShell7Record -Path (Join-Path $finalDirectory 'reparo-package.json')
+            foreach ($name in @('Version','Architecture','Sha256','Url')) { if ([string]$owned.$name -cne [string]$record[$name]) { throw 'Refusing to overwrite an unfamiliar PowerShell version directory.' } }
+            Test-ReparoPowerShell7ZipExecutable -Path $executable -Version $Target.Version
+        } else {
+            $stage = Join-Path $root ('.stage-' + [guid]::NewGuid().ToString('N'))
+            [void][IO.Directory]::CreateDirectory($stage)
+            $archive = Join-Path $stage 'package.zip'; $unpacked = Join-Path $stage 'runtime'
+            Invoke-WebRequest -Uri $url -OutFile $archive -UseBasicParsing -ErrorAction Stop | Out-Null
+            if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -cne $record.Sha256) { throw 'PowerShell ZIP SHA-256 verification failed.' }
+            [void][IO.Directory]::CreateDirectory($unpacked)
+            Install-ReparoPowerShell7Archive -Archive $archive -Destination $unpacked
+            if (Test-Path -LiteralPath (Join-Path $unpacked 'reparo-package.json')) { throw 'PowerShell archive contains a reserved ownership record.' }
+            Test-ReparoPowerShell7ZipExecutable -Path (Join-Path $unpacked 'pwsh.exe') -Version $Target.Version
+            [IO.File]::WriteAllBytes((Join-Path $unpacked 'reparo-package.json'),$bytes)
+            [IO.Directory]::Move($unpacked,$finalDirectory)
+        }
+        $oldMachinePath = Get-ReparoPowerShell7MachinePath
+        $ownedPaths = @($finalDirectory)
+        if ($oldExecutable) { $ownedPaths += [IO.Path]::GetDirectoryName($oldExecutable) }
+        $remaining = if ([string]::IsNullOrEmpty($oldMachinePath)) { @() } else {
+            @(([string]$oldMachinePath).Split(';') | Where-Object { $_.Trim().Trim('"').TrimEnd('\','/') -notin $ownedPaths })
+        }
+        $newMachinePath = (@($finalDirectory) + $remaining) -join ';'
+        $recordAttempted=$false; $pathAttempted=$false
+        try {
+            if (-not (Test-ReparoPowerShell7RecordBytes -Path $currentPath -Bytes $oldBytes) -or
+                (Get-ReparoPowerShell7MachinePath) -cne $oldMachinePath) { throw 'PowerShell activation state changed concurrently; no activation attempted.' }
+            $recordAttempted=$true
+            Set-ReparoPowerShell7Record -Path $currentPath -Bytes $bytes
+            if ((Get-ReparoPowerShell7MachinePath) -cne $oldMachinePath) { throw 'Machine PATH changed before activation; refusing to overwrite unrelated changes.' }
+            $pathAttempted=$true
+            Set-ReparoPowerShell7MachinePath -Value $newMachinePath
+            if ((Get-ReparoPowerShell7MachinePath) -cne $newMachinePath) { throw 'PowerShell machine PATH persistence could not be verified.' }
+            if ((Get-ReparoManagedPowerShell7Path -ManagedRoot $root) -cne $executable) { throw 'PowerShell active record could not be verified.' }
+        } catch {
+            $activationFailure = $_
+            $rollbackErrors = @()
+            if ($recordAttempted) { try {
+                if (Test-ReparoPowerShell7RecordBytes -Path $currentPath -Bytes $bytes) { Set-ReparoPowerShell7Record -Path $currentPath -Bytes $oldBytes }
+                elseif (-not (Test-ReparoPowerShell7RecordBytes -Path $currentPath -Bytes $oldBytes)) { throw 'Active record changed concurrently; refusing to overwrite unrelated changes during rollback.' }
+                if (-not (Test-ReparoPowerShell7RecordBytes -Path $currentPath -Bytes $oldBytes)) { throw 'Active record rollback could not be verified.' }
+            } catch { $rollbackErrors += $_.Exception.Message } }
+            if ($pathAttempted) { try {
+                $observed = Get-ReparoPowerShell7MachinePath
+                if ($observed -ceq $newMachinePath) { Set-ReparoPowerShell7MachinePath -Value $oldMachinePath }
+                elseif ($observed -cne $oldMachinePath) { throw 'Machine PATH changed concurrently; refusing to overwrite unrelated changes during rollback.' }
+                if ((Get-ReparoPowerShell7MachinePath) -cne $oldMachinePath) { throw 'Machine PATH rollback could not be verified.' }
+            } catch { $rollbackErrors += $_.Exception.Message } }
+            if ($rollbackErrors.Count) { throw "PowerShell ZIP activation failed: $($activationFailure.Exception.Message). Rollback needs attention: $($rollbackErrors -join '; ')" }
+            throw $activationFailure
+        }
+        Write-Host "PowerShell $versionText is installed machine-wide in $finalDirectory. A refreshed process environment is required for PATH activation; existing sessions and explicit legacy MSI paths remain unchanged."
+        return $executable
+    } finally {
+        if ($stage -and [IO.Directory]::Exists($stage)) { Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue }
+        if ($locked) { $mutex.ReleaseMutex() }
+        $mutex.Dispose()
+    }
+}
+
+function Get-ReparoPowerShell7WorkerFunctions {
+    $names = @(
+        'Get-ReparoPowerShell7Target',
+        'Get-ReparoPowerShell7MsiAction',
+        'Get-ReparoPowerShell7ManagedRoot',
+        'Install-ReparoPowerShell7ManagedRoot',
+        'Test-ReparoPowerShell7SafePath',
+        'Test-ReparoPowerShell7ManagedRootAccess',
+        'Get-ReparoPowerShell7Record',
+        'Get-ReparoPowerShell7ProductVersion',
+        'Get-ReparoPowerShell7ProbeVersion',
+        'Test-ReparoPowerShell7RuntimeTree',
+        'Get-ReparoManagedPowerShell7Path',
+        'Get-ReparoPowerShell7MachinePath',
+        'Set-ReparoPowerShell7MachinePath',
+        'Test-ReparoPowerShell7RecordBytes',
+        'Set-ReparoPowerShell7Record',
+        'Install-ReparoPowerShell7Archive',
+        'Test-ReparoPowerShell7ZipExecutable',
+        'Install-ReparoPowerShell7Zip'
+    )
+    return (($names | ForEach-Object {
+        $body = (Get-Command -Name $_ -CommandType Function -ErrorAction Stop).ScriptBlock.ToString()
+        "function $_ {`n$body`n}"
+    }) -join "`n")
+}
+
 function Resolve-ReparoPowerShell7Path {
     $programFilesRoot = if ($env:ProgramW6432) { $env:ProgramW6432 } else { $env:ProgramFiles }
     $machinePwsh = Join-Path $programFilesRoot 'PowerShell\7\pwsh.exe'
+    $managedPwsh = Get-ReparoManagedPowerShell7Path
+    if ($managedPwsh) {
+        if (Test-Path -LiteralPath $machinePwsh -PathType Leaf) {
+            try {
+                if ((Get-ReparoPowerShell7ProductVersion -Path $machinePwsh) -gt (Get-ReparoPowerShell7ProductVersion -Path $managedPwsh)) {
+                    return $machinePwsh
+                }
+            } catch {
+                Write-ReparoLog ('[WARN] Legacy PowerShell version could not be compared; selecting the verified managed runtime: ' + $_.Exception.Message)
+            }
+        }
+        return $managedPwsh
+    }
     if (Test-Path -LiteralPath $machinePwsh -PathType Leaf) { return $machinePwsh }
     $pwshCommand = Get-Command pwsh -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($pwshCommand) { return $pwshCommand.Source }
@@ -5038,7 +5502,7 @@ function Install-ReparoPowerShell7ForWingetRepair {
         return $null
     }
 
-    Write-ReparoLog '[ACTION] Winget repair escalation: installing the official PowerShell 7 MSI directly.'
+    Write-ReparoLog '[ACTION] Winget repair escalation: installing the official latest stable PowerShell 7 machine-wide.'
     $output = @(& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $PSCommandPath -PowerShell7Only -LogRoot $LogRoot 2>&1)
     foreach ($line in $output) { if (-not [string]::IsNullOrWhiteSpace([string]$line)) { Write-ReparoLog ("[POWERSHELL7-REPAIR] {0}" -f $line) } }
     if ($LASTEXITCODE -ne 0) { Write-ReparoLog ("[WARN] PowerShell 7 repair escalation exited with code {0}." -f $LASTEXITCODE) }
@@ -5290,11 +5754,16 @@ function Resolve-ReparoShell {
         # running that installer from pwsh tears down the worker that is
         # waiting on it and can propagate a Ctrl+C-like break to reparo.cmd.
         [void]$shellCandidates.Add([pscustomobject]@{ Name = 'Windows PowerShell'; Path = 'powershell' })
-        $programFilesRoot = if ($env:ProgramW6432) { $env:ProgramW6432 } else { $env:ProgramFiles }
-        [void]$shellCandidates.Add([pscustomobject]@{
-            Name = 'PowerShell 7 (machine)'
-            Path = (Join-Path $programFilesRoot 'PowerShell\7\pwsh.exe')
-        })
+        try {
+            $machinePwsh = Resolve-ReparoPowerShell7Path
+            if ($machinePwsh) {
+                [void]$shellCandidates.Add([pscustomobject]@{ Name = 'PowerShell 7 (machine)'; Path = $machinePwsh })
+            }
+        } catch {
+            # A bad managed package record must not prevent the inbox host
+            # from running unrelated maintenance or reporting the problem.
+            Write-ReparoLog ('[WARN] Managed PowerShell fallback is unavailable: ' + $_.Exception.Message)
+        }
     }
     [void]$shellCandidates.Add([pscustomobject]@{ Name = 'pwsh'; Path = 'pwsh' })
     if (-not $script:ReparoIsWindows) {
@@ -9455,8 +9924,10 @@ if ($lockedPowerShell7Ids.Count -gt 0) {
     Add-ReparoSummaryNote 'PowerShell 7 winget version lock active; skipping dedicated PowerShell7 section.'
 }
 
+$powerShell7WorkerFunctions = Get-ReparoPowerShell7WorkerFunctions
 Invoke-ReparoCommandStep -Section 'PowerShell7' -Command @"
 `$ErrorActionPreference = 'Stop'
+$powerShell7WorkerFunctions
 `$lockedPackages = $powerShell7LockLiteral
 if (`$lockedPackages | Where-Object { `$_ -ieq 'Microsoft.PowerShell' }) {
     Write-Host 'Skipping locked PowerShell 7 package: Microsoft.PowerShell'
@@ -9466,7 +9937,7 @@ if (`$lockedPackages | Where-Object { `$_ -ieq 'Microsoft.PowerShell' }) {
 `$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 `$principal = New-Object Security.Principal.WindowsPrincipal(`$identity)
 if (-not `$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    throw 'The PowerShell7 MSI section requires an elevated Administrator or SYSTEM context.'
+    throw 'The PowerShell7 section requires an elevated Administrator or SYSTEM context.'
 }
 
 `$programFilesRoot = if (`$env:ProgramW6432) { `$env:ProgramW6432 } else { `$env:ProgramFiles }
@@ -9477,9 +9948,6 @@ if ([Net.ServicePointManager]::SecurityProtocol -band [Net.SecurityProtocolType]
 else {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 }
-`$release = Invoke-RestMethod -Uri 'https://api.github.com/repos/PowerShell/PowerShell/releases/latest' -Headers @{ 'User-Agent' = 'Reparo-PowerShell7' }
-`$latestVersionText = ([string]`$release.tag_name).TrimStart('v')
-`$latestVersion = [version]`$latestVersionText
 
 `$architecture = if (`$env:PROCESSOR_ARCHITEW6432) {
     `$env:PROCESSOR_ARCHITEW6432
@@ -9493,41 +9961,45 @@ else {
     default { throw "Unsupported Windows architecture: `$architecture" }
 }
 `$expectedDisplayName = "PowerShell 7-`$assetArchitecture"
+`$target = Get-ReparoPowerShell7Target -Architecture `$assetArchitecture
+`$latestVersionText = `$target.VersionText
+`$latestVersion = `$target.Version
+`$assetName = `$target.AssetName
+`$asset = `$target.Asset
+Write-Host "PowerShell 7 machine-wide target: `$(`$target.Channel) `$latestVersionText (`$assetArchitecture, `$(`$target.PackageType))"
 
 `$currentVersion = `$null
-if (Test-Path -LiteralPath `$stablePwsh -PathType Leaf) {
-    `$fileVersionText = [Diagnostics.FileVersionInfo]::GetVersionInfo(`$stablePwsh).ProductVersion
-    `$parsedVersion = `$null
-    if ([version]::TryParse(`$fileVersionText, [ref]`$parsedVersion)) {
-        `$currentVersion = `$parsedVersion
-    }
+`$executablePresent = Test-Path -LiteralPath `$stablePwsh -PathType Leaf
+if (`$executablePresent) {
+    `$currentVersion = Get-ReparoPowerShell7ProductVersion -Path `$stablePwsh
 }
 
 `$uninstallRoots = @(
     'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
     'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
 )
-`$msiRegistration = `$uninstallRoots |
+`$registeredVersions = @(`$uninstallRoots |
     ForEach-Object { Get-ItemProperty -Path `$_ -ErrorAction SilentlyContinue } |
-    Where-Object {
+    Where-Object { `$_.WindowsInstaller -eq 1 -and `$_.DisplayName -eq `$expectedDisplayName } |
+    ForEach-Object {
         `$registeredVersion = `$null
-        `$_.WindowsInstaller -eq 1 -and
-            `$_.DisplayName -eq `$expectedDisplayName -and
-            [version]::TryParse([string]`$_.DisplayVersion, [ref]`$registeredVersion) -and
-            `$registeredVersion -ge `$latestVersion
-    } |
-    Select-Object -First 1
-`$msiRegistered = `$null -ne `$msiRegistration
+        if (-not [version]::TryParse([string]`$_.DisplayVersion, [ref]`$registeredVersion)) {
+            throw 'An existing PowerShell MSI registration has an unreadable version. It was left unchanged to avoid an unintended downgrade.'
+        }
+        `$registeredVersion
+    })
 
-if (`$currentVersion -and `$currentVersion -ge `$latestVersion -and `$msiRegistered) {
-    Write-Host "PowerShell 7 machine-wide MSI is current: `$currentVersion"
+`$action = Get-ReparoPowerShell7MsiAction -TargetVersion `$latestVersion -CurrentVersion `$currentVersion -RegisteredVersions `$registeredVersions -ExecutablePresent `$executablePresent
+if (`$action -eq 'Current') {
+    Write-Host "PowerShell 7 machine-wide MSI is current or newer: `$currentVersion (stable target: `$latestVersionText)"
     exit 0
 }
 
-`$assetName = "PowerShell-`$latestVersionText-win-`$assetArchitecture.msi"
-`$asset = `$release.assets | Where-Object { `$_.name -eq `$assetName } | Select-Object -First 1
-if (-not `$asset) {
-    throw "Official PowerShell MSI asset was not found in release `$(`$release.tag_name): `$assetName"
+if (`$target.PackageType -eq 'zip') {
+    `$managedPwsh = Install-ReparoPowerShell7Zip -Target `$target
+    Write-Host "PowerShell 7 machine-wide ZIP ready: `$managedPwsh"
+    Write-Host 'Activation: refresh the process environment to use the updated machine PATH. Existing sessions and explicit SSH, task, service, or shortcut paths retain their configured runtime.'
+    exit 0
 }
 
 `$tempRoot = Join-Path ([IO.Path]::GetTempPath()) ('reparo-pwsh-' + [guid]::NewGuid().ToString('N'))
