@@ -3,7 +3,7 @@ $ErrorActionPreference='Stop'
 $source=Get-Content -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) 'Reparo.ps1') -Raw
 $tokens=$null; $errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseInput($source,[ref]$tokens,[ref]$errors)
-foreach ($name in @('Test-ReparoConsoleColor','Write-ReparoConsole','Write-Info','Write-Step','Write-Skip','Write-Done','Write-Fail','Write-ReparoSummaryTable')) {
+foreach ($name in @('Test-ReparoConsoleColor','Write-ReparoConsole','Write-ReparoHeading','Write-Info','Write-Step','Write-Skip','Write-Done','Write-Fail','Write-ReparoSummaryTable')) {
     $node=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true)
     Invoke-Expression $node.Extent.Text
 }
@@ -16,6 +16,7 @@ try {
     function Write-ReparoLog { param($Message) if ($Message.Contains([string][char]27)) { throw 'ANSI leaked to structured log' } }
     Write-Step 'fixture'
     if ($script:captured[0].Color) { throw 'Plain output requested a foreground color' }
+    if ($script:captured[0].Text -cne '+--[ fixture ]') { throw 'Plain output omitted the ASCII section heading' }
     function Test-ReparoConsoleColor { $true }
     $script:captured.Clear()
     Write-ReparoSummaryTable -Title 'Updated' -Rows @([pscustomobject]@{ Software='fixture package'; CurrentVersion='1'; Version='2'; Method='fixture'; Reason='-' })

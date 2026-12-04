@@ -7,7 +7,7 @@ $source=$SourcePath
 $tokens=$null;$errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseFile($source,[ref]$tokens,[ref]$errors)
 if($errors.Count){throw 'Source does not parse'}
-foreach($name in @('Add-ReparoSummaryRecord','Invoke-ReparoSteamGameUpdates','Write-ReparoSummary','Write-ReparoSummaryTable','Write-ReparoNotUpdatedReport','Get-ReparoNotUpdatedAction','Write-ReparoSummaryNextSteps')){
+foreach($name in @('Add-ReparoSummaryRecord','Invoke-ReparoSteamGameUpdates','Write-ReparoHeading','Write-ReparoSummary','Write-ReparoSummaryTable','Write-ReparoNotUpdatedReport','Get-ReparoNotUpdatedAction','Write-ReparoSummaryNextSteps')){
     $fn=$ast.Find({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true)
     if(-not $fn){throw ('Missing '+$name)}
     Invoke-Expression $fn.Extent.Text
