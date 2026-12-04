@@ -30,13 +30,20 @@ installer="$repo/deploy/install-reparo-linux.sh"
 if FIXTURE_INSTALL_READ_FAILURE=1 sh "$installer" --verbose; then echo 'Installer accepted unknown crontab state' >&2; exit 1; fi
 [ ! -f "$XDG_DATA_HOME/reparo/reparo-linux" ]
 cmp "$FIXTURE_INSTALL_CRON" "$fixture/original"
-sh "$installer" --verbose
+first_install=$(sh "$installer" --verbose)
+printf '%s\n' "$first_install" | grep -F '[INSTALLED]   Reparo Linux'
 "$HOME/.local/bin/reparo" --version
 grep -q 'echo protected # Reparo self-update task extra' "$FIXTURE_INSTALL_CRON"
 cp "$FIXTURE_INSTALL_CRON" "$fixture/installed-cron"
 cp "$XDG_DATA_HOME/reparo/reparo-linux" "$fixture/installed-runtime"
-sh "$installer" --verbose
+readback=$(sh "$installer" --verbose)
+printf '%s\n' "$readback" | grep -F '[UP TO DATE]  Reparo Linux'
+if printf '%s\n' "$readback" | grep -F '[UPDATED]'; then echo 'Current runtime reported as updated' >&2; exit 1; fi
 cmp "$FIXTURE_INSTALL_CRON" "$fixture/installed-cron"
+sed "s/^REPARO_LINUX_VERSION=.*/REPARO_LINUX_VERSION='1.4.4.14'/" "$fixture/installed-runtime" >"$XDG_DATA_HOME/reparo/reparo-linux"
+update=$(sh "$installer" --verbose)
+printf '%s\n' "$update" | grep -F '[UPDATED]     Reparo Linux 1.4.4.14 ->'
+cmp "$XDG_DATA_HOME/reparo/reparo-linux" "$fixture/installed-runtime"
 printf '%s\n' '#!/usr/bin/env sh' "REPARO_LINUX_VERSION='1.4.1.2'" 'exit 1' >"$fixture/broken-runtime"
 if FIXTURE_NATIVE_SOURCE="$fixture/broken-runtime" sh "$installer" --verbose; then echo 'Broken candidate accepted' >&2; exit 1; fi
 cmp "$XDG_DATA_HOME/reparo/reparo-linux" "$fixture/installed-runtime"

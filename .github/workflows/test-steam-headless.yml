@@ -61,6 +61,21 @@ jobs:
             Write-Error $_
             exit 1
           }
+      - name: PowerShell stable release selection and signature regression
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          .\Tests\Test-ReparoPowerShell7Release.ps1
+          .\Tests\Test-ReparoPowerShell7Resolver.ps1
+          .\Tests\Test-ReparoPowerShell7Zip.ps1
+          .\Tests\Test-ReparoPowerShell7MsiSignature.ps1
+      - name: PowerShell stable release selection PowerShell 7 boundary
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          .\Tests\Test-ReparoPowerShell7Release.ps1
+          .\Tests\Test-ReparoPowerShell7Resolver.ps1
+          .\Tests\Test-ReparoPowerShell7Zip.ps1
       - name: Release parity, manifest and offline installer regression
         shell: powershell
         run: |
@@ -87,6 +102,7 @@ jobs:
           .\Tests\Test-ReparoWindowsUpdateDetails.ps1
           .\Tests\Test-ReparoReliability.ps1
           .\Tests\Test-ReparoWorkerReceipts.ps1
+          .\Tests\Test-ReparoFeatureUpdateSafety.ps1
           .\Tests\Test-ReparoNpmReliability.ps1
           .\Tests\Test-ReparoNativeNpmProbes.ps1
           .\Tests\Test-ReparoCleanupOutcomes.ps1
@@ -95,6 +111,7 @@ jobs:
           .\Tests\Test-ReparoArtifactMirror.ps1
           .\Tests\Test-ReparoPipRecovery.ps1
           .\Tests\Test-ReparoForcePreview.ps1
+          .\Tests\Test-ReparoForceClose.ps1
           .\Tests\Test-ReparoSignOut.ps1
           .\Tests\Test-ReparoReportingContracts.ps1
           .\Tests\Test-ReparoRegistry.ps1

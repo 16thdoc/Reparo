@@ -94,6 +94,18 @@ exec "$@"
         self.assertIsNone(view["parent"]["exit_code"])
         self.assertIn("FAILED", view["parent"]["reported_status"])
 
+    def test_multiline_engine_warning_is_one_record(self):
+        self.write("apt-get", """printf '%s\\n' 'npm warn EBADENGINE Unsupported engine {' \\
+ 'npm warn EBADENGINE   package: fixture@1,' 'npm warn EBADENGINE   required: node 24,' \\
+ 'npm warn EBADENGINE   current: node 26' 'npm warn EBADENGINE }' >&2
+exit 0
+""")
+        process, view = self.run_fixture()
+        self.assertEqual(process.returncode, 0)
+        warnings = [r["reason"] for r in view["records"].values() if r["phase"] == "warning"]
+        self.assertEqual(len(warnings), 1)
+        self.assertRegex(warnings[0], r"fixture@1.*required:.*24.*current:.*26")
+
     def test_warning_only_success(self):
         process, view = self.run_fixture()
         self.assertEqual(process.returncode, 0, process.stdout + process.stderr)

@@ -19,10 +19,12 @@ function Invoke-ReportingFixture {
     $script:ReportingFixtureRecords=@()
     function Get-ReparoInstalledVersion { param($TargetRoot) '1.4.1.3' }
     function Write-Info { param($Message) }
+    function Write-ReparoHeading { param($Title) }
+    function Write-ReparoConsole { param($Message,$Color) }
     function Write-ReparoLog { param($Message) }
     function Invoke-RestMethod { throw 'fixture_manifest_failure' }
     function Invoke-ReparoNew {
-        param($TargetRoot,$Url,$ExpectedHash,$ExpectedVersion,[switch]$SkipBackup,[switch]$WhatIfOnly)
+        param($TargetRoot,$Url,$ExpectedHash,$ExpectedVersion,$ReviewedCommit,$PreviousVersion,[switch]$SkipBackup,[switch]$WhatIfOnly)
         if($Failure -eq 'replacement'){throw 'fixture_replacement_failure'}
         $script:ReparoDeploymentChanged=-not $Unchanged
     }
