@@ -901,7 +901,7 @@ For client endpoints, a public repo or Ninja-hosted script copy is usually clean
 | `-SignOut` | Windows only. Requests sign-out of the invoking user's verified desktop session after maintenance, logs and reporting finish. Honors `-Preview`; rejects scheduled/background modes and reboot/shutdown flags. Does not force-close applications. |
 | `-InstallNuGetProvider` | Bootstraps the NuGet provider before PSGallery installs when `true` (default). Set it to `false` only if you want to suppress that bootstrap attempt. |
 | `-Include <sections>` | Runs only the named sections, such as `Winget Choco`. |
-| `-Force` | Runs the full local-dev-tool pass and enables Windows Update, the guarded Windows feature-update lane, and WSL apt handling. It deliberately excludes PowerShell 7; run `-7` explicitly for that MSI update. Use carefully. |
+| `-Force` | Runs the full local-dev-tool pass and enables Windows Update, the guarded Windows feature-update lane, and WSL apt handling. For a pending WinGet, Chocolatey or Scoop desktop app with a verified executable, it requests a close, waits up to two minutes across its processes, then force-closes surviving instances. This includes Epic Games Launcher and its web helper. Unsaved application work can be lost. Run `-7` separately for PowerShell 7. |
 
 ### Version quote style
 

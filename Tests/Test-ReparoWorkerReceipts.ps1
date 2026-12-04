@@ -50,6 +50,33 @@ foreach($name in @('ConvertTo-ReparoSafeFileName','ConvertTo-ReparoPowerShellLit
         if ($_.Exception.Message -ne 'Unrelated fixture failure') { throw }
     }
 }
+# The launch script is written by the parent. Child command/receipt paths must be
+# writable by the standard user even when the parent log root is protected.
+& {
+    $start = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Start-ReparoWingetWorker' },$true)
+    Invoke-Expression $start.Extent.Text
+    $fixture = Join-Path ([IO.Path]::GetTempPath()) ('reparo-worker-paths-' + [guid]::NewGuid().ToString('N'))
+    [void][IO.Directory]::CreateDirectory($fixture)
+    $LogRoot = $fixture
+    $ledger = @{ run_id='fixture'; workers=@{} }
+    function Get-ReparoOutcomeLedger { return $ledger }
+    function Add-ReparoOutcome {}
+    function Save-ReparoReceipt {}
+    function Resolve-ReparoCommand { return @{Source='unused.exe'} }
+    function New-ReparoWingetWorkerScript { param($WorkerRoot) $script:fixtureChildRoot = $WorkerRoot; return '# fixture' }
+    function Start-ReparoProcessWithExplorerToken { return @{Id=123;CreatedUtc=$null} }
+    try {
+        $w = Start-ReparoWingetWorker -Id 'Fixture.Package'
+        $userRoot = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Reparo\Workers'
+        if (-not $w.StatusPath.StartsWith(($userRoot + '\'),[StringComparison]::OrdinalIgnoreCase) -or
+            (Split-Path -Parent $script:fixtureChildRoot) -ne (Split-Path -Parent $w.StatusPath) -or
+            $w.Worker.status_path -ne $w.StatusPath -or $w.StatusPath -eq $w.FallbackPath -or
+            @(Get-ChildItem -LiteralPath $LogRoot -Filter '*.ps1').Count -ne 1) { throw 'Protected launcher and standard-user receipts are not correctly separated.' }
+    } finally {
+        Get-ChildItem -LiteralPath $fixture -File | Remove-Item -Force
+        [IO.Directory]::Delete($fixture)
+    }
+}
 $script:ReparoVersion='1.4.4.8'
 $root=Join-Path ([IO.Path]::GetTempPath()) ('reparo-worker-receipts-'+[guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($root)
@@ -60,7 +87,7 @@ try {
         if($case -eq 'denied-final'){[void][IO.Directory]::CreateDirectory($status)}
         $parent=if($case -eq 'parent-deadline'){$PID}else{0}
         $created=(Get-Process -Id $PID).StartTime.ToUniversalTime().ToString('o')
-        $worker=New-ReparoWingetWorkerScript -Id Fixture.Package -Source winget -WorkerId fixture-worker -StatusPath $status -FallbackPath $fallback -WorkerRoot (Join-Path $dir fixture) -ParentId $parent -ParentCreatedUtc $created -WaitSeconds 1
+        $worker=New-ReparoWingetWorkerScript -Id Fixture.Package -Source winget -WorkerId fixture-worker -StatusPath $status -FallbackPath $fallback -WorkerRoot (Join-Path $dir 'new output directory\child') -ParentId $parent -ParentCreatedUtc $created -WaitSeconds 1
         $command="[Console]::Out.WriteLine('known child executed'); exit 37"
         $generated=[Management.Automation.Language.Parser]::ParseInput($worker,[ref]$null,[ref]$null)
         $assignment=@($generated.EndBlock.Statements|Where-Object {$_ -is [Management.Automation.Language.AssignmentStatementAst] -and $_.Left.Extent.Text -eq '$settings'})

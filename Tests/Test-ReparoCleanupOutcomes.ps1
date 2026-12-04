@@ -2,7 +2,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 $source=Join-Path (Split-Path -Parent $PSScriptRoot) Reparo.ps1
 $ast=[Management.Automation.Language.Parser]::ParseFile($source,[ref]$null,[ref]$null)
-foreach($name in 'ConvertTo-ReparoSafeFileName','ConvertTo-ReparoPowerShellLiteral','Get-ReparoOutcomeLedger','Get-ReparoOutcomeId','Write-ReparoAtomicJson','Save-ReparoReceipt','Add-ReparoOutcome','Get-ReparoRepairView','Get-ReparoRepairLines','Invoke-ReparoTimedCommand','ConvertFrom-ReparoCapturedBytes','Complete-ReparoWslDistro','Get-ReparoWslProcessSnapshotScript','Invoke-ReparoWslControl','ConvertTo-ReparoWslShellCommand'){
+foreach($name in 'ConvertTo-ReparoSafeFileName','ConvertTo-ReparoPowerShellLiteral','Get-ReparoOutcomeLedger','Get-ReparoOutcomeId','Write-ReparoAtomicJson','Save-ReparoReceipt','Add-ReparoOutcome','Assert-ReparoWindowsPathHasNoReparsePoint','Read-ReparoWorkerStatus','Get-ReparoRepairView','Get-ReparoRepairLines','Invoke-ReparoTimedCommand','ConvertFrom-ReparoCapturedBytes','Complete-ReparoWslDistro','Get-ReparoWslProcessSnapshotScript','Invoke-ReparoWslControl','ConvertTo-ReparoWslShellCommand'){
     $fn=$ast.Find({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true)
     Invoke-Expression $fn.Extent.Text
 }

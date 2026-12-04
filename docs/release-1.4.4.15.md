@@ -62,6 +62,30 @@ Terminal headings and status labels are plain ASCII. The release quote and
 staff art come from Chirrut Imwe in *Rogue One: A Star Wars Story*.
 [StarWars.com](https://www.starwars.com/news/15-rogue-one-quotes-to-use-in-everyday-life)
 
+## Two-minute application close in Force mode
+
+For an eligible pending Windows WinGet, Chocolatey or Scoop desktop update, Force
+requests a normal close from the registered application. Processes for that
+package share a 120-second grace period. Reparo then terminates only surviving
+verified process instances, records the outcome, and continues the update.
+It recognizes the Epic Games Launcher and web helper under the registered
+installation. Preview, version locks and protected packages keep their existing
+behavior. Native Linux package transactions do not identify a matching Windows
+desktop executable or use this close path.
+
+## Windows diagnostic corrections
+
+A standard-user WinGet worker now creates its command, captured streams and
+terminal receipt in a unique directory under the user's local application data.
+The parent keeps its launcher in the protected log directory. A missing exit
+stays unknown, and the summary refers to the receipt the reader actually used.
+A guarded PowerShell package still records the ownership block and allows later
+deferred packages to proceed. Native Windows version probes now retain stderr
+diagnostics and use the actual process exit, including with Windows PowerShell
+5.1. Native Linux runs its package commands under its existing owner and
+evaluates the shell exit directly. Both runners group the lines of an npm engine
+mismatch into one warning with the package, required engine and actual engine.
+
 ## Candidate staging and verification
 
 This source is staged through a source commit followed by a separate immutable

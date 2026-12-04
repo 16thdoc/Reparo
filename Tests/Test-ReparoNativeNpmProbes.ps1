@@ -2,13 +2,23 @@ param([string]$SourcePath=(Join-Path (Split-Path -Parent $PSScriptRoot) Reparo.p
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 $ast=[Management.Automation.Language.Parser]::ParseFile($SourcePath,[ref]$null,[ref]$null)
-foreach($name in 'ConvertTo-ReparoPowerShellLiteral','New-ReparoNpmUpdateCommand'){
+foreach($name in 'ConvertTo-ReparoPowerShellLiteral','New-ReparoNpmUpdateCommand','Test-ReparoExecutable','Resolve-ReparoCommand'){
     $fn=$ast.Find({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true)
     Invoke-Expression $fn.Extent.Text
 }
 $root=Join-Path ([IO.Path]::GetTempPath()) ('reparo-native-probes-'+[guid]::NewGuid().ToString('N'))
 $old=$env:REPARO_NATIVE_PROBE
 try{
+    [void][IO.Directory]::CreateDirectory($root)
+    $probe = Join-Path $root 'native-version.cmd'
+    $probeLog = New-Object 'System.Collections.Generic.List[string]'
+    function Write-ReparoLog { param($Message) [void]$probeLog.Add($Message) }
+    Set-Content -LiteralPath $probe -Encoding ASCII -Value @('@echo off','echo tool version 1.2.3','echo informational stderr 1>&2','exit /b %1')
+    if (-not (Test-ReparoExecutable -Name $probe -Arguments @('0')) -or
+        (Test-ReparoExecutable -Name $probe -Arguments @('7')) -or
+        ($probeLog -join ' ') -notmatch 'informational stderr' -or $ErrorActionPreference -ne 'Stop') {
+        throw 'A native capability probe lost its real exit, stderr or caller preference.'
+    }
     foreach($case in 'success','root-failure'){
         $dir=Join-Path $root $case;$bin=Join-Path $dir bin
         [void][IO.Directory]::CreateDirectory($bin)

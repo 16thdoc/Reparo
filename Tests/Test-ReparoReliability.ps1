@@ -1,6 +1,7 @@
 ﻿param([string]$SourcePath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'Reparo.ps1'))
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+$script:ReparoIsWindows = $true
 $tokens=$null; $errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseFile($SourcePath,[ref]$tokens,[ref]$errors)
 if($errors.Count){throw ($errors | Out-String)}
@@ -8,7 +9,7 @@ if($errors.Count){throw ($errors | Out-String)}
 # maintenance entry point is evaluated by this fixture.
 foreach($name in @('ConvertTo-ReparoSafeFileName','ConvertTo-ReparoPowerShellLiteral',
     'Get-ReparoOutcomeLedger','Get-ReparoOutcomeId','Write-ReparoAtomicJson','Save-ReparoReceipt',
-    'Add-ReparoOutcome','Add-ReparoLegacyOutcome','Get-ReparoRepairView','Get-ReparoRepairLines',
+    'Add-ReparoOutcome','Add-ReparoLegacyOutcome','Assert-ReparoWindowsPathHasNoReparsePoint','Read-ReparoWorkerStatus','Get-ReparoRepairView','Get-ReparoRepairLines',
     'Write-ReparoRepairSummary','Add-ReparoSummaryRecord','Add-ReparoSectionUpdates',
     'ConvertFrom-ReparoCapturedBytes','Invoke-ReparoTimedCommand','Invoke-ReparoWingetPackageQueue',
     'Get-ReparoLatestCompletedLog','Get-ReparoLatestRepairView','New-ReparoWingetWorkerScript','Read-ReparoStableText','Get-ReparoConsumerDecision','Add-ReparoAptOutcomes','Invoke-ReparoCommandStep')) {
@@ -55,7 +56,12 @@ try {
     Set-Content -LiteralPath $statusPath -Value '{broken'
     Assert ((Get-ReparoRepairView $ledger).counts.pending_unknown -eq 1) 'Corrupt worker ceased being unresolved.'
     [void](Write-ReparoAtomicJson $statusPath @{schema='reparo-worker/1';worker_id=$id;state='terminal';ExitCode=-1978335090;reason='Installer technology mismatch';capture_health='complete'})
+    $fallbackPath=Join-Path $root 'fallback.json'
+    $ledger.workers[$id].fallback_path=$fallbackPath
+    Move-Item -LiteralPath $statusPath -Destination $fallbackPath
     $late=Get-ReparoRepairView $ledger
+    $resolvedRecord=$late.records.PSObject.Properties[$id].Value
+    Assert ($resolvedRecord.evidence -contains $fallbackPath -and -not $resolvedRecord.PSObject.Properties['missing_evidence']) 'A verified fallback receipt was reported missing.'
     $item=@($late.attention | Where-Object id -EQ $id)[0]
     Assert ($item.outcome -eq 'failed' -and $item.code.hex -eq '0x8A15008E') 'Late failure code was lost.'
     Assert ($null -eq $late.parent.exit_code) 'Parent exit was invented.'
@@ -183,7 +189,7 @@ try {
     function Write-Done {param($Message)}
     function Write-Fail {param($Message)}
     function Write-ReparoDebug {param($Message)}
-    $script:ReparoDebug=$false;$Preview=$false;$IgnoreTimeouts=$false;$WingetTimeoutSeconds=0
+    $script:ReparoDebug=$false;$Force=$false;$Preview=$false;$IgnoreTimeouts=$false;$WingetTimeoutSeconds=0
     $script:ReparoSummary=[ordered]@{}
     foreach($bucket in 'Updated','Skipped','Failed','Pending','Notes'){$script:ReparoSummary[$bucket]=New-Object 'System.Collections.Generic.List[object]'}
     Remove-Variable ReparoOutcomeLedger -Scope Script
