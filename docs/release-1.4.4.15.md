@@ -1,4 +1,4 @@
-# Reparo 1.4.4.15 candidate
+# Reparo 1.4.4.15
 
 ## Latest stable PowerShell 7 installation
 
@@ -86,22 +86,13 @@ diagnostics and use the actual process exit, including with Windows PowerShell
 evaluates the shell exit directly. Both runners group the lines of an npm engine
 mismatch into one warning with the package, required engine and actual engine.
 
-## Candidate staging and verification
+## Release pin and verification
 
-This source is staged through a source commit followed by a separate immutable
-pin in `deploy/reparo-candidate.json`. The production manifest remains on
-`1.4.4.14` until the reviewed candidate is explicitly promoted. Candidate source
-publication does not update installed clients or run maintenance.
+The release manifest pins Windows, the native Linux runner and its installer to
+source `d81882c0df4d2c4bdcacfa86e2c2a9850bbf7200`. Windows and Linux verify the
+artifact hash before installing from the mirror or the pinned GitHub fallback.
+Version `1.4.4.14` remains available for rollback.
 
-Retain actual verification receipts for latest-release package selection,
-archive validation and activation, no-downgrade behavior, version/flavor parity,
-candidate artifact hashes, and the canonical isolated Windows offline install
-transaction. Keep native syntax/fixture results and isolated HTTPS installation
-results distinct. The package-selection regression uses mocked release metadata
-and exercises the generated worker's bindings; it does not claim a live package
-installation occurred.
-
-Publish and verify all three immutable distribution artifacts before promoting
-the production pin, following [the release workflow](../RELEASE.md) and
-[review and pilot gates](review-pilot.md). This release note does not claim those
-checks or a live endpoint pilot have completed.
+The isolated worker fixtures use harmless commands and check signed and missing
+exits. The desktop close test uses disposable processes. Run it with
+`-FullGrace` to exercise the full two-minute production deadline.
