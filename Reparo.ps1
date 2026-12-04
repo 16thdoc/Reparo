@@ -19,8 +19,8 @@ param(
     [Alias('V')]
     [switch]$Version,
     [switch]$Install,
-    [switch]$New,
     [Alias('N')]
+    [switch]$New,
     [switch]$Latest,
     [switch]$Ninja,
     [Alias('P')]
@@ -351,7 +351,7 @@ function Get-ReparoVersionFlavor {
     # On every runtime version bump, add a fresh Quote/Source pair here instead
     # of reusing the previous version's quote.
     $versionFlavors = @{
-        '1.4.4.15' = [pscustomobject]@{ Quote = 'The right package is half the repair.'; Source = 'Reparo maintenance log'; Art = '  [ ZIP ] -> [ STABLE ]' }
+        '1.4.4.15' = [pscustomobject]@{ Quote = 'I''m one with the Force. The Force is with me.'; Source = 'Rogue One: A Star Wars Story (2016), Chirrut Imwe'; Art = '  o=========o  CHIRRUT''S STAFF' }
         '1.4.4.14' = [pscustomobject]@{ Quote = 'It is possible to commit no mistakes and still lose.'; Source = 'Star Trek: The Next Generation, Peak Performance (1989), Jean-Luc Picard'; Art = '  (====)---|  USS ENTERPRISE-D' }
         '1.4.4.13' = [pscustomobject]@{ Quote = 'I can bring you in warm, or I can bring you in cold.'; Source = 'The Mandalorian (2019), Season 1 Chapter 1, Din Djarin'; Art = '  [|T|]  DIN DJARIN' }
         '1.4.4.12' = [pscustomobject]@{ Quote = 'Sorry about the mess.'; Source = 'Star Wars: A New Hope (1977), Han Solo'; Art = '  --[ DL-44 ]-->  HAN SOLO' }
@@ -748,6 +748,7 @@ function Show-ReparoHelp {
     $versionQuote = Get-ReparoVersionQuote
     $versionArt = Get-ReparoVersionArt
     $helpText = @"
++--[ REPARO / HELP ]
 Reparo $script:ReparoVersion
 $versionArt
 $versionQuote
@@ -873,8 +874,8 @@ Modes:
                        Example: -Syslog 192.168.50.31:514
                        Use -Syslog off or -Syslog disable to clear the saved target.
    -Install,-I           Offline: install this executing Reparo.ps1 into ProgramData.
-   -New                  Install/update the reviewed manifest-pinned release.
-   -N,-Latest            Install/update directly from main; intentionally unpinned.
+   -N,-New              Install/update the reviewed manifest-pinned release.
+   -Latest              Install/update directly from main; intentionally unpinned.
    -Force               Run present maintenance and developer toolchains, including WSL apt.
                          Excludes PowerShell 7 MSI and Windows feature updates.
                         Use -7 explicitly for the PowerShell 7 MSI update.
@@ -1325,11 +1326,16 @@ function Write-ReparoConsole {
     else { Write-Host $Message -NoNewline:$NoNewline }
 }
 
-function Write-Info($Message) { Write-ReparoConsole "INFO  $Message" Cyan }
-function Write-Step($Message) { Write-ReparoConsole "STEP  $Message" Yellow }
-function Write-Skip($Message) { Write-ReparoConsole "SKIP  $Message" DarkYellow }
-function Write-Done($Message) { Write-ReparoConsole "DONE  $Message" Green }
-function Write-Fail($Message) { Write-ReparoConsole "FAIL  $Message" Red }
+function Write-ReparoHeading {
+    param([string]$Title, [ConsoleColor]$Color = 'Magenta')
+    Write-ReparoConsole "+--[ $Title ]" $Color
+}
+
+function Write-Info($Message) { Write-ReparoConsole "  [INFO]  $Message" Cyan }
+function Write-Step($Message) { Write-ReparoHeading $Message Cyan }
+function Write-Skip($Message) { Write-ReparoConsole "  [SKIP]  $Message" DarkYellow }
+function Write-Done($Message) { Write-ReparoConsole "  [DONE]  $Message" Green }
+function Write-Fail($Message) { Write-ReparoConsole "  [FAIL]  $Message" Red }
 
 function ConvertTo-ReparoPowerShellLiteral {
     param([AllowNull()][string]$Value)
@@ -1639,12 +1645,14 @@ function Test-ReparoInstalledRuntime {
     }
 
     $versionOutput = & $Path -Version *>&1 | Out-String
-    if ($LASTEXITCODE -notin @(0, $null) -or $versionOutput -notmatch '(?m)^Reparo \d+\.\d+\.\d+\.\d+\r?$') {
+    if ($LASTEXITCODE -notin @(0, $null) -or $versionOutput -notmatch '(?m)^Reparo (?<Version>\d+\.\d+\.\d+\.\d+)\r?$') {
         throw "Installed Reparo.ps1 failed version self-test: $versionOutput"
     }
-    if ($ExpectedVersion -and $versionOutput -notmatch ('(?m)^Reparo {0}\r?$' -f [regex]::Escape($ExpectedVersion))) {
+    $installedVersion = $Matches.Version
+    if ($ExpectedVersion -and $installedVersion -ne $ExpectedVersion) {
         throw "Installed Reparo.ps1 version does not match the reviewed release $ExpectedVersion."
     }
+    return $installedVersion
 }
 
 function Protect-ReparoWindowsInstallRoot {
@@ -2503,6 +2511,7 @@ function Invoke-ReparoNew {
         [string]$ExpectedHash,
         [string]$ExpectedVersion,
         [string]$ReviewedCommit,
+        [string]$PreviousVersion,
         [switch]$SkipBackup,
         [switch]$WhatIfOnly
     )
@@ -2514,11 +2523,13 @@ function Invoke-ReparoNew {
     $tempScript = Join-Path $tempRoot 'Reparo.ps1'
     $rollbackPath = Join-Path $tempRoot 'Reparo.rollback.ps1'
     $deploymentStarted = $false
+    $runtimeMatches = $false
+    $targetExisted = $false
     $script:ReparoDeploymentChanged = $false
     $script:ReparoRegistryFailureStage = 'download'
 
     Write-Info "Install root: $TargetRoot"
-    Write-Info "Source: $Url"
+    Write-ReparoLog "[DEPLOY] Source: $Url"
     Write-ReparoEventLog -EventId 1100 -EntryType Information -Message @"
 Reparo install/update requested.
 
@@ -2558,7 +2569,8 @@ Log: $script:ReparoLogPath
                 $downloadUrl = Get-ReparoWindowsArtifactMirrorUrl -Commit $ReviewedCommit -SourceUrl $Url
                 $script:ReparoRegistryUpdateSource = 'mirror'
                 $requestHeaders = @{ 'User-Agent' = 'Reparo-Download/Windows/Update'; 'Cache-Control' = 'no-cache'; 'Pragma' = 'no-cache' }
-                Write-Info "Downloading reviewed artifact from $downloadUrl"
+                Write-Step "Verify reviewed release $ExpectedVersion"
+                Write-ReparoLog "[DEPLOY] Download: $downloadUrl"
                 try {
                     Invoke-WebRequest -Uri $downloadUrl -Headers $requestHeaders -OutFile $tempScript -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop
                 }
@@ -2622,12 +2634,16 @@ Log: $script:ReparoLogPath
         }
         if (Test-Path -LiteralPath $scriptPath) {
             $currentHash = Get-ReparoFileHash -Path $scriptPath
-            if ($currentHash -eq $newHash) {
+            $targetExisted = $true
+            $runtimeMatches = $currentHash -eq $newHash
+            if ($runtimeMatches) {
                 $programDataRoot = if ($script:ReparoIsWindows) { [IO.Path]::GetFullPath($env:ProgramData).TrimEnd('\') } else { $null }
                 $targetFullPath = [IO.Path]::GetFullPath($TargetRoot).TrimEnd('\')
                 $requiresSecureRefresh = $script:ReparoIsWindows -and $targetFullPath.StartsWith($programDataRoot + '\', [StringComparison]::OrdinalIgnoreCase)
                 if (-not $requiresSecureRefresh) {
-                    Write-Skip "Reparo $script:ReparoVersion already matches the downloaded source (SHA-256: $newHash)."
+                    $matchedVersion = if ($ExpectedVersion) { $ExpectedVersion } else { $PreviousVersion }
+                    Write-ReparoConsole "  [UP TO DATE]  Reparo $matchedVersion" Green
+                    Write-ReparoLog "[DEPLOY] UP TO DATE: Reparo $matchedVersion"
                     Install-ReparoCommandShim -TargetRoot $TargetRoot -WhatIfOnly:$WhatIfOnly
                     Write-ReparoEventLog -EventId 1101 -EntryType Information -Message @"
 Reparo install/update skipped; installed runtime matches the downloaded Reparo $script:ReparoVersion source.
@@ -2640,7 +2656,7 @@ Log: $script:ReparoLogPath
 "@
                     return
                 }
-                Write-Info 'Installed bytes match; refreshing the protected ProgramData file entries and inherited ACLs.'
+                Write-ReparoLog '[DEPLOY] Installed bytes match; refreshing the protected ProgramData file entries and inherited ACLs.'
             }
         }
 
@@ -2665,7 +2681,7 @@ Log: $script:ReparoLogPath
 
         if (Test-Path -LiteralPath $scriptPath) {
             Copy-Item -LiteralPath $scriptPath -Destination $rollbackPath -Force
-            if (-not $SkipBackup) {
+            if (-not $SkipBackup -and -not $runtimeMatches) {
                 New-Item -ItemType Directory -Force -Path $backupRoot | Out-Null
                 $backupPath = Join-Path $backupRoot ("Reparo_{0}.ps1" -f (Get-Date -Format 'yyyyMMdd_HHmmss'))
                 Copy-Item -LiteralPath $scriptPath -Destination $backupPath -Force
@@ -2675,11 +2691,25 @@ Log: $script:ReparoLogPath
 
         $deploymentStarted = $true
         Copy-ReparoFileWithRetry -Source $tempScript -Destination $scriptPath
-        Test-ReparoInstalledRuntime -Path $scriptPath -ExpectedHash $newHash -ExpectedVersion $ExpectedVersion
-        $script:ReparoDeploymentChanged = $true
-        Write-Done "Installed Reparo.ps1 updated ($newHash)."
-        Write-Info "Live script: $scriptPath"
+        $installedVersion = Test-ReparoInstalledRuntime -Path $scriptPath -ExpectedHash $newHash -ExpectedVersion $ExpectedVersion
+        $script:ReparoDeploymentChanged = -not $runtimeMatches
+        Write-ReparoLog "[DEPLOY] Verified Reparo.ps1 SHA-256: $newHash"
+        Write-ReparoLog "[DEPLOY] Live script: $scriptPath"
         Install-ReparoCommandShim -TargetRoot $TargetRoot
+        $deploymentResult = if ($runtimeMatches) {
+            "  [UP TO DATE]  Reparo $installedVersion"
+        }
+        elseif (-not $targetExisted) {
+            "  [INSTALLED]   Reparo $installedVersion"
+        }
+        elseif ($previousVersion -and $installedVersion -and $previousVersion -ne $installedVersion) {
+            "  [UPDATED]     Reparo $previousVersion -> $installedVersion"
+        }
+        else {
+            "  [REFRESHED]   Reparo $installedVersion"
+        }
+        Write-ReparoConsole $deploymentResult Green
+        Write-ReparoLog ("[DEPLOY] {0}" -f $deploymentResult.TrimStart())
         Write-ReparoEventLog -EventId 1102 -EntryType Information -Message @"
 Reparo install/update completed.
 
@@ -3606,7 +3636,13 @@ function Write-ReparoRepairSummary {
         $path = Save-ReparoReceipt -Name 'repair' -Value $view
     }
     $lines = Get-ReparoRepairLines -View $view -RepairPath $path
-    foreach ($line in @($lines.Human) + @('') + @($lines.Brief)) { Write-Host $line; Write-ReparoLog $line }
+    Write-Host ''
+    Write-ReparoHeading $lines.Human[0]
+    Write-ReparoLog $lines.Human[0]
+    foreach ($line in @($lines.Human | Select-Object -Skip 1) + @('') + @($lines.Brief)) {
+        Write-Host $line
+        Write-ReparoLog $line
+    }
 }
 
 function Get-ReparoLatestRepairView {
@@ -3774,7 +3810,7 @@ function Get-ReparoActiveLogPath {
 
 function Show-ReparoStatus {
     $running = @(Get-ReparoRunningProcessInfo -ExcludeProcessIds @($PID))
-    Write-ReparoConsole 'REPARO status' Magenta
+    Write-ReparoHeading 'REPARO / STATUS'
     Write-Host "Version: $script:ReparoVersion"
     Write-Host "Computer: $env:COMPUTERNAME"
     Write-Host "Log root: $LogRoot"
@@ -4486,8 +4522,13 @@ if ($Install -or $New -or $Latest) {
         $installSource = $SourceUrl
     }
 
-    Write-Info "Reparo install mode: $installMode"
-    Invoke-ReparoNew -TargetRoot $InstallRoot -Url $installSource -ExpectedHash $installExpectedHash -ExpectedVersion $installExpectedVersion -ReviewedCommit $installReviewedCommit -SkipBackup:$NoBackup -WhatIfOnly:$Preview
+    Write-ReparoHeading ("REPARO / {0}" -f $installMode.ToUpperInvariant())
+    if ($installExpectedVersion) {
+        $installedLabel = if ($previousReportingVersion) { $previousReportingVersion } else { 'none detected' }
+        Write-ReparoConsole ("  Installed   {0}" -f $installedLabel) Gray
+        Write-ReparoConsole ("  Target      {0}" -f $installExpectedVersion) Gray
+    }
+    Invoke-ReparoNew -TargetRoot $InstallRoot -Url $installSource -ExpectedHash $installExpectedHash -ExpectedVersion $installExpectedVersion -ReviewedCommit $installReviewedCommit -PreviousVersion $previousReportingVersion -SkipBackup:$NoBackup -WhatIfOnly:$Preview
     $script:ReparoRegistryFailureStage = 'finalize'
     if (-not $Preview -and -not $SkipNinjaPublish) {
         Publish-ReparoInstalledNinjaVersion -TargetRoot $InstallRoot | Out-Null
@@ -5180,13 +5221,15 @@ function Test-ReparoPowerShell7SafePath {
 function Test-ReparoPowerShell7ManagedRootAccess {
     param([Parameter(Mandatory=$true)][string]$Path)
     if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { return }
-    $writeMask = [Security.AccessControl.FileSystemRights]'Write,Delete,DeleteSubdirectoriesAndFiles,ChangePermissions,TakeOwnership'
+    $writeMask = ([int][Security.AccessControl.FileSystemRights]'Write,Delete,DeleteSubdirectoriesAndFiles,ChangePermissions,TakeOwnership') -bor 0x50000000
     $trustedSids = @('S-1-5-18','S-1-5-32-544','S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
     $acl = Get-Acl -LiteralPath $Path -ErrorAction Stop
     $ownerRestricted = $false
-    foreach ($rule in $acl.Access) {
+    # Read SIDs directly. App-package and capability ACEs can be valid even when
+    # Windows has no account name to translate back to a SID.
+    foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
         if ($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) { continue }
-        $sid = $rule.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value
+        $sid = $rule.IdentityReference.Value
         if ($sid -eq 'S-1-3-4') { $ownerRestricted = $true }
         if ($rule.AccessControlType -eq 'Allow' -and ($rule.FileSystemRights -band $writeMask) -and $sid -notin $trustedSids) {
             throw "PowerShell managed path allows writes outside Administrators/SYSTEM/TrustedInstaller: $Path ($sid)"
@@ -5216,7 +5259,7 @@ function Get-ReparoPowerShell7Record {
 function Get-ReparoPowerShell7ProductVersion {
     param([Parameter(Mandatory=$true)][string]$Path)
     $text = [Diagnostics.FileVersionInfo]::GetVersionInfo($Path).ProductVersion
-    if ($text -notmatch '^\s*(?<Version>[0-9]+\.[0-9]+\.[0-9]+)(?:\.0)?(?:\s+SHA:\s*[0-9a-fA-F]+|\+[0-9A-Za-z.-]+)?\s*$') {
+    if ($text -notmatch '^\s*(?<Version>[0-9]+\.[0-9]+\.[0-9]+)(?:\.0)?(?:\s+SHA:\s*[0-9a-fA-F]+(?:\+[0-9a-fA-F]+)?|\+[0-9A-Za-z.-]+)?\s*$') {
         throw "PowerShell executable has an unrecognized product version: $text"
     }
     return [version]$matches.Version
@@ -7886,7 +7929,7 @@ function Write-ReparoSummaryTable {
     }
 
     Write-Host ''
-    Write-ReparoConsole ("{0} ({1})" -f $Title, $Rows.Count) Magenta
+    Write-ReparoHeading ("{0} ({1})" -f $Title, $Rows.Count)
     Write-ReparoLog ("[SUMMARY] {0} ({1})" -f $Title, $Rows.Count)
     foreach ($row in $Rows) {
         $versionDetail = if ($row.CurrentVersion -ne '-' -or $row.Version -ne '-') {
@@ -8019,7 +8062,7 @@ function Write-ReparoSummary {
     $resultColor = if ($failedCount -gt 0) { 'Red' } elseif ($Preview -or $pendingCount -gt 0) { 'Yellow' } else { 'Green' }
 
     Write-Host ''
-    Write-ReparoConsole 'REPARO summary' Magenta
+    Write-ReparoHeading 'REPARO / SUMMARY'
     Write-ReparoLog '[SUMMARY] REPARO summary'
     Write-ReparoConsole ("  Result: {0}" -f $result) $resultColor
     $counts = "  Updated: {0} | Skipped: {1} | Failed: {2}" -f $updatedCount, $skippedCount, $failedCount
@@ -9737,7 +9780,7 @@ if ($CheckApp -or $LockApp) {
     $appMode = if ($LockApp) { 'LOCK APP' } else { 'CHECK APP' }
     if ($Preview) { $appMode = "$appMode + PREVIEW" }
 
-    Write-ReparoConsole ("REPARO starting on {0} [{1}]" -f $script:ReparoHostName, $appMode) Magenta
+    Write-ReparoHeading ("REPARO / {0} / {1}" -f $script:ReparoHostName, $appMode)
     Write-ReparoLog ("=== reparo start: {0} on {1} (PID {2}) ===" -f (Get-Date), $script:ReparoHostName, $PID)
     Write-ReparoLog ("[FLAGS] Bound parameters: {0}" -f ((($PSBoundParameters.Keys | Sort-Object) -join ', ')))
     Write-ReparoParameterBlock
@@ -9797,7 +9840,7 @@ if ($Preview) { $mode = "$mode + PREVIEW" }
 Write-ReparoCapabilityPlan -Sections $Include
 $rebootBefore = [bool](Test-ReparoPendingReboot)
 
-Write-ReparoConsole ("REPARO starting on {0} [{1}]" -f $script:ReparoHostName, $mode) Magenta
+Write-ReparoHeading ("REPARO / {0} / {1}" -f $script:ReparoHostName, $mode)
 $script:ReparoRegistryRunClock = [Diagnostics.Stopwatch]::StartNew()
 Invoke-ReparoRegistry -EventType run -Operation @{ previous_version = $null; current_version = $script:ReparoVersion; outcome = 'running'; attempted_at = $null; duration_ms = $null; failure_stage = $null; source = 'unknown'; maintenance = $null }
 Write-ReparoLog ("=== reparo start: {0} on {1} (PID {2}) ===" -f (Get-Date), $script:ReparoHostName, $PID)
@@ -10017,7 +10060,7 @@ try {
         throw "PowerShell MSI signature is not a valid Microsoft Authenticode signature: status `$(`$signature.Status), signer `$signer."
     }
 
-    `$msiArguments = @('/i', `$msiPath, '/quiet', '/norestart', 'ADD_PATH=1', 'REGISTER_MANIFEST=1', 'USE_MU=1', 'ENABLE_MU=1')
+    `$msiArguments = @('/i', ('"{0}"' -f `$msiPath), '/quiet', '/norestart', 'ADD_PATH=1', 'REGISTER_MANIFEST=1', 'USE_MU=1', 'ENABLE_MU=1')
     `$msiProcess = Start-Process -FilePath (Join-Path `$env:SystemRoot 'System32\msiexec.exe') -ArgumentList `$msiArguments -Wait -PassThru
     `$msiExitCode = `$msiProcess.ExitCode
 if (`$msiExitCode -eq 3010) { Write-Output 'REPARO-CONSEQUENCE installer-restart required code=3010' }

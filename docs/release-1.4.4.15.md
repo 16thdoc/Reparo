@@ -50,6 +50,18 @@ The native Linux runner continues to reject `-7`, `-PowerShell7`, and
 package-manager behavior is unchanged. Both runners share version `1.4.4.15`
 and matching release flavor.
 
+## Terminal output and self-update
+
+Windows `reparo -n` and `reparo -New` both select the reviewed release.
+`-Latest` selects the current main branch explicitly. On Windows and Linux,
+self-update shows `UPDATED` after a verified version change. A matching
+runtime shows `UP TO DATE`. Windows retains its protected ProgramData
+refresh and skips the extra backup when the runtime bytes match.
+
+Terminal headings and status labels are plain ASCII. The release quote and
+staff art come from Chirrut Imwe in *Rogue One: A Star Wars Story*.
+[StarWars.com](https://www.starwars.com/news/15-rogue-one-quotes-to-use-in-everyday-life)
+
 ## Candidate staging and verification
 
 This source is staged through a source commit followed by a separate immutable

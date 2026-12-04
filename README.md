@@ -552,9 +552,9 @@ reparo -Search git
 ```
 
 Lifecycle commands are deliberately distinct: `reparo -Install` installs the currently
-executing file offline; `reparo -New` downloads the reviewed immutable release pinned in
-`deploy/reparo-release.json`; `reparo -N` / `reparo -Latest` downloads the current `main`
-copy intentionally without a release pin.
+executing file offline. `reparo -n` (or `reparo -New`) installs the reviewed release in
+`deploy/reparo-release.json`. A matching install shows `UP TO DATE`. `reparo -Latest` explicitly
+installs the current `main` copy without a release pin.
 
 Preview the managed-client update pass:
 
@@ -681,10 +681,10 @@ $stagedReparo = Join-Path $PSScriptRoot 'Reparo.ps1'
 exit $LASTEXITCODE
 ```
 
-Use `-N` / `-Latest` only when you intentionally want the current, unreviewed `main` copy rather than the reviewed release pin:
+Use `-Latest` only to install the unreviewed `main` copy.
 
 ```powershell
-& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $scriptPath -N
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $scriptPath -Latest
 ```
 
 `-Ninja` replaces the former standalone Ninja version-check payload; no separate wrapper

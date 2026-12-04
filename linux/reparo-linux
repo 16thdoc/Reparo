@@ -10,9 +10,9 @@ umask 077
 # a portable cooperative-cancel API for native package managers. No fake skip,
 # keyboard polling, or wrapper kill is substituted for installer completion.
 REPARO_LINUX_VERSION='1.4.4.15'
-REPARO_VERSION_QUOTE='The right package is half the repair.'
-REPARO_VERSION_SOURCE='Reparo maintenance log'
-REPARO_VERSION_ART='  [ ZIP ] -> [ STABLE ]'
+REPARO_VERSION_QUOTE="I'm one with the Force. The Force is with me."
+REPARO_VERSION_SOURCE='Rogue One: A Star Wars Story (2016), Chirrut Imwe'
+REPARO_VERSION_ART="  o=========o  CHIRRUT'S STAFF"
 REPARO_INSTALLER_URL="${REPARO_INSTALLER_URL:-}"
 REPARO_RELEASE_URL="${REPARO_RELEASE_URL:-https://raw.githubusercontent.com/16thdoc/Reparo/main/deploy/reparo-release.json}"
 LATEST=0
@@ -1354,6 +1354,7 @@ process_is_current_tree() {
 }
 
 show_status() {
+    printf '%s\n' "+--[ REPARO / STATUS / $HOST_NAME ]"
     ensure_log_root
     log "Reparo Linux $REPARO_LINUX_VERSION status"
     syslog_event notice status -- success requested
@@ -1521,6 +1522,7 @@ if ! mkdir -p "$RECEIPT_ROOT"; then die 'Cannot create receipt root; no maintena
 if [ -e /run/reboot-required ]; then REBOOT_BEFORE=required; else REBOOT_BEFORE=not-observed; fi
 NOT_UPDATED_FILE="$LOG_ROOT/reparo_${RUN_ID}_not-updated.tmp"
 : >"$NOT_UPDATED_FILE" || die "Cannot create not-updated report state: $NOT_UPDATED_FILE"
+printf '%s\n' "+--[ REPARO / $HOST_NAME / LINUX ]"
 log "Reparo Linux $REPARO_LINUX_VERSION starting"
 log "Mode: update force=$FORCE preview=$PREVIEW include=${INCLUDE:-auto} native=$(detect_native_section)"
 syslog_event notice run_start -- running "native_$(detect_native_section)"

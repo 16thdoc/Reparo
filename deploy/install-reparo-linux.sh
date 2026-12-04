@@ -62,7 +62,10 @@ installer_finalization() {
     result=$?
     if [ "${REPARO_REPORT_SKIP:-0}" != 1 ] && [ "${reporting_runtime_verified:-0}" -eq 1 ]; then
         reporting_outcome=failed
-        [ "$result" -ne 0 ] || reporting_outcome=succeeded
+        if [ "$result" -eq 0 ]; then
+            reporting_outcome=succeeded
+            [ "$runtime_matches" -eq 0 ] || reporting_outcome=unchanged
+        fi
         registry_event_type=update
         [ "$registry_fresh" -eq 0 ] || registry_event_type=install
         registry_duration=$(( ($(date +%s)-registry_started)*1000 ))
@@ -76,6 +79,7 @@ installer_finalization() {
     exit "$result"
 }
 reporting_runtime_verified=0
+runtime_matches=0
 trap installer_finalization EXIT
 trap 'exit 130' INT
 trap 'exit 143' HUP TERM
@@ -139,10 +143,8 @@ if command -v crontab >/dev/null 2>&1; then
     self_update_existing=$(read_crontab_state) || exit 1
 fi
 
-printf '%s\n' '=== Reparo Linux installer ==='
-printf '%s\n' "Source:  $REPARO_URL"
-printf '%s\n' "Runtime: $runtime_path"
-printf '%s\n' 'Downloading native runtime...'
+printf '%s\n' '+--[ REPARO / LINUX INSTALLER ]' "  Installed   ${reporting_previous_version:-none detected}" "  Runtime     $runtime_path"
+printf '%s\n' '  [CHECK]  Download and verify the runtime'
 registry_failure_stage=runtime-download
 if [ -n "$release_commit" ]; then
     registry_source=mirror
@@ -193,12 +195,16 @@ reporting_runtime_verified=1
 registry_failure_stage=runtime-write
 install -d -m 700 "$install_root"
 mkdir -p "$shim_dir"
-if [ -f "$runtime_path" ]; then
-    cp "$runtime_path" "$runtime_rollback"
-fi
-if ! install -m 755 "$runtime_download" "$runtime_path"; then
-    printf '%s\n' 'ERROR: Failed to stage the native Reparo runtime.' >&2
-    exit 1
+if [ -f "$runtime_path" ] && [ ! -L "$runtime_path" ] && [ -x "$runtime_path" ] && cmp -s "$runtime_path" "$runtime_download"; then
+    runtime_matches=1
+else
+    if [ -f "$runtime_path" ]; then
+        cp "$runtime_path" "$runtime_rollback"
+    fi
+    if ! install -m 755 "$runtime_download" "$runtime_path"; then
+        printf '%s\n' 'ERROR: Failed to stage the native Reparo runtime.' >&2
+        exit 1
+    fi
 fi
 registry_failure_stage=runtime-activation
 installed_hash_valid=1
@@ -210,9 +216,11 @@ if [ "$installed_hash_valid" -ne 1 ] || ! sh -n "$runtime_path" || ! version_out
     if [ -f "$runtime_rollback" ]; then
         cp "$runtime_rollback" "$runtime_path"
         printf '%s\n' "ERROR: Native runtime post-install validation failed; restored previous runtime: $runtime_path" >&2
-    else
+    elif [ "$runtime_matches" -eq 0 ]; then
         rm -f "$runtime_path"
         printf '%s\n' "ERROR: Native runtime post-install validation failed; removed incomplete first install: $runtime_path" >&2
+    else
+        printf '%s\n' "ERROR: Existing runtime failed post-install validation: $runtime_path" >&2
     fi
     exit 1
 fi
@@ -261,9 +269,15 @@ case ":$PATH:" in
 esac
 
 registry_failure_stage=''
-printf '%s\n' 'Reparo Linux is installed/updated.'
-"$shim_path" --version
-printf '%s\n' 'You can now run: reparo --preview, reparo --update, reparo --status, or reparo --tail.'
+if [ "$runtime_matches" -eq 1 ]; then
+    printf '%s\n' "  [UP TO DATE]  Reparo Linux $expected_version"
+elif [ "$registry_fresh" -eq 1 ]; then
+    printf '%s\n' "  [INSTALLED]   Reparo Linux $expected_version"
+elif [ -n "$reporting_previous_version" ] && [ "$reporting_previous_version" != "$expected_version" ]; then
+    printf '%s\n' "  [UPDATED]     Reparo Linux $reporting_previous_version -> $expected_version"
+else
+    printf '%s\n' "  [REFRESHED]   Reparo Linux $expected_version"
+fi
 
 if [ "$REPARO_QUIET" = "1" ]; then
     printf '%s\n' "Quiet install log: $REPARO_INSTALL_LOG"
