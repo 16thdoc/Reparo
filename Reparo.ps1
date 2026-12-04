@@ -6090,7 +6090,8 @@ function Add-ReparoSummaryRecord {
         [string]$Version,
         [string]$Method,
         [string]$Reason,
-        [string]$PackageId
+        [string]$PackageId,
+        [switch]$OutcomeAlreadyRecorded
     )
 
     if ([string]::IsNullOrWhiteSpace($Software)) { $Software = 'Unknown' }
@@ -6099,7 +6100,7 @@ function Add-ReparoSummaryRecord {
     if ([string]::IsNullOrWhiteSpace($Method)) { $Method = '-' }
     if ([string]::IsNullOrWhiteSpace($Reason)) { $Reason = '-' }
 
-    if (Get-Command Add-ReparoLegacyOutcome -ErrorAction SilentlyContinue) {
+    if (-not $OutcomeAlreadyRecorded -and (Get-Command Add-ReparoLegacyOutcome -ErrorAction SilentlyContinue)) {
         Add-ReparoLegacyOutcome -Bucket $Bucket -Software $Software -CurrentVersion $CurrentVersion -Version $Version -Method $Method -Reason $Reason -PackageId $PackageId
     }
     # Summary aggregation is idempotent even when per-package receipts are replayed.
@@ -8746,7 +8747,9 @@ function Start-ReparoWingetWorker {
     param([string]$Id, [string]$Source = 'winget', [int]$ParentId = 0, [int]$WaitSeconds = 3600)
     if ($Id -eq 'Microsoft.PowerShell') {
         Add-ReparoOutcome -Backend winget -Package $Id -Phase worker -Outcome blocked -Reason 'PowerShell owner/channel/technology requires refreshed registration evidence; generic deferred upgrade not started. Preserve the active runtime and LTS channel.'
-        throw 'PowerShell deferred upgrade blocked: owner/channel/technology is unverified; no automatic reinstall or migration.'
+        $blocked = [InvalidOperationException]::new('PowerShell deferred upgrade blocked: owner/channel/technology is unverified; no automatic reinstall or migration.')
+        $blocked.Data['ReparoWorkerOutcome'] = 'blocked'
+        throw $blocked
     }
     if ([string]::IsNullOrWhiteSpace($Source)) { $Source = 'winget' }
     $workerId = Get-ReparoOutcomeId "winget|$Id|current-context|worker"
@@ -9738,7 +9741,18 @@ function Invoke-ReparoCommandStep {
 
         Add-ReparoSectionUpdates -Section $Section -PendingUpdates $pendingUpdates
         foreach ($deferredUpdate in $deferredWingetUpdates) {
-            $deferredResult = Invoke-ReparoDeferredWingetUpdate -Id $deferredUpdate.Id -Source $deferredUpdate.Source -WaitForProcessId $PID -TimeoutSeconds $WingetTimeoutSeconds
+            try {
+                $deferredResult = Invoke-ReparoDeferredWingetUpdate -Id $deferredUpdate.Id -Source $deferredUpdate.Source -WaitForProcessId $PID -TimeoutSeconds $WingetTimeoutSeconds
+            }
+            catch {
+                if ($_.Exception.Data['ReparoWorkerOutcome'] -ne 'blocked') { throw }
+                # The guard already recorded the exact package outcome. Avoid a
+                # generic section failure and keep processing the rest of the queue.
+                Write-Warning $_.Exception.Message
+                Write-ReparoLog ("[BLOCKED] WinGet {0}: {1}" -f $deferredUpdate.Id, $_.Exception.Message)
+                Add-ReparoSummaryRecord -Bucket Failed -Software $deferredUpdate.Software -CurrentVersion $deferredUpdate.CurrentVersion -Version $deferredUpdate.Version -Method $deferredUpdate.Method -PackageId $deferredUpdate.Id -Reason $_.Exception.Message -OutcomeAlreadyRecorded
+                continue
+            }
             Add-ReparoSummaryRecord -Bucket Skipped -Software $deferredUpdate.Software -CurrentVersion $deferredUpdate.CurrentVersion -Version $deferredUpdate.Version -Method $deferredUpdate.Method -Reason ("deferred until Reparo exits; worker status: {0}" -f $deferredResult.StatusPath)
         }
 
