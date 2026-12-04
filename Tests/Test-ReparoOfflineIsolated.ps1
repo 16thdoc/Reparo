@@ -21,7 +21,20 @@ function Install-ReparoCommandShim {
 }
 '@
         'Install-ReparoSelfUpdateTask'='function Install-ReparoSelfUpdateTask { param($TargetRoot,[switch]$WhatIfOnly) throw ''Fixture attempted scheduler mutation.'' }'
-        'Publish-ReparoInstalledNinjaVersion'='function Publish-ReparoInstalledNinjaVersion { param($TargetRoot) return $false }'
+        'Protect-ReparoWindowsInstallRoot'='function Protect-ReparoWindowsInstallRoot { param($Path,[switch]$WhatIfOnly) }'
+        'Publish-ReparoInstalledNinjaVersion'=@'
+function Publish-ReparoInstalledNinjaVersion { param($TargetRoot) return $false }
+function Invoke-RestMethod {
+    param($Uri, $Headers, [switch]$UseBasicParsing)
+    if ($Uri -notlike 'https://raw.githubusercontent.com/16thdoc/Reparo/refs/heads/main/deploy/reparo-release.json?*') { throw "Unexpected fixture request: $Uri" }
+    Get-Content -Raw -LiteralPath (Join-Path $env:REPARO_INSTALL_FIXTURE 'release.json') | ConvertFrom-Json
+}
+function Invoke-WebRequest {
+    param($Uri, $Headers, $OutFile, $TimeoutSec, [switch]$UseBasicParsing)
+    if ($Uri -cne ('https://file.thetechnologist.io/reparo/' + ('a' * 40) + '/Reparo.ps1')) { throw "Unexpected fixture download: $Uri" }
+    Copy-Item -LiteralPath (Join-Path $env:REPARO_INSTALL_FIXTURE Reparo.fixture.ps1) -Destination $OutFile
+}
+'@
         'Invoke-ReparoReporting'='function Invoke-ReparoReporting { param($EventType,$Data) }'
         'Write-ReparoEventLog'='function Write-ReparoEventLog { param($EventId,$EntryType,$Message) }'
         'Get-ReparoRunningProcessInfo'='function Get-ReparoRunningProcessInfo { param($ExcludeProcessIds) return @() }'
@@ -43,6 +56,36 @@ function Install-ReparoCommandShim {
         $test=$test.Replace($line,'    # PATH integration is mocked; no persistent PATH was written or restored.')
     }
     & ([scriptblock]::Create($test))
+
+    # -n and -New on the ProgramData refresh path, with a disposable mapping
+    # and the reviewed manifest/download responses mocked at the HTTP boundary.
+    $programData = $env:ProgramData
+    try {
+        $env:ProgramData = Join-Path $root 'program-data'
+        $pinnedRuntime = Join-Path $env:ProgramData 'Reparo'
+        $pinnedLogs = Join-Path $root 'pinned-logs'
+        [void][IO.Directory]::CreateDirectory($pinnedRuntime)
+        $versionPattern = '(?m)^\$script:ReparoVersion = ''(?<Version>\d+\.\d+\.\d+\.\d+)''\r?$'
+        $version = [regex]::Match($source, $versionPattern).Groups['Version'].Value
+        $oldSource = $source -replace $versionPattern, '$$script:ReparoVersion = ''1.0.0.0'''
+        [IO.File]::WriteAllText((Join-Path $pinnedRuntime Reparo.ps1), $oldSource, [Text.UTF8Encoding]::new($true))
+        $commit = 'a' * 40
+        $releaseBase = "https://raw.githubusercontent.com/16thdoc/Reparo/$commit"
+        @{
+            version=$version; commit=$commit; reparoUrl="$releaseBase/Reparo.ps1"
+            sha256=(Get-FileHash -LiteralPath $fixtureSource -Algorithm SHA256).Hash
+            linuxUrl="$releaseBase/linux/reparo-linux"; linuxSha256='A' * 64
+            linuxInstallerUrl="$releaseBase/deploy/install-reparo-linux.sh"; linuxInstallerSha256='A' * 64
+        } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $root 'release.json')
+
+        $update = & powershell.exe -NoProfile -File $fixtureSource -n -LogRoot $pinnedLogs 2>&1 | Out-String
+        if ($LASTEXITCODE -ne 0 -or $update -notmatch '\[UPDATED\]\s+Reparo 1\.0\.0\.0 ->') { throw "Real -n update was not reported: $update" }
+        $current = & powershell.exe -NoProfile -File $fixtureSource -New -LogRoot $pinnedLogs 2>&1 | Out-String
+        if ($LASTEXITCODE -ne 0 -or $current -notmatch '\[UP TO DATE\]\s+Reparo' -or $current -match '(?i)\bupdated\b') { throw "Current -New installation reported a change: $current" }
+        if (@(Get-ChildItem -LiteralPath (Join-Path $pinnedRuntime 'Backups') -File).Count -ne 1) { throw 'The current-release refresh created an extra backup.' }
+    }
+    finally { $env:ProgramData = $programData }
+
     # The same instrumented CLI exercises BOTH end-of-run views and the reader's
     # early-return path with no package executables in the preview lane.
     $runtime=Join-Path $root smoke-runtime

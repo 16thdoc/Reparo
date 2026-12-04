@@ -84,6 +84,7 @@ function Get-ReparoPowerShell7MachinePath {
     if ($script:concurrentPathAtRead -and $script:pathReads -eq $script:concurrentPathAtRead) { $script:machinePath+=';C:\Concurrent'; $script:concurrentPathAtRead=0 }
     return $script:machinePath
 }
+$script:realTestManagedRootAccess = (Get-Command Test-ReparoPowerShell7ManagedRootAccess).ScriptBlock
 function Test-ReparoPowerShell7ManagedRootAccess { param([string]$Path) }
 $script:realInstallManagedRoot = ${function:Install-ReparoPowerShell7ManagedRoot}
 function Install-ReparoPowerShell7ManagedRoot {
@@ -131,6 +132,19 @@ $script:productOverride=$null; $script:probeOverride=$null
 $script:failPathBefore=$false; $script:failPathAfter=$false; $script:failRecordAfter=$false
 $script:pathReads=0; $script:concurrentPathAtRead=0; $script:concurrentRecord=$null
 try {
+    if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
+        & {
+            function Get-Acl { param($LiteralPath) $fixtureAcl }
+            $fixtureAcl = New-Object Security.AccessControl.DirectorySecurity
+            $fixtureAcl.SetSecurityDescriptorSddlForm('O:SYD:(A;;FA;;;SY)(A;;GR;;;S-1-15-2-1)(A;;GR;;;S-1-15-3-999999)')
+            & $script:realTestManagedRootAccess -Path $root
+            $script:checks++
+            foreach ($access in 'GW','GA') {
+                $fixtureAcl.SetSecurityDescriptorSddlForm("O:SYD:(A;;$access;;;S-1-15-3-999999)")
+                Assert-Rejected { & $script:realTestManagedRootAccess -Path $root } "untrusted SID with $access"
+            }
+        }
+    }
     Assert-Rejected { Get-ReparoPowerShell7ManagedRoot -ManagedRoot ([IO.Path]::GetPathRoot($root)) } 'volume root managed directory'
     Assert-True ($null -eq (Get-ReparoManagedPowerShell7Path -ManagedRoot $root)) 'Absent managed install should return null.'
     Assert-True ((Install-ReparoPowerShell7ManagedRoot -ManagedRoot $root) -ceq $root) 'Managed-root initialization returned the wrong path.'

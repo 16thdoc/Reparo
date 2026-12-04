@@ -61,8 +61,10 @@ foreach ($build in @(19045,26300)) {
 }
 $blocked=Get-ReparoWingetWorkerFailureReason -Result ([pscustomobject]@{ ExitCode=-1978335145; Output=@('remove: Access is denied.: fixture.exe','Uninstall failed with exit code: 0x8a150003') })
 if ($blocked -notmatch 'access denied' -or $blocked -notmatch 'file-in-use is not established' -or $blocked -notmatch '0x8A150057') { throw "Worker cause/hex code lost: $blocked" }
+$missing = Get-ReparoWingetWorkerFailureReason -Result ([pscustomobject]@{ ExitCode=$null; Output=@('Worker ended without a terminal receipt.') })
+if ($missing -match '0x00000000' -or $missing -notmatch 'exit unavailable.*terminal receipt') { throw "Missing worker exit was fabricated: $missing" }
 $action=Get-ReparoNotUpdatedAction -Row ([pscustomobject]@{ Reason=$blocked }) -Outcome SKIPPED
-if ($action -notmatch 'Close the app or stop its service') { throw 'Blocked worker lacks actionable guidance' }
+if ($action -notmatch 'Inspect exact access/ownership evidence') { throw 'Blocked worker lacks actionable guidance' }
 # Verify the retained install fallback is conditional on actual applicability output.
 if ($source -notmatch 'if \(-not \(Get-ReparoWingetNotApplicableReason -Output \$nonElevatedResult.Output\)\)') { throw 'Install fallback must not retry unrelated worker failures' }
 $retryBlock=$ast.Find({ param($n) $n -is [System.Management.Automation.Language.IfStatementAst] -and $n.Clauses[0].Item1.Extent.Text -eq '$notApplicableWingetReason' }, $true)
@@ -72,21 +74,22 @@ function Get-ReparoWingetInstallerOverride { param($Id) $null }
 function Invoke-ReparoNonElevatedWingetUpdate {
     param($Id,$Source,$TimeoutSeconds,$Action='upgrade',$InstallerOverride)
     [void]$script:attempts.Add($Action)
-    if ($Action -eq 'install') { return [pscustomobject]@{ ExitCode=0; Output=@('Successfully installed') } }
+    if ($Action -eq 'install') { throw 'A generic applicability retry must not migrate an installation.' }
+    if ($script:retryCase -eq 'unknown') { return [pscustomobject]@{ ExitCode=$null; Output=@('Worker ended without a terminal receipt.') } }
     if ($script:retryCase -eq 'success') { return [pscustomobject]@{ ExitCode=0; Output=@('Successfully installed') } }
     if ($script:retryCase -eq 'blocked') { return [pscustomobject]@{ ExitCode=1; Output=@('remove: Access is denied.') } }
     return [pscustomobject]@{ ExitCode=1; Output=@('No applicable upgrade found.') }
 }
-foreach ($case in @('success','blocked','not-applicable')) {
+foreach ($case in @('success','blocked','not-applicable','unknown')) {
     $script:retryCase=$case
     $script:attempts=New-Object System.Collections.Generic.List[string]
     $script:rows.Clear()
     $pendingUpdates=@([pscustomobject]@{ Id='fixture'; Source='winget'; Software='fixture'; CurrentVersion='1'; Version='2'; Method='winget' })
     $notApplicableWingetReason='fixture applicability'; $notApplicableWingetPackageIds=@('fixture'); $updatedWingetPackageIds=@(); $WingetTimeoutSeconds=1800
     Invoke-Expression $retryBlock.Extent.Text -WarningAction SilentlyContinue
-    $expectedAttempts=if ($case -eq 'not-applicable') { 'upgrade,install' } else { 'upgrade' }
+    $expectedAttempts='upgrade'
     if (($script:attempts -join ',') -ne $expectedAttempts -or $script:rows.Count -ne 1) { throw "Incorrect retry/receipt count for $case" }
-    $expectedBucket=if ($case -eq 'blocked') { 'Skipped' } else { 'Updated' }
+    $expectedBucket=switch ($case) { success {'Updated'} unknown {'Pending'} default {'Skipped'} }
     if ($script:rows[0].Bucket -ne $expectedBucket) { throw "Incorrect retry outcome for $case" }
 }
 # Recovery is read-only here: no matching running-process log must become COMPLETE.

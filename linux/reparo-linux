@@ -10,9 +10,9 @@ umask 077
 # a portable cooperative-cancel API for native package managers. No fake skip,
 # keyboard polling, or wrapper kill is substituted for installer completion.
 REPARO_LINUX_VERSION='1.4.4.15'
-REPARO_VERSION_QUOTE='The right package is half the repair.'
-REPARO_VERSION_SOURCE='Reparo maintenance log'
-REPARO_VERSION_ART='  [ ZIP ] -> [ STABLE ]'
+REPARO_VERSION_QUOTE="I'm one with the Force. The Force is with me."
+REPARO_VERSION_SOURCE='Rogue One: A Star Wars Story (2016), Chirrut Imwe'
+REPARO_VERSION_ART="  o=========o  CHIRRUT'S STAFF"
 REPARO_INSTALLER_URL="${REPARO_INSTALLER_URL:-}"
 REPARO_RELEASE_URL="${REPARO_RELEASE_URL:-https://raw.githubusercontent.com/16thdoc/Reparo/main/deploy/reparo-release.json}"
 LATEST=0
@@ -897,7 +897,7 @@ print_repair_summary() {
         return
     fi
     python3 - "$RECEIPT_ROOT" "$NOT_UPDATED_FILE" "$RUN_ID" "$HOST_NAME" "$REPARO_LINUX_VERSION" "$0" "$RUN_FAILED" "$EVIDENCE_HEALTH" "$TELEMETRY_HEALTH" "$LOG_FILE" "$REBOOT_BEFORE" "$RECEIPT_FALLBACKS" <<'PY'
-import datetime,hashlib,json,os,pathlib,sys,tempfile
+import datetime,hashlib,json,os,pathlib,re,sys,tempfile
 root,coverage_file,run,host,version,source,failed,health,telemetry,log,reboot_before,fallbacks=sys.argv[1:]
 records={}; commands={}; publication_errors=[]
 for path in sorted(pathlib.Path(root).glob('*.command.json'))+[pathlib.Path(p) for p in fallbacks.split('|') if p]:
@@ -929,12 +929,20 @@ if before.exists() and after.exists():
         if old[package]==new[package]: continue
         key=hashlib.sha256((run+'|Apt|'+package).encode()).hexdigest()[:24]
         records[key]={'id':key,'backend':'Apt','package':package,'scope':'native-manager','phase':'package','outcome':'changed','reason':'Observed installed dpkg version delta.','cause':'unknown','code':None,'delta':{'effect':'version-change','old':old[package],'new':new[package]},'capture_health':'complete','evidence':[],'next_action':'No repair action identified by this version delta.'}
+engine_prefix = r'(?:\[CHILD-STDERR\] )?npm warn EBADENGINE[ \t]+'
+engine_block = re.compile(r'^' + engine_prefix + r'Unsupported engine \{[ \t]*(?P<details>(?:\n' + engine_prefix
+                          + r'(?:package|required|current):[^\n]*)+)\n' + engine_prefix + r'\}[ \t]*$', re.I | re.M)
+def fold_engine_warning(match):
+    details = re.sub(r'\n' + engine_prefix, ' ', match['details'], flags=re.I).strip()
+    return 'npm warn EBADENGINE Unsupported engine: ' + details
+
 for cmd in commands.values():
     for stream in ('stdout','stderr'):
         path=pathlib.Path(root)/cmd[stream]
         if not path.is_file(): continue
-        for line in path.read_text(encoding='utf-8',errors='replace').splitlines():
-            if not any(word in line.lower() for word in ('ebadengine','blocked install script','blocked build script')): continue
+        captured = path.read_text(encoding='utf-8',errors='replace')
+        for line in engine_block.sub(fold_engine_warning, captured).splitlines():
+            if not any(word in line.lower() for word in ('ebadengine','blocked install script','blocked build script','install scripts blocked')): continue
             key=hashlib.sha256((run+'|'+cmd['section']+'|warning|'+line).encode()).hexdigest()[:24]
             records[key]={'id':key,'backend':cmd['section'],'package':cmd['section'],'scope':'current-context','phase':'warning','outcome':'warning','reason':line,'cause':'unknown','code':None,'delta':{'effect':'unknown','old':None,'new':None},'capture_health':'complete','evidence':cmd.get('evidence',[]),'next_action':'Review effective engine/script policy and functional evidence; do not broaden trust automatically.'}
 coverage=[]
@@ -1354,6 +1362,7 @@ process_is_current_tree() {
 }
 
 show_status() {
+    printf '%s\n' "+--[ REPARO / STATUS / $HOST_NAME ]"
     ensure_log_root
     log "Reparo Linux $REPARO_LINUX_VERSION status"
     syslog_event notice status -- success requested
@@ -1521,6 +1530,7 @@ if ! mkdir -p "$RECEIPT_ROOT"; then die 'Cannot create receipt root; no maintena
 if [ -e /run/reboot-required ]; then REBOOT_BEFORE=required; else REBOOT_BEFORE=not-observed; fi
 NOT_UPDATED_FILE="$LOG_ROOT/reparo_${RUN_ID}_not-updated.tmp"
 : >"$NOT_UPDATED_FILE" || die "Cannot create not-updated report state: $NOT_UPDATED_FILE"
+printf '%s\n' "+--[ REPARO / $HOST_NAME / LINUX ]"
 log "Reparo Linux $REPARO_LINUX_VERSION starting"
 log "Mode: update force=$FORCE preview=$PREVIEW include=${INCLUDE:-auto} native=$(detect_native_section)"
 syslog_event notice run_start -- running "native_$(detect_native_section)"

@@ -102,6 +102,7 @@ jobs:
           .\Tests\Test-ReparoWindowsUpdateDetails.ps1
           .\Tests\Test-ReparoReliability.ps1
           .\Tests\Test-ReparoWorkerReceipts.ps1
+          .\Tests\Test-ReparoFeatureUpdateSafety.ps1
           .\Tests\Test-ReparoNpmReliability.ps1
           .\Tests\Test-ReparoNativeNpmProbes.ps1
           .\Tests\Test-ReparoCleanupOutcomes.ps1
@@ -110,6 +111,7 @@ jobs:
           .\Tests\Test-ReparoArtifactMirror.ps1
           .\Tests\Test-ReparoPipRecovery.ps1
           .\Tests\Test-ReparoForcePreview.ps1
+          .\Tests\Test-ReparoForceClose.ps1
           .\Tests\Test-ReparoSignOut.ps1
           .\Tests\Test-ReparoReportingContracts.ps1
           .\Tests\Test-ReparoRegistry.ps1

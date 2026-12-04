@@ -2,11 +2,20 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 $source=Join-Path (Split-Path -Parent $PSScriptRoot) 'Reparo.ps1'
 $ast=[Management.Automation.Language.Parser]::ParseFile($source,[ref]$null,[ref]$null)
-foreach($name in 'ConvertTo-ReparoPowerShellLiteral','New-ReparoNpmUpdateCommand'){
+foreach($name in 'ConvertTo-ReparoPowerShellLiteral','New-ReparoNpmUpdateCommand','Get-ReparoPackageWarnings'){
     $node=$ast.Find({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true)
     Invoke-Expression $node.Extent.Text
 }
 $root=Join-Path ([IO.Path]::GetTempPath()) ('reparo-npm-reliability-'+[guid]::NewGuid().ToString('N'))
+$folded = @(Get-ReparoPackageWarnings @(
+    '[CHILD-STDERR] npm warn EBADENGINE Unsupported engine {'
+    "[CHILD-STDERR] npm warn EBADENGINE   package: 'fixture@1',"
+    "[CHILD-STDERR] npm warn EBADENGINE   required: { node: '^24' },"
+    "[CHILD-STDERR] npm warn EBADENGINE   current: { node: 'v26' }"
+    '[CHILD-STDERR] npm warn EBADENGINE }'
+    'npm warn EBADENGINE standalone fixture'
+))
+if ($folded.Count -ne 2 -or $folded[0] -notmatch 'fixture@1.*required:.*24.*current:.*26' -or $folded[1] -notmatch 'standalone') { throw 'Engine warnings lost package context or were split into duplicate records.' }
 $old=$env:REPARO_NPM_FIXTURE
 try {
     [void][IO.Directory]::CreateDirectory($root)

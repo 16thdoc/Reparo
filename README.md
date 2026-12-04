@@ -491,14 +491,14 @@ for selectors, desktop requirements, result semantics and safe unattended execut
 
 ### What it does
 
-By default, Reparo runs Windows Update through `PSWindowsUpdate`. Optional modes can also include `winget`, Microsoft Store updates through `winget`, Chocolatey, PowerShell 7 through Microsoft's machine-wide MSI, 7-Zip deployment through winget, developer toolchains such as Scoop, pip, npm, pnpm, Yarn, .NET tools, Rust, Conda, Ruby gems, Composer, and WSL, plus a Chocolatey-to-winget migration pass.
+By default, Reparo runs Windows Update through `PSWindowsUpdate`. Optional modes can also include `winget`, Microsoft Store updates through `winget`, Chocolatey, PowerShell 7 through Microsoft's machine-wide MSI or verified ZIP, 7-Zip deployment through winget, developer toolchains such as Scoop, pip, npm, pnpm, Yarn, .NET tools, Rust, Conda, Ruby gems, Composer, and WSL, plus a Chocolatey-to-winget migration pass.
 
 On Windows, the Pip section repairs Pip metadata missing its `RECORD` file by
 reinstalling the exact damaged Pip version in the same user or machine scope, then
 retries the normal upgrade. Other Pip failures remain fatal and are reported without
 being disguised as metadata damage.
 
-Reparo uses tools already present, then skips unavailable sections. For a missing WinGet it re-registers App Installer, repairs it through `Microsoft.WinGet.Client` when PowerShell 7 is present, and—only when elevated/SYSTEM—installs the official PowerShell 7 MSI directly as the next repair rung before retrying. NuGet bootstrap/import and every repair child host are forced noninteractive. A normal ProgramData install also performs Winget repair/discovery after installing Reparo. Use `-7Zip` only when you explicitly want Reparo to install the `7zip.7zip` winget package if it is missing, or update it when present.
+Reparo uses tools already present, then skips unavailable sections. For a missing WinGet it re-registers App Installer, repairs it through `Microsoft.WinGet.Client` when PowerShell 7 is present, and—only when elevated/SYSTEM—installs the selected official PowerShell 7 package as the next repair step before retrying. NuGet bootstrap/import and every repair child host are forced noninteractive. A normal ProgramData install also performs Winget repair/discovery after installing Reparo. Use `-7Zip` only when you explicitly want Reparo to install the `7zip.7zip` winget package if it is missing, or update it when present.
 
 Winget packages whose publisher changes installer technology are reported as pending a
 manual uninstall/reinstall; Reparo will not blindly remove user software. If Winget
@@ -552,9 +552,9 @@ reparo -Search git
 ```
 
 Lifecycle commands are deliberately distinct: `reparo -Install` installs the currently
-executing file offline; `reparo -New` downloads the reviewed immutable release pinned in
-`deploy/reparo-release.json`; `reparo -N` / `reparo -Latest` downloads the current `main`
-copy intentionally without a release pin.
+executing file offline. `reparo -n` (or `reparo -New`) installs the reviewed release in
+`deploy/reparo-release.json`. A matching install shows `UP TO DATE`. `reparo -Latest` explicitly
+installs the current `main` copy without a release pin.
 
 Preview the managed-client update pass:
 
@@ -681,10 +681,10 @@ $stagedReparo = Join-Path $PSScriptRoot 'Reparo.ps1'
 exit $LASTEXITCODE
 ```
 
-Use `-N` / `-Latest` only when you intentionally want the current, unreviewed `main` copy rather than the reviewed release pin:
+Use `-Latest` only to install the unreviewed `main` copy.
 
 ```powershell
-& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $scriptPath -N
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $scriptPath -Latest
 ```
 
 `-Ninja` replaces the former standalone Ninja version-check payload; no separate wrapper
@@ -901,7 +901,7 @@ For client endpoints, a public repo or Ninja-hosted script copy is usually clean
 | `-SignOut` | Windows only. Requests sign-out of the invoking user's verified desktop session after maintenance, logs and reporting finish. Honors `-Preview`; rejects scheduled/background modes and reboot/shutdown flags. Does not force-close applications. |
 | `-InstallNuGetProvider` | Bootstraps the NuGet provider before PSGallery installs when `true` (default). Set it to `false` only if you want to suppress that bootstrap attempt. |
 | `-Include <sections>` | Runs only the named sections, such as `Winget Choco`. |
-| `-Force` | Runs the full local-dev-tool pass and enables Windows Update, the guarded Windows feature-update lane, and WSL apt handling. It deliberately excludes PowerShell 7; run `-7` explicitly for that MSI update. Use carefully. |
+| `-Force` | Runs the full local-dev-tool pass and enables Windows Update, the guarded Windows feature-update lane, and WSL apt handling. For a pending WinGet, Chocolatey or Scoop desktop app with a verified executable, it requests a close, waits up to two minutes across its processes, then force-closes surviving instances. This includes Epic Games Launcher and its web helper. Unsaved application work can be lost. Run `-7` separately for PowerShell 7. |
 
 ### Version quote style
 

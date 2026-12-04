@@ -61,8 +61,11 @@ $script:InstallerExecutions = 0
 $script:Mode = 'ok'
 
 function Write-Info { param($Message) }
+function Write-Step { param($Message) }
 function Write-Skip { param($Message) }
 function Write-Done { param($Message) }
+function Write-ReparoHeading { param($Title) }
+function Write-ReparoConsole { param($Message,$Color) }
 function Write-ReparoLog { param($Message) }
 function Write-ReparoEventLog { param($EventId,$EntryType,$Message) }
 function Write-Warning { param($Message) [void]$script:Warnings.Add([string]$Message) }
