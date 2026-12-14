@@ -6,8 +6,8 @@
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <Version>2.0.0-preview.7</Version>
-    <FileVersion>2.0.0.7</FileVersion>
+    <Version>2.0.0-preview.8</Version>
+    <FileVersion>2.0.0.8</FileVersion>
     <AssemblyName>Reparo.Desktop</AssemblyName>
     <RootNamespace>Reparo.Desktop</RootNamespace>
     <ApplicationIcon>Artwork/Reparo.ico</ApplicationIcon>
@@ -17,6 +17,7 @@
     <Resource Include="Artwork/Reparo.png" />
     <None Update="Route.ps1" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../deploy/DesktopPreview/Update-ReparoPreview.ps1" Link="Update-ReparoPreview.ps1" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Publisher.ps1" CopyToOutputDirectory="PreserveNewest" />
     <None Update="CatchUp.ps1" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../Reparo.ps1" Link="Reparo.ps1" CopyToOutputDirectory="PreserveNewest" />
     <InternalsVisibleTo Include="Reparo.Desktop.Checks" />
