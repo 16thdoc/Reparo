@@ -1,0 +1,105 @@
+#Requires -Version 5.1
+# No installation, registry mutation, network, task registration or tray action.
+[CmdletBinding()]
+param([string]$Source=(Join-Path $PSScriptRoot '..\deploy\DesktopPreview'),[switch]$Installed)
+$ErrorActionPreference='Stop'
+$src=Join-Path $Source 'Update-ReparoPreview.ps1'
+$errors=$null
+$tree=[Management.Automation.Language.Parser]::ParseFile($src,[ref]$null,[ref]$errors)
+if ($errors) {throw $errors[0]}
+$prefix=$tree.Extent.Text.Split([string[]]@('# Dispatcher.'),[StringSplitOptions]::None)
+if ($prefix.Count -ne 2) {throw 'Missing dispatcher boundary.'}
+. ([scriptblock]::Create($prefix[0]))
+$text=[IO.File]::ReadAllText((Join-Path $Source 'channel.json'))
+$script:passed=0
+function Expect($Value,$Label) {
+    if (-not $Value) {throw "Failed $Label"}
+    $script:passed++
+    Write-Output "PASS $Label"
+}
+function Reject([scriptblock]$Action,$Label) {
+    $caught=$false
+    try {& $Action|Out-Null} catch {$caught=$true}
+    Expect $caught $Label
+}
+$release=Read-PreviewPin $text $text
+$number=Get-PreviewNumber $release.version
+$current=[pscustomobject]@{Number=$number;Version=$release.version;Product=$release.product;Commit=$release.commit}
+Expect ((Get-UpdateDecision $current $release) -eq 'Current') 'Matching release is a no-op'
+Reject {Read-PreviewPin $text ($text+' ')} 'Mirrored pin mismatch'
+foreach ($pair in @(
+    @('version','2.0.0'),@('version','2.0.0-preview.04'),@('version','2.0.0-preview.3'),
+    @('channel','stable'),@('platform','linux'),@('commit','main'),@('sha256','a'),@('payloadSha256','A'),
+    @('installer','https://example.org/untrusted.exe'),@('installer',($release.installer+'?extra')),@('bytes',-1),
+    @('bytes',300MB),@('files',0),@('product','x')
+)) {
+    $copy=ConvertFrom-Json -InputObject $text
+    $copy.($pair[0])=$pair[1]
+    $s=$copy|ConvertTo-Json -Compress
+    Reject {Read-PreviewPin $s $s} "Malformed $($pair[0]) $($pair[1])"
+}
+$dup=$text.Replace('{"schema"','{"channel":"stable","schema"')
+Reject {Read-PreviewPin $dup $dup} 'Duplicate JSON property'
+Reject {Get-UpdateDecision @{Number=($number+1)} $release} 'No downgrade'
+Reject {Get-UpdateDecision @{Number=$number;Product=$release.product;Commit='other'} $release} 'No silent replacement'
+Reject {Get-UpdateDecision @{Number=($number-1);Product=$release.product} $release} 'No reuse of product code'
+$old=@{Number=($number-1);Product='previous'}
+Expect ((Get-UpdateDecision $old $release) -eq 'Upgrade') 'Newer preview offered'
+$now=[datetimeoffset]::new([datetime]::Today.AddHours(12))
+Expect (Test-CheckDue $null $now) 'Initial check due'
+Expect (-not (Test-CheckDue @{state='Current';checkedUtc=$now.AddMinutes(-30)} $now)) 'Repeat sign-in quiet after successful run'
+Expect (Test-CheckDue @{state='Failed';checkedUtc=$now.AddMinutes(-20)} $now) 'Retry failure at next trigger'
+Expect (Test-CheckDue @{state='Current';checkedUtc=$now.AddHours(-2)} $now) 'Missed daily check'
+Expect (-not (Test-CheckDue @{state='Current';checkedUtc=$now.AddDays(-1)} $now.AddHours(-4))) 'No duplicate morning check'
+if ($Installed) {
+    $installedInfo=Get-InstalledPreview
+    Expect ((Get-UpdateDecision $installedInfo $release) -eq 'Current') 'Real product, source and version'
+    Confirm-Payload $release
+    Expect $true 'Real app files and launcher'
+}
+& {
+    $script:launched=$false
+    function Invoke-PreviewSetup { $script:launched=$true; throw 'Unexpected setup execution' }
+    $testPin=@{bytes=([IO.FileInfo]$src).Length;sha256=('0'*64)}
+    Reject {Confirm-PreviewDownload $src $testPin} 'Wrong SHA-256'
+    Expect (-not $script:launched) 'Bad bytes never execute'
+    function Confirm-Payload { $script:validated=$true }
+    function Receive-PreviewFile { throw 'Unexpected download' }
+    Expect ((Invoke-PreviewCheck $current $release Automatic) -eq 'Current' -and $script:validated) 'No download for same installed version'
+    Expect ((Invoke-PreviewCheck $old $release Check) -eq 'Available') 'Check alone never installs'
+    function Test-InUse {return $true}
+    Expect ((Invoke-PreviewCheck $old $release Automatic) -eq 'Deferred') 'Active maintenance defers before download'
+}
+& {
+    # Replace every effect of an upgrade, including the tray and installer.
+    $session=42
+    $script:events=@()
+    $script:changed=$false
+    function Test-InUse {return $false}
+    function Get-PreviewProcesses {if ($script:foreground -and -not $script:events.Count) {return $script:foreground}}
+    function Get-InstalledPreview {if ($script:changed) {return $current} else {return $old}}
+    function Write-LocalJson { $script:events+='checkpoint' }
+    function Set-PreviewTray {param($choice) $script:events+=$choice}
+    function Resume-PreviewTray { $script:events+='restore' }
+    function Invoke-PreviewSetup {
+        param($file,$option)
+        $script:events+=$option
+        if ($script:inject) {throw 'fixture failure'}
+        $script:changed=$true
+        return 0
+    }
+    function Confirm-Payload { $script:events+='verify' }
+    $script:foreground=[pscustomobject]@{SessionId=$session;UserName=$identity.Name;MainWindowHandle=[IntPtr]1}
+    Expect ((Install-PreviewUpgrade fixture $release) -eq 'Deferred' -and -not $script:events) 'Open dashboard stays open'
+    $script:foreground=$null
+    Expect ((Install-PreviewUpgrade fixture $release) -eq 'Updated' -and ($script:events -join '/') -eq '--quiet/verify') 'Successful change with tray off'
+    $script:foreground=[pscustomobject]@{SessionId=$session;UserName=$identity.Name;MainWindowHandle=[IntPtr]::Zero}
+    $script:foreground|Add-Member -MemberType ScriptMethod -Name WaitForExit -Value {return $true}
+    function Test-PreviewTrayEnabled {return $true}
+    $script:changed=$false;$script:events=@()
+    Expect ((Install-PreviewUpgrade fixture $release) -eq 'Updated' -and ($script:events -join '/') -eq 'checkpoint/Disable/--quiet/verify/restore') 'Graceful close, update, verify and resume'
+    $script:changed=$false;$script:events=@();$script:inject=$true
+    Reject {Install-PreviewUpgrade fixture $release} 'Installer failure surfaced'
+    Expect (($script:events -join '/') -eq 'checkpoint/Disable/--quiet/restore') 'Failure restores the tray'
+}
+"$script:passed preview channel checks passed"
