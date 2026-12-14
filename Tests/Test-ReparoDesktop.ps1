@@ -31,6 +31,15 @@ Assert-PreviewCheck (@(Select-ReparoTargetUpdates -Source winget -Rows $rows -Ta
 $Include = @('Winget')
 $Force = $true
 Assert-PreviewCheck ((Test-ReparoSectionSelected Winget) -and -not (Test-ReparoSectionSelected WindowsUpdate) -and -not (Test-ReparoSectionSelected Steam) -and -not (Test-ReparoSectionSelected WslApt)) 'Force keeps selection'
+$normalization = $ast.Find({ param($n) $n -is [Management.Automation.Language.IfStatementAst] -and $n.Clauses[0].Item1.Extent.Text -eq '$App' -and $n.Extent.Text.Contains('$windowsForceSections') },$true)
+$App = 'msstore:9N0DX20HK701'
+$script:ReparoTargets = @($App)
+. ([scriptblock]::Create($normalization.Extent.Text))
+Assert-PreviewCheck (($Include -join ',') -eq 'Winget(msstore)') 'Force only includes requested Store source'
+$App = ''
+$ThirdParty = $true
+. ([scriptblock]::Create($normalization.Extent.Text))
+Assert-PreviewCheck (($Include -join ',') -eq 'Winget,Winget(msstore),Choco,Scoop') 'third-party group stays inside app managers'
 foreach ($Force in $false,$true) {
     $command = New-ReparoWingetUpgradeQueueCommand -Section Winget -PendingUpdates $selected
     Assert-PreviewCheck ($command -match 'My.Tool' -and $command -notmatch '--all|Vendor.Other|Hold.App' -and ($command -match '--force') -eq $Force) "no expansion or implied force ($Force)"

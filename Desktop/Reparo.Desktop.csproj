@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Version>2.0.0-preview.1</Version>
+    <AssemblyName>Reparo.Desktop</AssemblyName>
+    <RootNamespace>Reparo.Desktop</RootNamespace>
+    <ApplicationIcon>Artwork/Reparo.ico</ApplicationIcon>
+    <AssemblyTitle>Reparo Desktop Preview</AssemblyTitle>
+  </PropertyGroup>
+  <ItemGroup>
+    <Resource Include="Artwork/Reparo.png" />
+    <None Include="../Reparo.ps1" Link="Reparo.ps1" CopyToOutputDirectory="PreserveNewest" />
+    <InternalsVisibleTo Include="Reparo.Desktop.Checks" />
+  </ItemGroup>
+</Project>

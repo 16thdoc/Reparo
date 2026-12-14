@@ -182,6 +182,106 @@ $script:ReparoVersion = '1.4.4.15'
 $script:ReparoSourcePath = $PSCommandPath
 $script:ReparoBoundParameters = $PSBoundParameters
 
+function Start-ReparoProcessWithExplorerToken {
+    param(
+        [Parameter(Mandatory)][string]$ApplicationPath,
+        [Parameter(Mandatory)][string]$Arguments
+    )
+
+    if (-not ('ReparoExplorerTokenLauncherV1448' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
+
+public static class ReparoExplorerTokenLauncherV1448
+{
+    const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+    const uint TOKEN_ASSIGN_PRIMARY = 0x0001;
+    const uint TOKEN_DUPLICATE = 0x0002;
+    const uint TOKEN_QUERY = 0x0008;
+    const uint TOKEN_ALL_ACCESS = 0xF01FF;
+    const int SecurityImpersonation = 2;
+    const int TokenPrimary = 1;
+    const uint LOGON_WITH_PROFILE = 1;
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct STARTUPINFO { public int cb; public string lpReserved; public string lpDesktop; public string lpTitle; public int dwX; public int dwY; public int dwXSize; public int dwYSize; public int dwXCountChars; public int dwYCountChars; public int dwFillAttribute; public int dwFlags; public short wShowWindow; public short cbReserved2; public IntPtr lpReserved2; public IntPtr hStdInput; public IntPtr hStdOutput; public IntPtr hStdError; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct PROCESS_INFORMATION { public IntPtr hProcess; public IntPtr hThread; public int dwProcessId; public int dwThreadId; }
+
+    [DllImport("advapi32.dll", SetLastError = true)] static extern bool OpenProcessToken(IntPtr processHandle, uint desiredAccess, out IntPtr tokenHandle);
+    [DllImport("advapi32.dll", SetLastError = true)] static extern bool DuplicateTokenEx(IntPtr existingToken, uint desiredAccess, IntPtr tokenAttributes, int impersonationLevel, int tokenType, out IntPtr duplicateToken);
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool CreateProcessWithTokenW(IntPtr token, uint logonFlags, string applicationName, string commandLine, uint creationFlags, IntPtr environment, string currentDirectory, ref STARTUPINFO startupInfo, out PROCESS_INFORMATION processInformation);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint desiredAccess, bool inheritHandle, int processId);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32.dll")] static extern uint WTSGetActiveConsoleSessionId();
+
+    [DllImport("advapi32.dll", SetLastError = true)] static extern bool GetTokenInformation(IntPtr token, int type, IntPtr buffer, int length, out int needed);
+    static int TokenInt(IntPtr token, int type) {
+        IntPtr buffer = Marshal.AllocHGlobal(4);
+        try { int needed; if (!GetTokenInformation(token, type, buffer, 4, out needed)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error()); return Marshal.ReadInt32(buffer); }
+        finally { Marshal.FreeHGlobal(buffer); }
+    }
+    static string Integrity(IntPtr token) {
+        int needed; GetTokenInformation(token, 25, IntPtr.Zero, 0, out needed);
+        IntPtr buffer = Marshal.AllocHGlobal(needed);
+        try { if (!GetTokenInformation(token, 25, buffer, needed, out needed)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error()); return new SecurityIdentifier(Marshal.ReadIntPtr(buffer)).Value; }
+        finally { Marshal.FreeHGlobal(buffer); }
+    }
+    public static bool IdentityMatches(string expectedSid, int expectedSession, string sid, int session, int elevated, string integrity) {
+        return !String.IsNullOrEmpty(expectedSid) && expectedSession > 0 && expectedSid == sid && expectedSession == session && elevated == 0 && integrity == "S-1-16-8192";
+    }
+    [StructLayout(LayoutKind.Sequential)] struct FILETIME { public uint Low; public uint High; }
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetProcessTimes(IntPtr process, out FILETIME created, out FILETIME exited, out FILETIME kernel, out FILETIME user);
+    public sealed class LaunchReceipt { public int Id; public string CreatedUtc; }
+    public static bool CurrentIdentityMatches(string expectedSid, int expectedSession) {
+        using (var identity = WindowsIdentity.GetCurrent()) { return identity.User != null && IdentityMatches(expectedSid, expectedSession, identity.User.Value, TokenInt(identity.Token, 12), TokenInt(identity.Token, 20), Integrity(identity.Token)); }
+    }
+    public static LaunchReceipt Start(string applicationPath, string arguments, int sessionId)
+    {
+        if (sessionId <= 0) throw new InvalidOperationException("User workers require a verified same-user interactive session; SYSTEM/cross-session launch is unsupported.");
+        string expectedSid = WindowsIdentity.GetCurrent().User.Value;
+        Process explorer = null;
+        foreach (var candidate in Process.GetProcessesByName("explorer")) {
+            if (candidate.SessionId != sessionId) { candidate.Dispose(); continue; }
+            if (explorer != null) { candidate.Dispose(); explorer.Dispose(); throw new InvalidOperationException("Ambiguous Explorer identity in intended session; worker blocked."); }
+            explorer = candidate;
+        }
+        if (explorer == null) throw new InvalidOperationException("No Explorer in the intended session; worker blocked.");
+        IntPtr processHandle = IntPtr.Zero, token = IntPtr.Zero, primaryToken = IntPtr.Zero;
+        try {
+            // Process.Handle retains the exact process instance, preventing PID reuse.
+            processHandle = explorer.Handle;
+            if (processHandle == IntPtr.Zero) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "Unable to open the Explorer process.");
+            if (!OpenProcessToken(processHandle, TOKEN_ASSIGN_PRIMARY | TOKEN_DUPLICATE | TOKEN_QUERY, out token)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "Unable to open the Explorer token.");
+            using (var identity = new WindowsIdentity(token)) {
+                if (identity.User == null || !IdentityMatches(expectedSid, sessionId, identity.User.Value, TokenInt(token, 12), TokenInt(token, 20), Integrity(token)))
+                    throw new InvalidOperationException("Explorer SID/session/integrity/elevation mismatch; worker blocked.");
+            }
+            if (!DuplicateTokenEx(token, TOKEN_ALL_ACCESS, IntPtr.Zero, SecurityImpersonation, TokenPrimary, out primaryToken)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "Unable to duplicate the Explorer token.");
+            var startupInfo = new STARTUPINFO(); startupInfo.cb = Marshal.SizeOf(startupInfo);
+            PROCESS_INFORMATION processInformation;
+            var commandLine = "\"" + applicationPath + "\" " + arguments;
+            if (!CreateProcessWithTokenW(primaryToken, LOGON_WITH_PROFILE, applicationPath, commandLine, 0x08000000, IntPtr.Zero, null, ref startupInfo, out processInformation)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "Unable to start the Explorer-token worker.");
+            var launched = new LaunchReceipt(); launched.Id = processInformation.dwProcessId;
+            FILETIME created, exited, kernel, user;
+            if (GetProcessTimes(processInformation.hProcess, out created, out exited, out kernel, out user))
+                launched.CreatedUtc = DateTime.FromFileTimeUtc(((long)created.High << 32) | created.Low).ToString("o");
+            CloseHandle(processInformation.hThread); CloseHandle(processInformation.hProcess);
+            return launched;
+        }
+        finally { if (primaryToken != IntPtr.Zero) CloseHandle(primaryToken); if (token != IntPtr.Zero) CloseHandle(token); if (explorer != null) explorer.Dispose(); }
+    }
+}
+'@
+    }
+
+    $sessionId = (Get-Process -Id $PID -ErrorAction Stop).SessionId
+    return [ReparoExplorerTokenLauncherV1448]::Start($ApplicationPath, $Arguments, $sessionId)
+}
+
 # The side-by-side preview owns neither the production install nor its schedule.
 if ($PSScriptRoot -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'Reparo.Desktop.exe') -PathType Leaf)) {
     if ($Install -or $New -or $Latest -or $Ninja -or $Task -or $Time -or $Headless) {
@@ -210,8 +310,18 @@ if ($PSBoundParameters.ContainsKey('Tray') -or $PSBoundParameters.ContainsKey('G
     }
     $current = [Security.Principal.WindowsIdentity]::GetCurrent()
     $principal = [Security.Principal.WindowsPrincipal]::new($current)
-    if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) -or (Get-Process -Id $PID).SessionId -le 0) {
-        throw 'Use the intended signed-in user desktop in a non-elevated terminal for tray controls.'
+    if ((Get-Process -Id $PID).SessionId -le 0) { throw 'Tray controls require the signed-in desktop session.' }
+    if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        # Reuse the worker's SID, session and integrity checks. No cross-session fallback.
+        $action = if ($Gui) { '--open' } else { '--' + $Tray.ToLowerInvariant() }
+        $launch = Start-ReparoProcessWithExplorerToken -ApplicationPath $desktop -Arguments $action
+        if ($Gui) { return }
+        $child = Get-Process -Id $launch.Id -ErrorAction SilentlyContinue
+        if ($child -and (-not $child.WaitForExit(15000) -or $child.ExitCode -ne 0)) { throw 'Tray control could not be confirmed. Check -Tray Status.' }
+        $entry = [Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run','Reparo Desktop','')
+        if (($Tray -eq 'Enable' -and $entry -ne ('"' + $desktop + '" --tray')) -or ($Tray -eq 'Disable' -and $entry)) { throw 'Tray startup readback failed.' }
+        Write-Output ("Tray control completed for this user ({0})." -f $Tray)
+        return
     }
     if ($Gui) {
         Start-Process -FilePath $desktop -ArgumentList '--open' -ErrorAction Stop
@@ -8885,106 +8995,6 @@ function Sync-ReparoCommandOutputLog {
     }
 
     $LineCount.Value = $lines.Count
-}
-
-function Start-ReparoProcessWithExplorerToken {
-    param(
-        [Parameter(Mandatory)][string]$ApplicationPath,
-        [Parameter(Mandatory)][string]$Arguments
-    )
-
-    if (-not ('ReparoExplorerTokenLauncherV1448' -as [type])) {
-        Add-Type -TypeDefinition @'
-using System;
-using System.Diagnostics;
-using System.Runtime.InteropServices;
-using System.Security.Principal;
-
-public static class ReparoExplorerTokenLauncherV1448
-{
-    const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
-    const uint TOKEN_ASSIGN_PRIMARY = 0x0001;
-    const uint TOKEN_DUPLICATE = 0x0002;
-    const uint TOKEN_QUERY = 0x0008;
-    const uint TOKEN_ALL_ACCESS = 0xF01FF;
-    const int SecurityImpersonation = 2;
-    const int TokenPrimary = 1;
-    const uint LOGON_WITH_PROFILE = 1;
-
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    struct STARTUPINFO { public int cb; public string lpReserved; public string lpDesktop; public string lpTitle; public int dwX; public int dwY; public int dwXSize; public int dwYSize; public int dwXCountChars; public int dwYCountChars; public int dwFillAttribute; public int dwFlags; public short wShowWindow; public short cbReserved2; public IntPtr lpReserved2; public IntPtr hStdInput; public IntPtr hStdOutput; public IntPtr hStdError; }
-    [StructLayout(LayoutKind.Sequential)]
-    struct PROCESS_INFORMATION { public IntPtr hProcess; public IntPtr hThread; public int dwProcessId; public int dwThreadId; }
-
-    [DllImport("advapi32.dll", SetLastError = true)] static extern bool OpenProcessToken(IntPtr processHandle, uint desiredAccess, out IntPtr tokenHandle);
-    [DllImport("advapi32.dll", SetLastError = true)] static extern bool DuplicateTokenEx(IntPtr existingToken, uint desiredAccess, IntPtr tokenAttributes, int impersonationLevel, int tokenType, out IntPtr duplicateToken);
-    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool CreateProcessWithTokenW(IntPtr token, uint logonFlags, string applicationName, string commandLine, uint creationFlags, IntPtr environment, string currentDirectory, ref STARTUPINFO startupInfo, out PROCESS_INFORMATION processInformation);
-    [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint desiredAccess, bool inheritHandle, int processId);
-    [DllImport("kernel32.dll", SetLastError = true)] static extern bool CloseHandle(IntPtr handle);
-    [DllImport("kernel32.dll")] static extern uint WTSGetActiveConsoleSessionId();
-
-    [DllImport("advapi32.dll", SetLastError = true)] static extern bool GetTokenInformation(IntPtr token, int type, IntPtr buffer, int length, out int needed);
-    static int TokenInt(IntPtr token, int type) {
-        IntPtr buffer = Marshal.AllocHGlobal(4);
-        try { int needed; if (!GetTokenInformation(token, type, buffer, 4, out needed)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error()); return Marshal.ReadInt32(buffer); }
-        finally { Marshal.FreeHGlobal(buffer); }
-    }
-    static string Integrity(IntPtr token) {
-        int needed; GetTokenInformation(token, 25, IntPtr.Zero, 0, out needed);
-        IntPtr buffer = Marshal.AllocHGlobal(needed);
-        try { if (!GetTokenInformation(token, 25, buffer, needed, out needed)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error()); return new SecurityIdentifier(Marshal.ReadIntPtr(buffer)).Value; }
-        finally { Marshal.FreeHGlobal(buffer); }
-    }
-    public static bool IdentityMatches(string expectedSid, int expectedSession, string sid, int session, int elevated, string integrity) {
-        return !String.IsNullOrEmpty(expectedSid) && expectedSession > 0 && expectedSid == sid && expectedSession == session && elevated == 0 && integrity == "S-1-16-8192";
-    }
-    [StructLayout(LayoutKind.Sequential)] struct FILETIME { public uint Low; public uint High; }
-    [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetProcessTimes(IntPtr process, out FILETIME created, out FILETIME exited, out FILETIME kernel, out FILETIME user);
-    public sealed class LaunchReceipt { public int Id; public string CreatedUtc; }
-    public static bool CurrentIdentityMatches(string expectedSid, int expectedSession) {
-        using (var identity = WindowsIdentity.GetCurrent()) { return identity.User != null && IdentityMatches(expectedSid, expectedSession, identity.User.Value, TokenInt(identity.Token, 12), TokenInt(identity.Token, 20), Integrity(identity.Token)); }
-    }
-    public static LaunchReceipt Start(string applicationPath, string arguments, int sessionId)
-    {
-        if (sessionId <= 0) throw new InvalidOperationException("User workers require a verified same-user interactive session; SYSTEM/cross-session launch is unsupported.");
-        string expectedSid = WindowsIdentity.GetCurrent().User.Value;
-        Process explorer = null;
-        foreach (var candidate in Process.GetProcessesByName("explorer")) {
-            if (candidate.SessionId != sessionId) { candidate.Dispose(); continue; }
-            if (explorer != null) { candidate.Dispose(); explorer.Dispose(); throw new InvalidOperationException("Ambiguous Explorer identity in intended session; worker blocked."); }
-            explorer = candidate;
-        }
-        if (explorer == null) throw new InvalidOperationException("No Explorer in the intended session; worker blocked.");
-        IntPtr processHandle = IntPtr.Zero, token = IntPtr.Zero, primaryToken = IntPtr.Zero;
-        try {
-            // Process.Handle retains the exact process instance, preventing PID reuse.
-            processHandle = explorer.Handle;
-            if (processHandle == IntPtr.Zero) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "Unable to open the Explorer process.");
-            if (!OpenProcessToken(processHandle, TOKEN_ASSIGN_PRIMARY | TOKEN_DUPLICATE | TOKEN_QUERY, out token)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "Unable to open the Explorer token.");
-            using (var identity = new WindowsIdentity(token)) {
-                if (identity.User == null || !IdentityMatches(expectedSid, sessionId, identity.User.Value, TokenInt(token, 12), TokenInt(token, 20), Integrity(token)))
-                    throw new InvalidOperationException("Explorer SID/session/integrity/elevation mismatch; worker blocked.");
-            }
-            if (!DuplicateTokenEx(token, TOKEN_ALL_ACCESS, IntPtr.Zero, SecurityImpersonation, TokenPrimary, out primaryToken)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "Unable to duplicate the Explorer token.");
-            var startupInfo = new STARTUPINFO(); startupInfo.cb = Marshal.SizeOf(startupInfo);
-            PROCESS_INFORMATION processInformation;
-            var commandLine = "\"" + applicationPath + "\" " + arguments;
-            if (!CreateProcessWithTokenW(primaryToken, LOGON_WITH_PROFILE, applicationPath, commandLine, 0x08000000, IntPtr.Zero, null, ref startupInfo, out processInformation)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "Unable to start the Explorer-token worker.");
-            var launched = new LaunchReceipt(); launched.Id = processInformation.dwProcessId;
-            FILETIME created, exited, kernel, user;
-            if (GetProcessTimes(processInformation.hProcess, out created, out exited, out kernel, out user))
-                launched.CreatedUtc = DateTime.FromFileTimeUtc(((long)created.High << 32) | created.Low).ToString("o");
-            CloseHandle(processInformation.hThread); CloseHandle(processInformation.hProcess);
-            return launched;
-        }
-        finally { if (primaryToken != IntPtr.Zero) CloseHandle(primaryToken); if (token != IntPtr.Zero) CloseHandle(token); if (explorer != null) explorer.Dispose(); }
-    }
-}
-'@
-    }
-
-    $sessionId = (Get-Process -Id $PID -ErrorAction Stop).SessionId
-    return [ReparoExplorerTokenLauncherV1448]::Start($ApplicationPath, $Arguments, $sessionId)
 }
 
 function New-ReparoWingetWorkerScript {

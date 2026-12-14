@@ -4,7 +4,7 @@ $ErrorActionPreference='Stop'
 $tokens=$null;$errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path (Split-Path -Parent $PSScriptRoot) 'Reparo.ps1'),[ref]$tokens,[ref]$errors)
 if($errors.Count){throw ($errors | Out-String)}
-$normalization=$ast.Find({param($n) $n -is [Management.Automation.Language.IfStatementAst] -and $n.Clauses[0].Item1.Extent.Text -eq '$PowerShell7Only'},$true)
+$normalization=$ast.Find({param($n) $n -is [Management.Automation.Language.IfStatementAst] -and $n.Clauses[0].Item1.Extent.Text -eq '$App' -and $n.Extent.Text.Contains('$windowsForceSections')},$true)
 foreach($name in 'Invoke-ReparoCommandStep'){
     $node=$ast.Find({param($n)$n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true)
     Invoke-Expression $node.Extent.Text
@@ -19,7 +19,7 @@ function Test-ReparoSectionSelected {param($Section) return $Section -in $Includ
 function Resolve-ReparoShell {throw 'Preview attempted to resolve an execution shell.'}
 function Invoke-ReparoTimedCommand {throw 'Preview attempted to execute a command.'}
 function Add-ReparoSummaryRecord {param($Bucket,$Software,$Version,$Method,$Reason) $script:records += [pscustomobject]@{Bucket=$Bucket;Reason=$Reason}}
-$PowerShell7Only=$false; $SevenZip=$false; $Force=$true; $Task=$false; $Update=$false; $WindowsFeatureUpdate=$false
+$App=''; $ThirdParty=$false; $PowerShell7Only=$false; $SevenZip=$false; $Force=$true; $Task=$false; $Update=$false; $WindowsFeatureUpdate=$false
 $windowsForceSections=@('WindowsUpdate','Pip','Steam'); $linuxForceSections=@('Apt','Pip'); $script:ReparoDebug=$false
 foreach($platform in @($true,$false)){
     foreach($previewMode in @($true,$false)){

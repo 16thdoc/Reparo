@@ -33,9 +33,9 @@ $Update=$false; $WindowsFeatureUpdate=$true
 if (-not (Test-ReparoSectionSelected 'WindowsFeatureUpdate')) { throw 'Explicit switch was lost' }
 $WindowsFeatureUpdate=$false; $Include=@('WindowsFeatureUpdate')
 if (-not (Test-ReparoSectionSelected 'WindowsFeatureUpdate')) { throw 'Explicit Include was lost' }
-$normalization=$ast.Find({ param($n) $n -is [System.Management.Automation.Language.IfStatementAst] -and $n.Clauses[0].Item1.Extent.Text -eq '$PowerShell7Only' }, $true)
+$normalization=$ast.Find({ param($n) $n -is [System.Management.Automation.Language.IfStatementAst] -and $n.Clauses[0].Item1.Extent.Text -eq '$App' -and $n.Extent.Text.Contains('$windowsForceSections') }, $true)
 if (-not $normalization) { throw 'CLI selection normalization was not found' }
-$PowerShell7Only=$false; $SevenZip=$false; $Task=$false; $script:ReparoIsWindows=$true
+$App=''; $ThirdParty=$false; $PowerShell7Only=$false; $SevenZip=$false; $Task=$false; $script:ReparoIsWindows=$true
 foreach ($selection in @('force','force-switch','force-include','update')) {
     $Force=$selection -like 'force*'; $Update=$selection -eq 'update'
     $WindowsFeatureUpdate=$selection -eq 'force-switch'
