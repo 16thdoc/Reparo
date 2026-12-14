@@ -192,8 +192,8 @@ if ($PSBoundParameters.ContainsKey('N')) {
     $programs = [Environment]::GetFolderPath('ProgramFiles')
     $folder = Join-Path $programs 'Reparo Preview Updates'
     $manual = Join-Path $folder 'Manual.ps1'
-    $hash = '96C3701C211FBE9735457B9D18EFF1F37F045B1CA259367E427BBDDDF5E579A4'
-    $address = 'https://raw.githubusercontent.com/16thdoc/Reparo/9c99a129bf54650d5f77206d3c4994f2eaed9509/deploy/DesktopPreview/Update-ReparoPreview.ps1'
+    $hash = 'AE4A0860CE6FB678018ECBF6D9B2789568A2418B6D78D08F68730C6DACFAA848'
+    $address = 'https://raw.githubusercontent.com/16thdoc/Reparo/ea33e8a1b4966f938758d78e214a6b7d9cbe8321/deploy/DesktopPreview/Update-ReparoPreview.ps1'
     foreach ($node in @($programs,$folder,$manual)) {
         if ((Test-Path -LiteralPath $node) -and ([IO.File]::GetAttributes($node) -band [IO.FileAttributes]::ReparsePoint)) {
             throw 'Redirected development updater path refused.'
