@@ -98,7 +98,7 @@ internal sealed class Host : IDisposable
     private Icon? icon;
     private int frame;
     private (string State,int Passes,int Restarts)? lastJob;
-    private bool checking,updating,failed,leaving,optionsOpen,cancelling,exitWhenDone;
+    private bool checking,updating,failed,leaving,optionsOpen,exitWhenDone;
     private readonly DispatcherTimer progress=new() {Interval=TimeSpan.FromSeconds(2)};
     private string results="";
     private static readonly string StatePath=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -276,17 +276,6 @@ internal sealed class Host : IDisposable
         catch(Exception) { window.Status.Text="Catch Up status unavailable. Check reparo2 -CatchUpStatus."; }
     }
 
-    private async Task CancelJob()
-    {
-        Open();
-        if (cancelling || MessageBox.Show(window,"Stop Catch Up at the next safe boundary? Any active installer will finish.",
-            "Cancel Catch Up",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes) return;
-        cancelling=true;
-        try { var result=await Engine.Run(new(Scope.Cancel)); window.Status.Text=result.Summary; }
-        catch(Exception e) { window.Status.Text=e.Message; }
-        finally { cancelling=false; PollJob(); }
-    }
-
     internal void Start(bool show)
     {
         if (show) Open();
@@ -392,7 +381,16 @@ internal sealed class Host : IDisposable
 
     private async Task Update(Request request)
     {
-        if (request.Target==Scope.Cancel) { await CancelJob(); return; }
+        if (Engine.AdminAction(request) is string skipped)
+        {
+            Open();
+            DiagnosticLog.Current.Record(ActivityKind.Update,ActivityState.Skipped,request:request);
+            results=skipped;
+            window.Results.Content="Admin command";
+            window.Results.Visibility=Visibility.Visible;
+            window.Status.Text="Skipped. View results for the administrator command.";
+            return;
+        }
         if (updating || checking || leaving || window.CatchUpActive) { Open(); return; }
         updating=true;
         bool started=false;
@@ -411,6 +409,7 @@ internal sealed class Host : IDisposable
             var outcome=await Engine.Run(request,trace);
             failed=!outcome.Success;
             DiagnosticLog.Current.Record(ActivityKind.Update,failed?ActivityState.Failed:ActivityState.Finished,clock,request:request,trace:trace);
+            window.Results.Content="View results";
             results=outcome.Summary;
         }
         catch(Exception error)

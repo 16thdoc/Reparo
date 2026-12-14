@@ -7,7 +7,8 @@ $ast = [System.Management.Automation.Language.Parser]::ParseFile($scriptPath,[re
 if ($errors) { throw ($errors | Out-String) }
 foreach ($name in 'Get-ReparoRunReport','Select-ReparoTargetUpdates','Test-ReparoSectionSelected',
                   'New-ReparoWingetUpgradeQueueCommand','ConvertTo-ReparoPowerShellLiteral','ConvertFrom-ReparoWingetTable',
-                  'Get-ReparoWingetNonElevatedSessionReason') {
+                  'Get-ReparoWingetNonElevatedSessionReason','Get-ReparoUserInstaller','Get-ReparoUserInstallerFlags',
+                  'Select-ReparoUserUpdates','Get-ReparoWingetWorkerFailureReason','Invoke-ReparoCommandStep') {
     $def = $ast.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$true)
     if (-not $def) { throw "Missing $name" }
     . ([scriptblock]::Create($def.Extent.Text))
@@ -63,6 +64,44 @@ Assert-PreviewCheck ($report -match 'Ubuntu  -  2 dependency' -and $report -matc
 Assert-PreviewCheck ($report -match 'Example \[winget\].*publisher' -and $report -match 'Example \[pip\].*reported' -and -not ($report -match 'command error')) 'one final outcome per source and package'
 Assert-PreviewCheck ($report -match 'Agent.*still running' -and $report -match 'Pending reboot.*Yes' -and $report -match 'Save work and close') 'actionable skipped and restart information'
 Assert-PreviewCheck (Get-ReparoWingetNonElevatedSessionReason -Output 'This operation is not permitted from an administrator context on packages installed within the user scope.') 'user-scope rejection recognized'
+# No live installer, task, UAC or package manager in these tests.
+function Invoke-ReparoUserPackageProbe {
+    param($Arguments)
+    if ($Arguments -like 'list *') { return $script:inventory }
+    if ($Arguments -like 'show *') { return $script:manifest }
+    throw 'Unexpected mutating command in preflight'
+}
+$inventory='My Tool  My.Tool  1.0  2.0 winget'
+$manifest='  Installer Type: exe'
+$blockedRows=@(Select-ReparoUserUpdates -Rows $rows -Source winget)
+Assert-PreviewCheck ($blockedRows.Count -eq 1 -and $blockedRows[0].Id -eq 'Hold.App' -and
+    $skipped -contains 'My.Tool' -and $skipped -contains 'Vendor.Other') 'skip Win32 and missing user matches before Force, preserve protected reasons'
+$manifest='  Installer Type: msix'
+$approved=@(Select-ReparoUserUpdates -Rows $rows -Source winget)
+$command=New-ReparoWingetUpgradeQueueCommand -Section Winget -PendingUpdates $approved
+Assert-PreviewCheck ($command.Contains('--scope user --installer-type msix --skip-dependencies --authentication-mode silent') -and
+    $command.Contains('--disable-interactivity --silent') -and !$command.Contains('Vendor.Other')) 'only verified user upgrades reach the queue with constrained installer flags'
+$inventory=$inventory+[Environment]::NewLine+$inventory
+Assert-PreviewCheck (!(Get-ReparoUserInstaller My.Tool winget)) 'ambiguous scope does not grant permission'
+$inventory='Store App  9N0DX20HK701  1.0  2.0 msstore'
+$manifest='  Installer Type: msstore'
+Assert-PreviewCheck ((Get-ReparoUserInstaller 9N0DX20HK701 msstore) -eq 'msstore') 'verified Store user package'
+$manifest=$manifest+[Environment]::NewLine+'  Installer Type: exe'
+Assert-PreviewCheck (!(Get-ReparoUserInstaller 9N0DX20HK701 msstore)) 'conflicting manifest fails closed'
+$manifest=$null
+Assert-PreviewCheck (!(Get-ReparoUserInstaller 9N0DX20HK701 msstore)) 'unavailable user manifest fails closed'
+$failure=[pscustomobject]@{SkippedBeforeLaunch=$true;ExitCode=$null;Output=@('No verified prompt-free user installer.')}
+Assert-PreviewCheck ((Get-ReparoWingetWorkerFailureReason $failure) -like '*prompt-free*') 'blocked fallback keeps skip reason without manufacturing an exit'
+function Write-Skip { }
+$script:ReparoUserRun=$true
+foreach($lane in 'PowerShell7','Choco','7Zip','Wsl','Scoop') {
+    $Include=@($lane)
+    $was=$skipped.Count
+    Invoke-ReparoCommandStep -Section $lane -Command 'throw "No worker should launch"'
+    Assert-PreviewCheck ($skipped.Count -eq ($was+1)) "standard account skips $lane before execution"
+}
+$script:ReparoUserRun=$false
+$Include=@()
 # Stop at the argument boundary even if a future regression accepts bad input.
 $prefix = $ast.Extent.Text.Split([string[]]@('# Restrict the target first.'),[StringSplitOptions]::None)
 if ($prefix.Count -ne 2) { throw 'Argument guard not found.' }
