@@ -310,7 +310,7 @@ if ($script:ReparoDesktopPreview) {
     if ($Install -or $New -or $Latest -or $Ninja -or $Task -or $Time -or $Headless) {
         throw 'Use the stable reparo command for installation, self-update and scheduled jobs.'
     }
-    if ($Version) { Write-Host 'Reparo Desktop 2.0.0-preview.5  |  CLI engine base follows' }
+    if ($Version) { Write-Host 'Reparo Desktop 2.0.0-preview.6  |  CLI engine base follows' }
 }
 
 if ($PSBoundParameters.ContainsKey('DesktopOwner')) {
@@ -376,7 +376,14 @@ if ($PSBoundParameters.ContainsKey('Tray') -or $PSBoundParameters.ContainsKey('G
     } else {
         $child = Start-Process -FilePath $desktop -ArgumentList $action -WindowStyle Hidden -PassThru -ErrorAction Stop
     }
-    if ($child -and (-not $child.WaitForExit(15000) -or $child.ExitCode -ne 0)) { throw "$label change could not be confirmed." }
+    if ($child) {
+        try {
+            # Get-Process does not retain a native handle. Acquire it before
+            # waiting or Windows PowerShell loses the terminal exit code.
+            [void]$child.Handle
+            if (-not $child.WaitForExit(15000) -or $child.ExitCode -ne 0) { throw "$label change could not be confirmed." }
+        } finally { $child.Dispose() }
+    }
     if ((Test-DesktopSetting) -ne ($value -eq 'Enable')) { throw "$label readback failed." }
     Write-Output ("{0} control completed for this user ({1})." -f $label,$value)
     return
