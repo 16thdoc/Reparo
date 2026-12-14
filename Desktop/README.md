@@ -1,4 +1,4 @@
-# Reparo Desktop 2.0.0-preview.2
+# Reparo Desktop 2.0.0-preview.4
 
 The Windows preview pairs an opt-in WPF application with its own copy of the
 CLI engine. The existing **reparo** command and its release channel keep their
@@ -15,21 +15,37 @@ reparo2 -Gui
 reparo2 -Tray Status
 reparo2 -Tray Enable
 reparo2 -Tray Disable
+reparo2 -StartWithWindows Enable
+reparo2 -StartWithWindows Disable
+reparo2 -StartWithWindows Status
 ~~~
 
-Enable starts the seal and adds a Run entry for the current user. Disable removes
-only the matching entry. A tray-free installation doesn't start a resident
-process. Opening the window manually checks for updates once. An elevated
-terminal delegates desktop controls to its verified standard user in the same
-session. Session zero and ambiguous users cannot open a desktop. Status reports
-the startup setting. Windows may put the icon in its overflow area.
+The tray and Start with Windows are independent per-user settings. Enabling
+the tray shows the seal immediately. Start with Windows adds a sign-in entry
+for this account. With just startup enabled the dashboard opens at sign-in.
+With both enabled the seal starts quietly. Disabling the tray keeps the startup
+choice. A matching earlier pilot entry initializes both preferences to on.
+Fresh accounts start with both off. Windows may put the icon in its overflow
+area. An elevated terminal routes controls through the signed-in user's
+standard desktop session. Session zero cannot open the desktop.
 
-Left-click the seal to open the ledger. The context menu offers a check, regular
-and forced updates, a separate Force action allowing a reboot, Windows only,
-third-party only and exit until the next sign-in. Every maintenance action has
-a confirmation dialog. The dashboard initially selects Force for selected apps
-and Update all. The Windows-only action always uses the ordinary Windows lane.
-Force can discard unsaved work. It never grants reboot permission on its own.
+On first use choose Manual, Monitor or Automatic. Monitor turns on the tray.
+Start with Windows is a separate toggle. Automatic opens the schedule for
+review. Closing the dashboard hides it when Close to system tray is on.
+An active update continues if the window closes or the tray is disabled.
+
+Left-click the seal to open the ledger. Right-click to check, update, force,
+allow a restart with Force, run Catch Up, limit to Windows or apps, snooze
+alerts, view history, edit settings or toggle Start with Windows. Exit until
+next sign-in leaves both preferences intact. With startup off it reads Exit
+Reparo. Disable system tray persists until you turn it back on. Neither exit
+stops a scheduled job or cancels maintenance.
+
+Interactive updates ask for confirmation. Force starts on in the dashboard
+and can discard unsaved work. Windows only always uses the normal Windows
+lane. Reboot permission starts off. You can enable it for Catch Up and Force
+all in Settings. The regular Update and Force update tray actions keep
+automatic restarts off. Select the separate reboot action to opt in there.
 
 ~~~powershell
 reparo2 -App winget:Mozilla.Firefox -Preview
@@ -49,7 +65,7 @@ terminating a verified matching desktop process. No timer option is enabled.
 
 ## Read the seal
 
-The tray checks at launch and every six hours while running. Check now refreshes
+Opening Reparo checks once. Automatic checks default to every six hours while running. Choose 1, 3, 6, 12 or 24 hours or turn the timer off. Check now refreshes
 immediately. Discovery reads WinGet and Microsoft Store availability, the local
 Windows Update cache and the two Windows pending-restart markers used by Reparo.
 This is a count of those sources. It excludes development toolchains and WSL.
@@ -62,10 +78,10 @@ red asks you to review the last result, and a question mark indicates missing
 information. An active action takes priority, followed by failures, a restart
 and available updates. Hover text keeps both counts and reboot status accessible.
 
-Both notification checkboxes default to off. They apply independently when the
+Both notification toggles default to off. They apply independently when the
 tray is enabled. Updates trigger a balloon for the initial positive count or a
 count increase. A pending restart triggers one on detection. Repeat checks of
-unchanged state stay quiet during that session. Counts, time and scan status
+unchanged state stay quiet during that session. Snooze for one hour, four hours, until tomorrow or indefinitely. Resume in Settings or the tray menu. Counts, time and scan status
 are local to the user in %LOCALAPPDATA%\Reparo\Desktop\status.json. Preferences
 are under HKCU\Software\Reparo\Desktop.
 
@@ -74,6 +90,81 @@ dependency changes by distribution. It distinguishes updater reports from
 observed version changes. Failures, skips and pending work remain separate.
 Raw receipts keep command diagnostics. The short repair handoff remains available.
 An inaccessible result requires inspecting the logs before retrying.
+
+## History and exclusions
+
+History reads final machine and per-user reports plus protected maintenance
+logs. New receipts include installed and offered versions where supplied by
+the manager. Reported success and independently confirmed changes remain
+distinct. Right-click an app to skip the next matching run, ignore the
+offered version, turn off automatic updates or restore them. One skipped run
+includes all its Catch Up passes. Settings can restore rules for apps that
+are no longer listed. Rules follow the exact WinGet or Store source and ID
+for this user across preview bulk actions. Explicit CLI selection, unrelated
+package managers, the stable CLI and vendor self-updaters are separate.
+Machine version locks and publisher protections still apply.
+
+## Catch Up
+
+From an elevated Windows terminal in your own signed-in session, run one of
+the following. Preview creates no job, task or restart.
+
+~~~powershell
+reparo2 -CatchUp -Preview
+reparo2 -CatchUp
+reparo2 -CatchUp -Force -AllowReboot -MaxReboots 3
+reparo2 -CatchUpStatus
+reparo2 -CancelCatchUp
+~~~
+
+Every pass runs the full standard Update or the explicitly selected Force
+scope, including Windows and third-party applications. Force has a broader
+set of managers. An existing pending reboot can require a restart before the
+first pass. When a restart is needed, a temporary task resumes at the same
+administrator's next sign-in after a new boot. The task uses an interactive
+token. Reparo never stores a password or enables automatic sign-in. It works
+independently of the tray and the dashboard startup switch.
+
+Without -AllowReboot restart manually. With permission, the controller offers
+a 60-second restart warning. Cancel there to defer the restart. Cancel Catch
+Up in the dashboard or CLI to stop after an active installer pass. A blocked
+restart may need manual action. The default limit is five restarts. Use
+-MaxReboots with -AllowReboot for a limit of one to ten. A job stops at ten
+passes, expires after 24 hours, checks the installation hashes and refuses to
+repeat identical changes. A failed, blocked, unresolved or incomplete receipt
+ends the loop for review. A clean pass means no further reported changes in
+the checked sources. Review skipped items and partial results in History.
+Unrecognized localized source output can require manual review. Check status
+and inspect active installers after an interruption before cancelling or
+starting another run. Protected checkpoints and pass logs live under
+%ProgramFiles%\Reparo Maintenance.
+
+## Daily maintenance
+
+Scheduling starts off. Choose a local start time and a 30-minute to six-hour
+window. Saving requires elevation from the same account. This registers a
+separate daily Windows task for the signed-in user. A missed run waits until
+the next scheduled time. Each run makes a single full pass. Force and automatic
+reboot are two additional opt-ins, both initially off. A running installer
+may finish outside the window. Reparo checks the deadline again before
+requesting a restart. The schedule operates independently of the system tray.
+Turn off scheduling in Settings to remove the task.
+
+## Installer and rollback
+
+Run Reparo-2.0.0-preview.4-Setup-x64.exe on Windows x64. Close the preview and
+exit the seal first. The unsigned EXE requires administrator approval, carries
+a self-contained .NET desktop app and installs its embedded MSI. A recognized
+unmanaged Preview 2 is backed up before migration. Unknown contents block
+migration. A managed preview can upgrade in place. Open a new terminal for
+the separate reparo2 command, or launch Reparo Desktop Preview from Start.
+The stable reparo command and its Tuesday self-update remain separate.
+
+Before uninstalling, turn off scheduled maintenance, cancel any Catch Up job,
+disable Start with Windows and the tray for each enrolled account, wait for
+workers and exit the preview. Remove Reparo Desktop Preview from Installed
+Apps. Personal settings, logs and migration backups are retained. To return
+to an earlier managed preview, uninstall first and use its original installer.
 
 ## Build and verify
 
@@ -86,6 +177,8 @@ dotnet build Tests\Desktop\Reparo.Desktop.Checks.csproj -c Release
 .\Tests\Desktop\bin\Release\net10.0-windows\Reparo.Desktop.Checks.exe "$env:TEMP\reparo-preview.png"
 powershell.exe -NoProfile -File Tests\Test-ReparoDesktop.ps1
 pwsh.exe -NoProfile -File Tests\Test-ReparoDesktop.ps1
+powershell.exe -NoProfile -File Tests\Test-ReparoCatchUp.ps1
+pwsh.exe -NoProfile -File Tests\Test-ReparoCatchUp.ps1
 ~~~
 
 Run the Windows and Linux profiles in [local checks](../docs/local-checks.md).
@@ -95,34 +188,13 @@ path. The standalone native Linux client, its reporting and cron stay on their
 existing release. The production manifest stays unchanged. The candidate
 manifest pins the CLI source separately.
 
-## Isolated installation
+## Package the preview
 
-The pilot requires an existing stable CLI and the x64 .NET 10 Windows Desktop
-Runtime. Package the five files from the desktop build at the root of a ZIP.
-
-~~~powershell
-$bin = Resolve-Path Desktop\bin\Release\net10.0-windows
-$names = 'Reparo.Desktop.exe','Reparo.Desktop.dll','Reparo.Desktop.runtimeconfig.json','Reparo.Desktop.deps.json','Reparo.ps1'
-$files = $names | ForEach-Object { Join-Path $bin $_ }
-Compress-Archive -LiteralPath $files -DestinationPath .\preview.zip
-Get-FileHash .\preview.zip -Algorithm SHA256
-~~~
-
-Use the digest recorded by the trusted build to verify the package at the
-destination. Run the following in an elevated Windows PowerShell session.
+Use the WiX 5.0.2 CLI and an empty output path. Build.ps1 publishes a
+self-contained win-x64 application, packages the MSI and embeds it in the EXE.
+Use --verify to check the embedded payload without installing. The preview
+uses internal MSI version 1.99.4 so a future stable 2.0 upgrade remains possible.
 
 ~~~powershell
-.\deploy\Install-ReparoDesktopPreview.ps1 -Archive .\preview.zip -Sha256 $expectedDigest
+.\deploy\DesktopSetup\Build.ps1 -Output C:\Build\Reparo4 -Wix C:\Tools\wix.exe
 ~~~
-
-The installer refuses occupied targets. It adds Program Files\Reparo Desktop
-Preview and a separate reparo2.cmd in the existing stable bin directory. It keeps
-a protected install receipt and the verified archive. It does not enable startup.
-Use the stable command for installation, scheduling and self-update. The Tuesday
-job does not distribute this pilot.
-
-For rollback, disable the tray for each enrolled user, exit the preview and
-verify there are no active workers. Check every installed file against the
-receipt, then archive the verified preview folder and only its reparo2.cmd shim
-outside the command path. Keep user settings, version locks, logs, production
-files and scheduled tasks intact. The pilot does not implement an MSI lifecycle.

@@ -39,10 +39,17 @@ internal static class Checks
         void Record(Request request) => clicks.Add(string.Join(" ",Engine.Arguments(request)));
         using(var trayMenu=new System.Windows.Forms.ContextMenuStrip())
         {
-            Host.ConfigureMenu(trayMenu,()=>clicks.Add("open"),()=>clicks.Add("scan"),Record,()=>clicks.Add("exit"));
+            bool startup=false;
+            Host.ConfigureMenu(trayMenu,()=>clicks.Add("open"),()=>clicks.Add("scan"),Record,()=>clicks.Add("exit"),
+                ()=>clicks.Add("history"),()=>clicks.Add("settings"),v=>startup=v,()=>clicks.Add("disable"),h=>clicks.Add("quiet"+h),
+                ()=>startup,()=>new(Scope.CatchUp),()=>false);
             foreach(System.Windows.Forms.ToolStripItem item in trayMenu.Items)
-                if (item is System.Windows.Forms.ToolStripMenuItem) item.PerformClick();
-            Expect(string.Join("|",clicks)=="open|scan|-Update|-Force|-Force -AllowReboot|-WindowsUpdate|-ThirdParty|exit","actual tray menu click routing");
+                if (item is System.Windows.Forms.ToolStripMenuItem entry) {
+                    item.PerformClick();
+                    foreach(System.Windows.Forms.ToolStripItem child in entry.DropDownItems) child.PerformClick();
+                }
+            Expect(startup,"tray startup toggle");
+            Expect(string.Join("|",clicks)=="open|scan|-Update|-Force|-Force -AllowReboot|-CatchUp|-WindowsUpdate|-ThirdParty|quiet1|quiet4|quiet24|quiet-1|quiet0|history|settings|exit|disable","actual tray menu click routing");
         }
         clicks.Clear();
         window.Requested+=Record;
@@ -106,6 +113,36 @@ internal static class Checks
             using var icon=Seal.Draw(state,4);
             Expect(icon.Width==32 && icon.Height==32,"tray frame "+state);
         }
+        Expect(Engine.Arguments(new(Scope.CatchUp,true,true,Limit:3)) is ["-CatchUp","-Force","-AllowReboot","-MaxReboots","3"],"bounded Catch Up");
+        Expect(Engine.Arguments(new(Scope.CatchUp,false,true)) is ["-CatchUp","-AllowReboot","-MaxReboots","5"],"restart independent of Force");
+        Expect(Engine.Arguments(new(Scope.Cancel)) is ["-CancelCatchUp"],"cooperative cancellation");
+        foreach(bool startup in new[]{true,false}) {
+            Expect(Startup.ResolveTray(null,startup)==startup,"legacy pilot migration");
+            Expect(Startup.ResolveTray(1,startup) && !Startup.ResolveTray(0,startup),"independent tray choice");
+        }
+        var rules=new Exclusion[]{new("winget:Mozilla.Firefox","Mozilla Firefox","Version","146.0.1")};
+        var filtered=Host.Filter(scan,rules);
+        Expect(filtered.Eligible==4 && !filtered.Apps[0].Selectable && filtered.Apps[1].Selectable,"only matching version excluded");
+        Expect(!rules[0].Applies(scan.Apps[0] with { Available="147" }) && !rules[0].Applies(scan.Apps[0] with {Source="msstore"}),"version and source identity");
+        Expect(new Preferences(true,true,SnoozedUntil:long.MaxValue).Notification(null,scan)=="","snooze preserves hovering");
+        Expect(new WindowPlan(true,120,60,true,false).Arguments() is ["-Mode","SetSchedule","-Minute","120","-Minutes","60","-Aggressive"],"schedule restart separate");
+        Expect(new WindowPlan().Arguments() is ["-Mode","RemoveSchedule"],"schedule opt out");
+        Expect(Journal.Versions("""{"desktop_report":{"Updated":[{"Software":"Tool","Method":"winget","CurrentVersion":"1","Version":"2"}],"Failed":[{"Software":"Agent","Reason":"file in use"}]}}""").Contains("1 → 2"),"versioned history");
+        var welcome=new Options(window,new(),false,false,new(),[],true);
+        Expect(welcome.Manual.IsChecked==true && !welcome.SignIn && !welcome.ShowTray,"first run manual by default");
+        welcome.Monitor.IsChecked=true;
+        Expect(welcome.ShowTray && !welcome.SignIn,"monitor without sign-in");
+        var options=new Options(window,new(),false,false,new(),rules);
+        Expect(options.Selection()==new Preferences() && options.Plan()==new WindowPlan(),"default settings roundtrip");
+        options.StartupToggle.IsChecked=true;
+        Expect(options.SignIn && !options.ShowTray,"startup without tray");
+        options.Tray.IsChecked=true;
+        Click(options.Tray);
+        options.Updates.IsChecked=true;
+        options.Hours.SelectedIndex=0;
+        Expect(options.Selection().Updates && !options.Selection().Reboot && options.Selection().Hours==1,"independent alert switches");
+        Click(window.CatchUp);
+        Expect(clicks[^1]=="-CatchUp -Force","dashboard Catch Up routing");
         window.OnUpdates.IsEnabled=window.OnReboot.IsEnabled=false;
         window.Status.Text="Preview data    ·    Select individual apps above. Update all includes Windows and other configured sources.";
         // Measure and render the real WPF content without showing a window or starting a tray.
@@ -119,6 +156,29 @@ internal static class Checks
         var png=new PngBitmapEncoder();
         png.Frames.Add(BitmapFrame.Create(bmp));
         using (var f=File.Create(args[0])) png.Save(f);
+        welcome.Manual.IsChecked=true;
+        options.Tray.IsChecked=false;
+        options.StartupToggle.IsChecked=false;
+        options.Updates.IsChecked=false;
+        options.Hours.SelectedIndex=2;
+        Click(options.Tray);
+        foreach(var pair in new[]{(welcome,"welcome"),(options,"settings"),(options,"schedule")})
+        {
+            if (pair.Item2=="schedule") options.Tabs.SelectedItem=options.ScheduleTab;
+            var content=pair.Item1.Page;
+            var extent=new Size(670,570);
+            content.Measure(extent);
+            content.Arrange(new Rect(extent));
+            content.UpdateLayout();
+            var shot=new RenderTargetBitmap(670,570,96,96,PixelFormats.Pbgra32);
+            shot.Render(content);
+            var format=new PngBitmapEncoder();
+            format.Frames.Add(BitmapFrame.Create(shot));
+            using var output=File.Create(Path.Combine(Path.GetDirectoryName(args[0])!,pair.Item2+".png"));
+            format.Save(output);
+        }
+        welcome.Close();
+        options.Close();
         window.Close();
         app.Shutdown();
         Console.WriteLine($"{passed} desktop checks passed");

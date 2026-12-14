@@ -13,8 +13,8 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Reparo Desktop Setup")]
 [assembly: AssemblyProduct("Reparo Desktop")]
-[assembly: AssemblyFileVersion("2.0.0.3")]
-[assembly: AssemblyInformationalVersion("2.0.0-preview.3")]
+[assembly: AssemblyFileVersion("2.0.0.4")]
+[assembly: AssemblyInformationalVersion("2.0.0-preview.4")]
 
 internal static class Setup
 {
@@ -240,7 +240,7 @@ internal sealed class Wizard : Form
         heading.ForeColor=Color.FromArgb(106,28,39);
         heading.Text="Reparo Desktop";
         Controls.Add(heading);
-        Controls.Add(new Label {Text="2.0.0 Preview 3   ·   Windows x64",Bounds=new Rectangle(145,76,440,24)});
+        Controls.Add(new Label {Text="2.0.0 Preview 4   ·   Windows x64",Bounds=new Rectangle(145,76,440,24)});
         Controls.Add(new Panel {BackColor=Color.FromArgb(190,150,85),Bounds=new Rectangle(26,120,560,1)});
         description.SetBounds(30,137,553,143);
         description.Text="Includes the desktop app, Start menu shortcut, reparo2 command and .NET runtime. Your stable reparo command and schedule stay in place.\n\n"+

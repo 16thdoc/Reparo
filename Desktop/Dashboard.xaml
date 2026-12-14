@@ -60,6 +60,30 @@
         </Setter.Value>
       </Setter>
     </Style>
+    <Style x:Key="Switch" TargetType="CheckBox">
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="CheckBox">
+            <StackPanel Orientation="Horizontal" Background="Transparent">
+              <Border x:Name="track" Background="#81715C" BorderThickness="1" BorderBrush="#755938" Width="37" Height="20" CornerRadius="10">
+                <Ellipse x:Name="thumb" Width="14" Height="14" Fill="#FFF8E5" Margin="2" HorizontalAlignment="Left"/>
+              </Border>
+              <ContentPresenter Margin="9,0,0,0" VerticalAlignment="Center"/>
+            </StackPanel>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="track" Property="Background" Value="{StaticResource Wine}"/>
+                <Setter TargetName="thumb" Property="HorizontalAlignment" Value="Right"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="track" Property="BorderBrush" Value="#15110C"/></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".55"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
     <Style x:Key="Label" TargetType="TextBlock">
       <Setter Property="FontSize" Value="12"/>
       <Setter Property="FontWeight" Value="SemiBold"/>
@@ -101,6 +125,16 @@
     <Border BorderBrush="#AD7C40" BorderThickness="0,0,0,1" Background="#EDDBB3">
       <Grid ClipToBounds="True">
         <local:Chart/>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,34,0">
+          <Button x:Name="Journal" Content="History" Margin="0,0,9,0"/>
+          <Button x:Name="SettingsButton" ToolTip="Preferences, exclusions and scheduled maintenance">
+            <StackPanel Orientation="Horizontal">
+              <Path Stretch="Uniform" Width="20" Height="20" Margin="0,0,8,0" Fill="#BD8F43" Stroke="#77501F" StrokeThickness="1.2"
+                Data="F0 M9 0 L15 0 16 3 18 4 21 3 24 8 21 10 21 14 24 16 21 21 18 20 16 21 15 24 9 24 8 21 6 20 3 21 0 16 3 14 3 10 0 8 3 3 6 4 8 3Z M16 12 A4 4 0 1 1 8 12 A4 4 0 1 1 16 12Z"/>
+              <TextBlock Text="Settings"/>
+            </StackPanel>
+          </Button>
+        </StackPanel>
         <StackPanel Orientation="Horizontal" Margin="24,0">
           <Image Source="Artwork/Reparo.png" Width="119" Height="119" RenderOptions.BitmapScalingMode="HighQuality"/>
           <StackPanel VerticalAlignment="Center" Margin="12,0,0,0">
@@ -144,12 +178,21 @@
             ScrollViewer.HorizontalScrollBarVisibility="Disabled" Padding="0" ScrollViewer.CanContentScroll="True">
           <ListView.ItemTemplate>
             <DataTemplate>
-              <Grid>
+              <Grid Background="Transparent">
+                <Grid.ContextMenu>
+                  <ContextMenu>
+                    <MenuItem Header="Skip next update" Tag="Once" Click="RuleClick"/>
+                    <MenuItem Header="Ignore this version" Tag="Version" Click="RuleClick"/>
+                    <MenuItem Header="Never automatically update" Tag="Always" Click="RuleClick"/>
+                    <Separator/>
+                    <MenuItem Header="Restore automatic updates" Tag="Restore" Click="RuleClick"/>
+                  </ContextMenu>
+                </Grid.ContextMenu>
                 <Grid.ColumnDefinitions>
                   <ColumnDefinition Width="35"/><ColumnDefinition Width="*"/><ColumnDefinition Width="144"/>
                   <ColumnDefinition Width="155"/><ColumnDefinition Width="146"/>
                 </Grid.ColumnDefinitions>
-                <CheckBox IsChecked="{Binding Chosen, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="{Binding Name}"/>
+                <CheckBox IsEnabled="{Binding Selectable}" IsChecked="{Binding Chosen, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="{Binding Name}"/>
                 <StackPanel Grid.Column="1" Margin="0,0,16,0" ToolTip="{Binding Id}">
                   <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="15" TextTrimming="CharacterEllipsis"/>
                   <TextBlock Text="{Binding Detail}" Foreground="{StaticResource Soft}" FontSize="12" TextTrimming="CharacterEllipsis"/>
@@ -168,11 +211,12 @@
     </Border>
     <Grid Grid.Row="3" Margin="34,15,34,14">
       <StackPanel VerticalAlignment="Center">
-        <CheckBox x:Name="Force" FontWeight="SemiBold" IsChecked="True" Content="Force update"/>
+        <CheckBox x:Name="Force" Style="{StaticResource Switch}" FontWeight="SemiBold" IsChecked="True" Content="Force update"/>
         <TextBlock x:Name="Policy" FontSize="13" Margin="0,5,0,0" Foreground="{StaticResource Soft}"
                   Text="Open apps may close. Save your work first."/>
       </StackPanel>
       <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+        <Button x:Name="CatchUp" Content="Catch Up…" Margin="0,0,9,0"/>
         <Button x:Name="Windows" Content="Windows only" Margin="0,0,9,0"/>
         <Button x:Name="All" Content="Update all" Margin="0,0,9,0"/>
         <Button x:Name="Selected" Background="{StaticResource Wine}" Foreground="White"
@@ -181,15 +225,17 @@
     </Grid>
     <Border Grid.Row="4" BorderBrush="#CBAF7A" BorderThickness="0,1,0,0" Margin="34,0" Padding="0,13">
       <DockPanel>
-        <TextBlock Text="NOTIFY ME" Style="{StaticResource Label}" Margin="0,0,22,0"/>
-        <CheckBox x:Name="OnUpdates" Content="Updates available" Margin="0,0,28,0"/>
-        <CheckBox x:Name="OnReboot" Content="Reboot pending"/>
+        <CheckBox Style="{StaticResource Switch}" x:Name="TraySwitch" Content="System tray" Margin="0,0,26,0"/>
+        <TextBlock Text="NOTIFY ME" Style="{StaticResource Label}" Margin="0,0,14,0"/>
+        <CheckBox Style="{StaticResource Switch}" x:Name="OnUpdates" Content="Updates available" Margin="0,0,28,0"/>
+        <CheckBox Style="{StaticResource Switch}" x:Name="OnReboot" Content="Reboot pending"/>
         <TextBlock x:Name="TrayState" HorizontalAlignment="Right" VerticalAlignment="Center"
-            Foreground="{StaticResource Soft}" Text="Tray off  ·  reparo2 -Tray Enable"/>
+            Foreground="{StaticResource Soft}" Text="Tray off"/>
       </DockPanel>
     </Border>
     <Border Grid.Row="5" Background="#4C2022" Padding="34,10">
       <DockPanel>
+        <Button x:Name="CancelJob" DockPanel.Dock="Right" Content="Cancel Catch Up" Visibility="Collapsed" Padding="9,4"/>
         <Button x:Name="Results" DockPanel.Dock="Right" Content="View results" Margin="8,0,0,0" Padding="8,3"
                 Background="Transparent" Foreground="#FFF0CC" Visibility="Collapsed"/>
         <TextBlock x:Name="Status" FontSize="13" Foreground="#FFF0CC" TextWrapping="Wrap" VerticalAlignment="Center"

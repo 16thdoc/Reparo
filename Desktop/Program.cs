@@ -18,7 +18,7 @@ internal static class Program
     static int Main(string[] args)
     {
         var command=args.Length==0 ? "--open" : args.Length==1 ? args[0] : "";
-        if (command is not ("--tray" or "--open" or "--enable" or "--disable")) return 2;
+        if (command is not ("--tray" or "--resident" or "--open" or "--enable" or "--disable" or "--startup-enable" or "--startup-disable")) return 2;
         try
         {
             using var identity=WindowsIdentity.GetCurrent();
@@ -28,16 +28,22 @@ internal static class Program
             using var open=new EventWaitHandle(false,EventResetMode.AutoReset,prefix+"-open");
             using var reload=new EventWaitHandle(false,EventResetMode.AutoReset,prefix+"-reload");
             using var live=new EventWaitHandle(false,EventResetMode.ManualReset,prefix+"-visible");
+            if (command is "--startup-enable" or "--startup-disable")
+            {
+                Startup.Set(command=="--startup-enable");
+                reload.Set();
+                return 0;
+            }
             if (command is "--enable" or "--disable")
             {
                 bool enable=command=="--enable";
-                Startup.Set(enable);
+                Startup.SetTray(enable);
                 reload.Set();
                 if (enable)
                 {
                     if (!live.WaitOne(0))
                     {
-                        using var child=Process.Start(new ProcessStartInfo(Environment.ProcessPath!,"--tray"){
+                        using var child=Process.Start(new ProcessStartInfo(Environment.ProcessPath!,"--resident"){
                             UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=AppContext.BaseDirectory});
                         if (!live.WaitOne(10000)) return 4;
                     }
@@ -50,6 +56,8 @@ internal static class Program
                 return 0;
             }
             if (command=="--tray" && !Startup.Enabled) return 0;
+            if (command=="--resident" && !Startup.Tray) return 0;
+            if (command=="--tray" && !Startup.Tray) command="--open";
             using var singleton=new Mutex(true,prefix+"-instance",out bool created);
             if (!created)
             {
@@ -89,7 +97,8 @@ internal sealed class Host : IDisposable
     private Scan? last;
     private Icon? icon;
     private int frame;
-    private bool checking,updating,failed,leaving;
+    private bool checking,updating,failed,leaving,optionsOpen,cancelling,exitWhenDone;
+    private readonly DispatcherTimer progress=new() {Interval=TimeSpan.FromSeconds(2)};
     private string results="";
     private static readonly string StatePath=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "Reparo","Desktop","status.json");
@@ -104,20 +113,37 @@ internal sealed class Host : IDisposable
         window.Check+=()=>_=Refresh();
         window.Requested+=run=>_=Update(run);
         window.PreferencesChanged+=Save;
+        window.SettingsButton.Click+=(_,_)=>OptionsDialog();
+        window.Journal.Click+=(_,_)=>Journal.Show(window);
+        window.TraySwitch.Click+=(_,_)=>Change(()=>Startup.SetTray(window.TraySwitch.IsChecked==true));
+        window.RuleChanged+=(package,mode)=>{
+            Change(()=>Exclusion.Change(package.Key,mode=="Restore"?null:new(package.Key,package.Name,mode,package.Available)));
+            ApplyRules();
+        };
+        progress.Tick+=(_,_)=>PollJob();
         window.Closing+=(_,e)=>{
             if (leaving) return;
-            if (tray.Visible || updating) { e.Cancel=true; window.Hide(); }
+            if ((tray.Visible && settings.CloseToTray) || updating) {
+                e.Cancel=true;
+                exitWhenDone=updating && !(tray.Visible && settings.CloseToTray);
+                window.Hide();
+            }
             else { e.Cancel=true; app.Dispatcher.BeginInvoke(Exit); }
         };
         window.Results.Click+=(_,_)=>ShowResults();
         tray.MouseClick+=(_,e)=>{if (e.Button==Forms.MouseButtons.Left) Open();};
-        ConfigureMenu(menu,Open,()=>_=Refresh(),request=>_=Update(request),Exit);
+        ConfigureMenu(menu,Open,()=>_=Refresh(),request=>_=Update(request),Exit,
+            ()=>{ Open(); Journal.Show(window); },()=>OptionsDialog(),
+            value=>Change(()=>Startup.Set(value)),()=>Change(()=>Startup.SetTray(false)),
+            hours=>Change(()=>(settings with {SnoozedUntil=Preferences.Snooze(hours,DateTimeOffset.Now)}).Save()),
+            ()=>Startup.Enabled,()=>new(Scope.CatchUp,settings.Force,settings.AllowRestart,Limit:settings.Limit),()=>window.CatchUpActive);
         tray.ContextMenuStrip=menu;
         timer.Tick+=(_,_)=>_=Refresh();
         animation.Tick+=(_,_)=>Draw();
     }
 
-    internal static void ConfigureMenu(Forms.ContextMenuStrip menu, Action open, Action check, Action<Request> requestUpdate, Action exit)
+    internal static void ConfigureMenu(Forms.ContextMenuStrip menu,Action open,Action check,Action<Request> requestUpdate,Action exit,
+        Action history,Action options,Action<bool> startup,Action disable,Action<int> snooze,Func<bool> isStartup,Func<Request> catchUp,Func<bool> active)
     {
         menu.Items.Add("Open Reparo",null,(_,_)=>open());
         menu.Items.Add("Check now",null,(_,_)=>check());
@@ -126,21 +152,148 @@ internal sealed class Host : IDisposable
         Action("Update",new(Scope.All));
         Action("Force update…",new(Scope.All,true));
         Action("Force update and allow reboot…",new(Scope.All,true,true));
+        var run=menu.Items.Add("Catch Up…",null,(_,_)=>requestUpdate(active()?new(Scope.Cancel):catchUp()));
+        menu.Items.Add(new Forms.ToolStripSeparator());
         Action("Windows only…",new(Scope.Windows));
         Action("Third-party only…",new(Scope.ThirdParty));
         menu.Items.Add(new Forms.ToolStripSeparator());
-        menu.Items.Add("Exit until next sign-in",null,(_,_)=>exit());
+        var quiet=new Forms.ToolStripMenuItem("Snooze notifications");
+        foreach(var (name,hours) in new[]{("One hour",1),("Four hours",4),("Until tomorrow",24),("Indefinitely",-1),("Resume notifications",0)})
+            quiet.DropDownItems.Add(name,null,(_,_)=>snooze(hours));
+        menu.Items.Add(quiet);
+        menu.Items.Add("Maintenance history",null,(_,_)=>history());
+        menu.Items.Add("Settings",null,(_,_)=>options());
+        var toggle=new StartupSwitch(isStartup());
+        toggle.Click+=(_,_)=>{startup(!isStartup());toggle.Value=isStartup();};
+        menu.Items.Add(toggle);
+        menu.Items.Add(new Forms.ToolStripSeparator());
+        var leave=menu.Items.Add("Exit until next sign-in",null,(_,_)=>exit());
+        menu.Items.Add("Disable system tray",null,(_,_)=>disable());
+        menu.Opening+=(_,_)=>{
+            toggle.Value=isStartup();
+            leave.Text=toggle.Value?"Exit until next sign-in":"Exit Reparo";
+            run.Text=active()?"Cancel Catch Up…":"Catch Up…";
+        };
+    }
+
+    private sealed class StartupSwitch : Forms.ToolStripMenuItem
+    {
+        internal bool Value;
+        internal StartupSwitch(bool value):base("Start with Windows") { Value=value; AccessibleRole=Forms.AccessibleRole.CheckButton; }
+        protected override void OnPaint(Forms.PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            float scale=e.Graphics.DpiX/96f;
+            var g=e.Graphics;
+            var state=g.Save();
+            g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            g.TranslateTransform(Width-44*scale,Height/2f-8*scale);
+            g.ScaleTransform(scale,scale);
+            var fill=Value?Brushes.Maroon:Brushes.DimGray;
+            g.FillEllipse(fill,0,0,16,16);
+            g.FillRectangle(fill,8,0,15,16);
+            g.FillEllipse(fill,15,0,16,16);
+            g.FillEllipse(Brushes.FloralWhite,Value?17:2,2,12,12);
+            g.Restore(state);
+        }
+    }
+
+    private void Change(Action write)
+    {
+        try { write(); }
+        catch(Exception e) { MessageBox.Show(e.Message,"Reparo · Settings"); }
+        settings=Preferences.Read();
+        Sync();
+    }
+
+    private void OptionsDialog(bool first=false)
+    {
+        if (optionsOpen) { Open(); return; }
+        optionsOpen=true;
+        try
+        {
+            Open();
+            var dialog=new Options(window,settings,Startup.Tray,Startup.Enabled,WindowPlan.Read(),Exclusion.Read(),first){Owner=window};
+            if (dialog.ShowDialog()==true)
+            {
+                settings=Preferences.Read();
+                Sync();
+                ApplyRules();
+            }
+        }
+        catch(Exception e) { MessageBox.Show(window,e.Message,"Reparo · Settings"); }
+        finally { optionsOpen=false; }
+    }
+
+    private void ApplyRules()
+    {
+        if (last==null || updating || checking) return;
+        last=Filter(last,Exclusion.Read());
+        window.Display(last);
+        Draw();
+    }
+    internal static Scan Filter(Scan scan,Exclusion[] rules)=>scan with {
+        Apps=Array.ConvertAll(scan.Apps,p=>p with {Rule=Array.Find(rules,r=>r.Applies(p))?.Reason})
+    };
+
+    private void PollJob()
+    {
+        try
+        {
+            if (settings.SnoozedUntil!=0 && !settings.Snoozed)
+            {
+                settings=settings with { SnoozedUntil=0 };
+                Sync();
+                last=null;
+            }
+            var job=Job.Read();
+            bool active=job?.Active==true;
+            if (job?.State=="Stopped" && (window.CatchUpActive || results.Length==0))
+            {
+                failed=true;
+                results=job.Summary;
+                window.Results.Visibility=Visibility.Visible;
+            }
+            window.CancelJob.Visibility=active ? Visibility.Visible : Visibility.Collapsed;
+            bool changed=window.CatchUpActive!=active;
+            window.CatchUpActive=active;
+            if (active || changed)
+                window.SetBusy(checking || updating,job?.Summary ?? "Check Catch Up status.");
+            if (changed)
+            {
+                Draw();
+                if (!active && !updating && !checking) _=Refresh();
+            }
+        }
+        catch(Exception) { window.Status.Text="Catch Up status unavailable. Check reparo2 -CatchUpStatus."; }
+    }
+
+    private async Task CancelJob()
+    {
+        Open();
+        if (cancelling || MessageBox.Show(window,"Stop Catch Up at the next safe boundary? Any active installer will finish.",
+            "Cancel Catch Up",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes) return;
+        cancelling=true;
+        try { var result=await Engine.Run(new(Scope.Cancel)); window.Status.Text=result.Summary; }
+        catch(Exception e) { window.Status.Text=e.Message; }
+        finally { cancelling=false; PollJob(); }
     }
 
     internal void Start(bool show)
     {
         if (show) Open();
         Sync();
-        if (!leaving) _=Refresh();
+        if (leaving) return;
+        PollJob();
+        progress.Start();
+        if (show && !settings.Welcomed && !Startup.Tray && !Startup.Enabled && !window.CatchUpActive) OptionsDialog(true);
+        else if (!settings.Welcomed && (Startup.Tray || Startup.Enabled)) Change((settings with { Welcomed=true }).Save);
+        if (!leaving && !window.CatchUpActive) _=Refresh();
     }
 
     internal void Open()
     {
+        exitWhenDone=false;
         window.Show();
         if (window.WindowState==WindowState.Minimized) window.WindowState=WindowState.Normal;
         window.Activate();
@@ -148,39 +301,40 @@ internal sealed class Host : IDisposable
 
     internal void Sync()
     {
-        bool enabled=Startup.Enabled;
-        bool fresh=enabled && !tray.Visible;
-        window.TrayState.Text=enabled ? "Tray on  ·  Checks every 6 hours" : "Tray off  ·  reparo2 -Tray Enable";
+        bool enabled=Startup.Tray;
+        window.TraySwitch.IsChecked=enabled;
+        window.TrayState.Text=!enabled?"Tray off":settings.Snoozed?"Alerts snoozed":
+            settings.AutoCheck?$"Checks every {settings.Hours}h":"Manual checks";
         window.OnReboot.IsEnabled=window.OnUpdates.IsEnabled=enabled;
-        timer.IsEnabled=enabled;
+        window.OnReboot.IsChecked=settings.Reboot;
+        window.OnUpdates.IsChecked=settings.Updates;
+        window.Force.IsChecked=settings.Force;
+        window.AllowRestart=settings.AllowRestart;
+        window.RestartLimit=settings.Limit;
+        window.RefreshSelection();
+        timer.Interval=TimeSpan.FromHours(settings.Hours);
+        timer.IsEnabled=settings.AutoCheck;
         Draw();
         tray.Visible=enabled;
         if (enabled) live.Set(); else live.Reset();
-        if (fresh && last!=null) _=Refresh();
         if (!enabled && !window.IsVisible && !updating) Exit();
     }
 
     private void Save()
     {
-        var updated=new Preferences(window.OnUpdates.IsChecked==true,window.OnReboot.IsChecked==true);
-        try { updated.Save(); settings=updated; }
-        catch(Exception error)
-        {
-            window.OnUpdates.IsChecked=settings.Updates;
-            window.OnReboot.IsChecked=settings.Reboot;
-            MessageBox.Show(window,error.Message,"Could not save notification settings");
-        }
+        var updated=settings with { Updates=window.OnUpdates.IsChecked==true,Reboot=window.OnReboot.IsChecked==true,Force=window.Force.IsChecked==true };
+        Change(updated.Save);
     }
 
     private void Draw()
     {
         if (leaving) return;
-        var state=Seal.State(last,updating,checking,failed);
+        var state=Seal.State(last,updating || window.CatchUpActive,checking,failed);
         var next=Seal.Draw(state,frame++);
         tray.Icon=next;
         icon?.Dispose();
         icon=next;
-        string prefix=updating?"Updating · ":checking?"Checking · ":failed?"Review results · ":"";
+        string prefix=window.CatchUpActive?"Catch Up · ":updating?"Updating · ":checking?"Checking · ":failed?"Review results · ":"";
         var text=prefix+(last?.Tooltip??"Reparo · Updates and reboot unknown");
         tray.Text=text[..Math.Min(127,text.Length)];
         animation.IsEnabled=updating || checking;
@@ -188,13 +342,13 @@ internal sealed class Host : IDisposable
 
     private async Task Refresh()
     {
-        if (leaving || checking || updating) return;
+        if (leaving || checking || updating || window.CatchUpActive) return;
         checking=true;
         window.SetBusy(true,"Checking WinGet, Store and the Windows Update cache…");
         Draw();
         try
         {
-            var current=await Engine.Discover();
+            var current=Filter(await Engine.Discover(),Exclusion.Read());
             if (leaving) return;
             var notice=settings.Notification(last,current);
             last=current;
@@ -207,7 +361,7 @@ internal sealed class Host : IDisposable
                 string staging=StatePath+"."+Environment.ProcessId+".tmp";
                 File.WriteAllText(staging,JsonSerializer.Serialize(new {
                     pid=Environment.ProcessId, session=Process.GetCurrentProcess().SessionId, tray=tray.Visible, checkedAt=current.Time,
-                    apps=current.Apps.Length, windows=current.Windows,reboot=current.Reboot,
+                    apps=current.Eligible, windows=current.Windows,reboot=current.Reboot,
                     issues=current.Issues, notifyUpdates=settings.Updates,notifyReboot=settings.Reboot,
                     tooltip=current.Tooltip, state=Seal.State(current,false,false,failed).ToString()
                 }));
@@ -226,7 +380,8 @@ internal sealed class Host : IDisposable
 
     private async Task Update(Request request)
     {
-        if (updating || checking || leaving) { Open(); return; }
+        if (request.Target==Scope.Cancel) { await CancelJob(); return; }
+        if (updating || checking || leaving || window.CatchUpActive) { Open(); return; }
         updating=true;
         bool started=false;
         try
@@ -248,8 +403,9 @@ internal sealed class Host : IDisposable
             window.Results.Visibility=results.Length>0?Visibility.Visible:Visibility.Collapsed;
             window.SetBusy(false,failed ? "Review the last update results before retrying." : "Ready");
             Draw();
-            if (!tray.Visible && !window.IsVisible) Exit();
-            else if (started) _=Refresh();
+            PollJob();
+            if (exitWhenDone || (!tray.Visible && !window.IsVisible)) Exit();
+            else if (started && !window.CatchUpActive) _=Refresh();
         }
     }
 
@@ -265,7 +421,7 @@ internal sealed class Host : IDisposable
 
     private void Exit()
     {
-        if (updating) { Open(); return; }
+        if (updating) { exitWhenDone=true; window.Hide(); tray.Visible=false; live.Reset(); return; }
         leaving=true;
         app.Shutdown();
     }
@@ -275,6 +431,7 @@ internal sealed class Host : IDisposable
         leaving=true;
         animation.Stop();
         timer.Stop();
+        progress.Stop();
         live.Reset();
         tray.Visible=false;
         tray.Dispose();

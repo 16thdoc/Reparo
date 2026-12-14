@@ -19,7 +19,7 @@ internal static class Seal
         if (failed) return SealState.Attention;
         if (scan?.Reboot==true) return SealState.Reboot;
         if (scan==null) return SealState.Unknown;
-        if (scan.Apps.Length>0 || scan.Windows>0) return SealState.Available;
+        if (scan.Eligible>0 || scan.Windows>0) return SealState.Available;
         return scan.Issues.Length>0 ? SealState.Unknown : SealState.Ready;
     }
 

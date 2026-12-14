@@ -27,6 +27,11 @@ param(
     [switch]$Preview,
     [Alias('WU')]
     [switch]$WindowsUpdate,
+    [switch]$CatchUp,
+    [switch]$CatchUpStatus,
+    [switch]$CancelCatchUp,
+    [ValidateRange(1,10)][int]$MaxReboots = 5,
+    [ValidatePattern('^[0-9a-f]{32}$')][string]$ResumeCatchUp,
     [Alias('Win11', 'Windows11', 'UpgradeToWindows11', 'Windows11Upgrade', 'FeatureUpdate', 'FU')]
     [switch]$WindowsFeatureUpdate,
     [Alias('7', 'PowerShell7')]
@@ -39,6 +44,9 @@ param(
     [switch]$Update,
     [ValidateSet('Enable','Disable','Status')]
     [string]$Tray,
+    [ValidateSet('Enable','Disable','Status')]
+    [string]$StartWithWindows,
+    [string]$DesktopOwner,
     [switch]$Gui,
     [ValidateNotNullOrEmpty()]
     [string]$App,
@@ -283,54 +291,83 @@ public static class ReparoExplorerTokenLauncherV1448
 }
 
 # The side-by-side preview owns neither the production install nor its schedule.
-if ($PSScriptRoot -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'Reparo.Desktop.exe') -PathType Leaf)) {
+$script:ReparoDesktopPreview = $PSScriptRoot -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'Reparo.Desktop.exe') -PathType Leaf)
+$script:ReparoDesktopSkipped = @()
+$script:ReparoConsumedRules = @()
+$script:ReparoDesktopSources = @()
+if ($script:ReparoDesktopPreview) {
     if ($Install -or $New -or $Latest -or $Ninja -or $Task -or $Time -or $Headless) {
         throw 'Use the stable reparo command for installation, self-update and scheduled jobs.'
     }
-    if ($Version) { Write-Host 'Reparo Desktop 2.0.0-preview.3  |  CLI engine base follows' }
+    if ($Version) { Write-Host 'Reparo Desktop 2.0.0-preview.4  |  CLI engine base follows' }
+}
+
+if ($PSBoundParameters.ContainsKey('DesktopOwner')) {
+    if (-not $script:ReparoDesktopPreview -or -not ($CatchUp -or $CancelCatchUp -or $Force -or $WindowsUpdate -or $ThirdParty -or $Update) -or
+        $DesktopOwner -ne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) {
+        throw 'Use the same signed-in administrator account. No update was started.'
+    }
+    [void]$PSBoundParameters.Remove('DesktopOwner')
+}
+
+# Catch-up has its own persistent lifecycle. Never fall through into a default run.
+if (@('CatchUp','CatchUpStatus','CancelCatchUp','ResumeCatchUp','MaxReboots' | Where-Object { $script:ReparoBoundParameters.ContainsKey($_) }).Count) {
+    $controls = @('CatchUp','CatchUpStatus','CancelCatchUp','ResumeCatchUp' | Where-Object { $script:ReparoBoundParameters.ContainsKey($_) })
+    if ($env:OS -ne 'Windows_NT' -or $controls.Count -ne 1 -or -not $PSBoundParameters[$controls[0]]) { throw 'Choose one Windows CatchUp action.' }
+    $allowed = @($controls[0])
+    if ($CatchUp) { $allowed += @('Preview','AllowReboot','MaxReboots','Force') }
+    foreach ($key in $PSBoundParameters.Keys) { if ($allowed -notcontains $key) { throw "CatchUp does not accept -$key." } }
+    if ($PSBoundParameters.ContainsKey('MaxReboots') -and -not $AllowReboot) { throw '-MaxReboots requires -AllowReboot.' }
+    $runner = Join-Path $PSScriptRoot 'CatchUp.ps1'
+    if (-not (Test-Path -LiteralPath $runner -PathType Leaf)) { throw 'Install the Windows Reparo Desktop preview to use CatchUp.' }
+    & $runner -Mode $controls[0] -AutoRestart:$AllowReboot -Limit $MaxReboots -RunId $ResumeCatchUp -Plan:$Preview -Aggressive:$Force
+    return
 }
 
 # Desktop controls are separate from maintenance, even for bad input, a missing
 # companion, or a machine that has only the standalone script installed.
-if ($PSBoundParameters.ContainsKey('Tray') -or $PSBoundParameters.ContainsKey('Gui')) {
-    if ($env:OS -ne 'Windows_NT' -or $PSBoundParameters.Count -ne 1 -or (-not $Gui -and -not $Tray)) {
-        throw 'Use -Gui or -Tray Enable|Disable|Status separately on Windows.'
+if ($PSBoundParameters.ContainsKey('Tray') -or $PSBoundParameters.ContainsKey('Gui') -or $PSBoundParameters.ContainsKey('StartWithWindows')) {
+    $startup = $PSBoundParameters.ContainsKey('StartWithWindows')
+    $value = if ($startup) { $StartWithWindows } else { $Tray }
+    $label = if ($startup) { 'Start with Windows' } else { 'Tray' }
+    if ($env:OS -ne 'Windows_NT' -or $PSBoundParameters.Count -ne 1 -or (-not $Gui -and -not $value)) {
+        throw 'Use -Gui, -Tray or -StartWithWindows separately on Windows.'
     }
     $desktop = Join-Path $PSScriptRoot 'Reparo.Desktop.exe'
     if (-not (Test-Path -LiteralPath $desktop -PathType Leaf)) {
-        if ($Tray -eq 'Status') { Write-Output 'Tray disabled (desktop companion unavailable here).'; return }
+        if ($value -eq 'Status') { Write-Output "$label disabled (desktop companion unavailable here)."; return }
         throw 'Reparo Desktop is not installed beside this script. No maintenance was run.'
     }
-    if ($Tray -eq 'Status') {
+    function Test-DesktopSetting {
         $entry = [Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run','Reparo Desktop','')
-        if ($entry -eq ('"' + $desktop + '" --tray')) { Write-Output 'Tray enabled for this user.' }
-        elseif ($entry) { Write-Output 'Tray entry belongs to another installation.' }
-        else { Write-Output 'Tray disabled for this user.' }
+        $enabled = $entry -eq ('"' + $desktop + '" --tray')
+        if (-not $startup) {
+            $stored = [Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\Software\Reparo\Desktop','Tray',$null)
+            if ($stored -is [int]) { return ($stored -eq 1) }
+        } elseif ($entry -and -not $enabled) { throw 'Another installation owns the startup entry.' }
+        return $enabled
+    }
+    if ($value -eq 'Status') {
+        if (Test-DesktopSetting) { Write-Output "$label enabled for this user." }
+        else { Write-Output "$label disabled for this user." }
         return
     }
-    $current = [Security.Principal.WindowsIdentity]::GetCurrent()
-    $principal = [Security.Principal.WindowsPrincipal]::new($current)
-    if ((Get-Process -Id $PID).SessionId -le 0) { throw 'Tray controls require the signed-in desktop session.' }
+    $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+    if ((Get-Process -Id $PID).SessionId -le 0) { throw 'Desktop controls require the signed-in session.' }
+    $action = if ($Gui) { '--open' } elseif ($startup) { '--startup-' + $value.ToLowerInvariant() } else { '--' + $value.ToLowerInvariant() }
     if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-        # Reuse the worker's SID, session and integrity checks. No cross-session fallback.
-        $action = if ($Gui) { '--open' } else { '--' + $Tray.ToLowerInvariant() }
         $launch = Start-ReparoProcessWithExplorerToken -ApplicationPath $desktop -Arguments $action
         if ($Gui) { return }
         $child = Get-Process -Id $launch.Id -ErrorAction SilentlyContinue
-        if ($child -and (-not $child.WaitForExit(15000) -or $child.ExitCode -ne 0)) { throw 'Tray control could not be confirmed. Check -Tray Status.' }
-        $entry = [Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run','Reparo Desktop','')
-        if (($Tray -eq 'Enable' -and $entry -ne ('"' + $desktop + '" --tray')) -or ($Tray -eq 'Disable' -and $entry)) { throw 'Tray startup readback failed.' }
-        Write-Output ("Tray control completed for this user ({0})." -f $Tray)
-        return
-    }
-    if ($Gui) {
+    } elseif ($Gui) {
         Start-Process -FilePath $desktop -ArgumentList '--open' -ErrorAction Stop
+        return
     } else {
-        $control = Start-Process -FilePath $desktop -ArgumentList ('--' + $Tray.ToLowerInvariant()) -WindowStyle Hidden -PassThru -ErrorAction Stop
-        if (-not $control.WaitForExit(15000)) { throw 'Tray startup status is unknown. Check -Tray Status.' }
-        if ($control.ExitCode -ne 0) { throw 'Could not change the tray setting. Check the signed-in user and any existing startup entry.' }
-        Write-Output ("Tray control completed for this user ({0})." -f $Tray)
+        $child = Start-Process -FilePath $desktop -ArgumentList $action -WindowStyle Hidden -PassThru -ErrorAction Stop
     }
+    if ($child -and (-not $child.WaitForExit(15000) -or $child.ExitCode -ne 0)) { throw "$label change could not be confirmed." }
+    if ((Test-DesktopSetting) -ne ($value -eq 'Enable')) { throw "$label readback failed." }
+    Write-Output ("{0} control completed for this user ({1})." -f $label,$value)
     return
 }
 
@@ -1121,8 +1158,11 @@ Logs:
 
     Write-Host $helpText
     if ($script:ReparoIsWindows) {
+        Write-Host '  -CatchUp [-Force] [-AllowReboot] [-MaxReboots 5]   Repeat Windows and app updates together (desktop preview)'
+        Write-Host '  -CatchUpStatus | -CancelCatchUp           Check the job or stop at the next safe boundary'
         Write-Host '  -Gui                         Open the optional Windows desktop companion'
         Write-Host '  -Tray Enable|Disable|Status  Per-user tray control, disabled by default'
+        Write-Host '  -StartWithWindows Enable|Disable|Status   Independent per-user sign-in setting'
         Write-Host '  -App winget:Mozilla.Firefox  Update exact IDs (comma separated, winget or msstore)'
         Write-Host '  -ThirdParty                  WinGet, Store, Chocolatey and Scoop only'
         Write-Host '  -App and -ThirdParty accept -Force without broadening the selection.'
@@ -3911,6 +3951,12 @@ function Get-ReparoRunReport {
 
 function Write-ReparoRepairSummary {
     $ledger = Get-ReparoOutcomeLedger
+    if ($script:ReparoDesktopPreview) {
+        Save-ReparoConsumedRules
+        $ledger['desktop_report'] = $script:ReparoSummary
+        $ledger['desktop_sources'] = $script:ReparoDesktopSources
+        $ledger['desktop_consumed'] = $script:ReparoConsumedRules
+    }
     $ledger.parent.execution_finished = $true
     $ledger.parent.reported_status = $script:ReparoFinalStatus
     $ledger.parent.requested_exit_code = if ($script:ReparoFinalStatus -eq 'FAILED') { 1 } else { 0 }
@@ -6599,6 +6645,7 @@ function Get-ReparoPendingUpdates {
                     Add-ReparoSummaryNote ("Winget update discovery timed out after {0}." -f $result.Elapsed)
                     return @()
                 }
+                if ($script:ReparoDesktopPreview) { return @(Read-ReparoDesktopDiscovery -Source winget -Method 'winget' -Result $result) }
                 return @(ConvertFrom-ReparoWingetTable -Output @($result.Output) -Method 'winget')
             }
             'Winget(msstore)' {
@@ -6609,6 +6656,7 @@ function Get-ReparoPendingUpdates {
                     Add-ReparoSummaryNote ("Microsoft Store update discovery timed out after {0}." -f $result.Elapsed)
                     return @()
                 }
+                if ($script:ReparoDesktopPreview) { return @(Read-ReparoDesktopDiscovery -Source msstore -Method 'winget/msstore' -Result $result) }
                 return @(ConvertFrom-ReparoWingetTable -Output @($result.Output) -Method 'winget/msstore')
             }
             'Choco' {
@@ -6679,6 +6727,58 @@ function Get-ReparoPendingUpdates {
     }
 
     return @()
+}
+
+function Select-ReparoDesktopRows {
+    param([string]$Source, [object[]]$Rows, [object[]]$Rules, [switch]$Explicit)
+    foreach ($row in $Rows) {
+        $key = $Source + ':' + $row.Id
+        $match = @($Rules | Where-Object { $_.Key -eq $key -and ($_.Mode -ne 'Version' -or $_.Version -eq $row.Version) })
+        if ($Explicit -or -not $match.Count) { $row; continue }
+        $why = switch ($match[0].Mode) {
+            'Once'    { 'Skipped once by your Reparo preference.' }
+            'Always'  { 'Automatic updates disabled for this app.' }
+            'Version' { 'Ignored version ' + $row.Version + '.' }
+            default { throw 'Unknown exclusion. Review Reparo settings.' }
+        }
+        Add-ReparoSummaryRecord -Bucket Skipped -Software $row.Software -CurrentVersion $row.CurrentVersion -Version $row.Version -Method $row.Method -PackageId $row.Id -Reason $why
+        if ($Source -eq 'winget') { $script:ReparoDesktopSkipped += $row.Id }
+        if ($match[0].Mode -eq 'Once' -and -not $Preview) { $script:ReparoConsumedRules += $key }
+    }
+}
+
+function Read-ReparoDesktopRules {
+    if (-not $script:ReparoDesktopPreview) { return }
+    $raw = [Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\Software\Reparo\Desktop','Exclusions','[]')
+    if (-not $raw) { return }
+    try {
+        $items = ConvertFrom-Json -InputObject $raw -ErrorAction Stop
+        foreach ($item in $items) {
+            if ($item.Key -notmatch '^(winget|msstore):[a-z0-9][a-z0-9._+-]{0,159}$' -or $item.Mode -notin @('Once','Always','Version')) { throw 'Invalid rule.' }
+            $item
+        }
+    } catch { throw 'Unreadable app exclusions. Review desktop settings before updating.' }
+}
+
+function Save-ReparoConsumedRules {
+    if (-not $script:ReparoConsumedRules -or $Preview) { return }
+    $items = @(Read-ReparoDesktopRules | Where-Object { $_.Key -notin $script:ReparoConsumedRules -or $_.Mode -ne 'Once' })
+    $json = ConvertTo-Json -InputObject $items -Compress
+    [Microsoft.Win32.Registry]::SetValue('HKEY_CURRENT_USER\Software\Reparo\Desktop','Exclusions',$json,[Microsoft.Win32.RegistryValueKind]::String)
+}
+
+function Read-ReparoDesktopDiscovery {
+    param([string]$Source,[string]$Method,$Result)
+    $rows = @(ConvertFrom-ReparoWingetTable -Output @($Result.Output) -Method $Method)
+    $body = $Result.Output -join [Environment]::NewLine
+    # Only a complete, parseable source is evidence of no remaining upgrades.
+    $found = [regex]::Match($body,'(?im)^\s*(\d+)\s+upgrades?\s+available')
+    $empty = $body -match '(?i)no (available upgrade|applicable upgrade|installed package|packages) found'
+    if ($Result.ExitCode -eq 0 -and (($empty -and -not $rows.Count) -or
+        ($found.Success -and [int]$found.Groups[1].Value -eq $rows.Count))) {
+        $script:ReparoDesktopSources += $Source
+    }
+    $rows
 }
 
 function Select-ReparoTargetUpdates {
@@ -9890,7 +9990,12 @@ function Invoke-ReparoCommandStep {
         }
 
 
-        if ($Section -eq 'WindowsUpdate') { Add-ReparoWindowsUpdateReceipts -Output $output }
+        if ($Section -eq 'WindowsUpdate') {
+            Add-ReparoWindowsUpdateReceipts -Output $output
+            if ($script:ReparoDesktopPreview -and ($output -match '^REPARO-WU-(EMPTY|RESULT) ')) {
+                $script:ReparoDesktopSources += 'windows'
+            }
+        }
         if ($exitCode -eq 130 -and @($output | Where-Object { $_ -match '^REPARO-STEP-SKIPPED safe boundary:' }).Count -gt 0) {
             $skipDetail = ($output | Where-Object { $_ -match '^REPARO-STEP-SKIPPED safe boundary:' } | Select-Object -Last 1) -replace '^REPARO-STEP-SKIPPED ', ''
             Write-Skip "${Section}: $skipDetail"
@@ -10318,6 +10423,22 @@ if ($runWingetSections -and (Test-ReparoWingetUnsupportedWindows)) {
     $runWingetSections = $false
 }
 if ($runWingetSections) {
+    $desktopRules = @(Read-ReparoDesktopRules)
+    if ($script:ReparoDesktopPreview) {
+        # One "skip next update" covers all passes of the same Catch Up job.
+        $jobRoot = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Reparo Maintenance'
+        $jobFile = Join-Path $jobRoot 'catchup.json'
+        if ($LogRoot -eq (Join-Path $jobRoot 'Logs') -and [IO.File]::Exists($jobFile)) {
+            $running = [IO.File]::ReadAllText($jobFile) | ConvertFrom-Json -ErrorAction Stop
+            if ($running.State -eq 'Running' -and $running.Owner -eq [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) {
+                foreach ($step in $running.History) {
+                    foreach ($held in $step.SkippedOnce) {
+                        $desktopRules += [pscustomobject]@{ Key=$held; Mode='Always' }
+                    }
+                }
+            }
+        }
+    }
     $hasWinget = Test-ReparoExecutable -Name winget -Arguments @('--version')
     if (-not $hasWinget -and -not $Preview -and -not $App) { $hasWinget = Initialize-ReparoRegisteredWingetPath }
     Write-ReparoLog ("[CHECK] winget present: {0}" -f $hasWinget)
@@ -10342,10 +10463,12 @@ if ($runWingetSections) {
             $wingetPendingUpdates = @()
             $wingetStorePendingUpdates = @()
             if (Test-ReparoSectionSelected 'Winget') {
-                $wingetPendingUpdates = @(Select-ReparoTargetUpdates -Source winget -Rows @(Get-ReparoPendingUpdates -Section 'Winget') -Targets $script:ReparoTargets -ExcludedIds $lockedWingetIds)
+                $filteredRows = @(Select-ReparoDesktopRows -Source winget -Rules $desktopRules -Explicit:([bool]$script:ReparoTargets) -Rows @(Get-ReparoPendingUpdates -Section 'Winget'))
+                $wingetPendingUpdates = @(Select-ReparoTargetUpdates -Source winget -Rows $filteredRows -Targets $script:ReparoTargets -ExcludedIds $lockedWingetIds)
             }
             if (Test-ReparoSectionSelected 'Winget(msstore)') {
-                $wingetStorePendingUpdates = @(Select-ReparoTargetUpdates -Source msstore -Rows @(Get-ReparoPendingUpdates -Section 'Winget(msstore)') -Targets $script:ReparoTargets -ExcludedIds $lockedWingetIds)
+                $filteredRows = @(Select-ReparoDesktopRows -Source msstore -Rules $desktopRules -Explicit:([bool]$script:ReparoTargets) -Rows @(Get-ReparoPendingUpdates -Section 'Winget(msstore)'))
+                $wingetStorePendingUpdates = @(Select-ReparoTargetUpdates -Source msstore -Rows $filteredRows -Targets $script:ReparoTargets -ExcludedIds $lockedWingetIds)
             }
             $wingetCommand = New-ReparoWingetUpgradeQueueCommand -Section 'Winget' -ExcludedIds $lockedWingetIds -PendingUpdates $wingetPendingUpdates
             $wingetStoreCommand = New-ReparoWingetUpgradeQueueCommand -Section 'Winget(msstore)' -ExcludedIds $lockedWingetIds -PendingUpdates $wingetStorePendingUpdates
@@ -10369,7 +10492,7 @@ if ($runWingetSections) {
     }
 }
 
-if (Test-ReparoSectionSelected '7Zip') {
+if ((Test-ReparoSectionSelected '7Zip') -and '7zip.7zip' -notin $script:ReparoDesktopSkipped) {
     $sevenZipWingetId = '7zip.7zip'
     $sevenZipLocked = @(Get-ReparoLockedPackageIds -Method 'winget') | Where-Object { $_ -ieq $sevenZipWingetId }
     if ($sevenZipLocked.Count -gt 0) {
@@ -10388,6 +10511,7 @@ if (Test-ReparoSectionSelected '7Zip') {
 }
 
 $lockedPowerShell7Ids = @(Get-ReparoLockedPackageIds -Method 'winget') | Where-Object { $_ -ieq 'Microsoft.PowerShell' }
+if ('Microsoft.PowerShell' -in $script:ReparoDesktopSkipped) { $lockedPowerShell7Ids = @('Microsoft.PowerShell') }
 $powerShell7LockLiteral = '@({0})' -f ((@($lockedPowerShell7Ids | ForEach-Object { ConvertTo-ReparoPowerShellLiteral -Value $_ }) -join ', '))
 if ($lockedPowerShell7Ids.Count -gt 0) {
     Add-ReparoSummaryNote 'PowerShell 7 winget version lock active; skipping dedicated PowerShell7 section.'

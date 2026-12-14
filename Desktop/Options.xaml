@@ -1,0 +1,138 @@
+<Window x:Class="Reparo.Desktop.Options" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Reparo · Settings" Width="690" Height="620"
+ MinWidth="655" MinHeight="475" WindowStartupLocation="CenterOwner" Background="#F9EFD8" Foreground="#392418"
+ FontFamily="Segoe UI" FontSize="14" UseLayoutRounding="True">
+ <Window.Resources>
+   <Style TargetType="TabItem">
+     <Setter Property="Padding" Value="13,9"/>
+     <Setter Property="Template">
+       <Setter.Value>
+         <ControlTemplate TargetType="TabItem">
+           <Border x:Name="tab" Padding="{TemplateBinding Padding}" Margin="0,0,4,0" CornerRadius="5,5,0,0"
+             BorderBrush="#CBA569" BorderThickness="1,1,1,0" Background="#F4E4C2">
+             <ContentPresenter x:Name="title" ContentSource="Header" TextElement.FontWeight="SemiBold" TextElement.Foreground="#62272B"/>
+           </Border>
+           <ControlTemplate.Triggers>
+             <Trigger Property="IsSelected" Value="True">
+               <Setter TargetName="tab" Property="Background" Value="#781F2A"/>
+               <Setter TargetName="title" Property="TextElement.Foreground" Value="#FFFBEE"/>
+             </Trigger>
+             <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="tab" Property="Opacity" Value=".83"/></Trigger>
+           </ControlTemplate.Triggers>
+         </ControlTemplate>
+       </Setter.Value>
+     </Setter>
+   </Style>
+   <Style TargetType="ComboBox">
+     <Setter Property="Padding" Value="8,4"/><Setter Property="MinWidth" Value="90"/>
+   </Style>
+
+ </Window.Resources>
+ <Border x:Name="Page" Padding="26,20">
+  <Border.Background>
+   <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+    <GradientStop Color="#F0D9AB" Offset="0"/><GradientStop Color="#FEF7E4" Offset=".48"/><GradientStop Color="#F7EACD" Offset="1"/>
+   </LinearGradientBrush>
+  </Border.Background>
+ <DockPanel>
+  <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,15">
+    <Image Source="Artwork/Reparo.png" Width="65" Height="65"/>
+    <TextBlock x:Name="Heading" Text="Settings" FontFamily="Palatino Linotype" FontSize="34" Foreground="#681A24" Margin="10,0" VerticalAlignment="Center"/>
+  </StackPanel>
+  <DockPanel DockPanel.Dock="Bottom" Margin="0,16,0,0">
+    <Button x:Name="Apply" DockPanel.Dock="Right" Background="#781F2A" Foreground="White" IsDefault="True" Content="Save settings" MinWidth="124" Margin="9,0,0,0"/>
+    <Button x:Name="Dismiss" IsCancel="True" DockPanel.Dock="Right" Content="Cancel"/>
+    <TextBlock x:Name="Hint" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="#72533A" Margin="0,0,12,0"/>
+  </DockPanel>
+  <Grid>
+   <ScrollViewer x:Name="Welcome" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
+    <StackPanel Margin="8,5,8,10">
+      <TextBlock FontFamily="Georgia" FontSize="21" Text="How would you like Reparo to work?"/>
+      <TextBlock Text="You can change your choice at any time in Settings." Margin="0,7,0,22"/>
+      <RadioButton x:Name="Manual" FontWeight="SemiBold" IsChecked="True" Content="Manual" Padding="6,0"/>
+      <TextBlock Text="Open the ledger when you want to check or update. No background tray." Margin="24,5,0,20" TextWrapping="Wrap"/>
+      <RadioButton x:Name="Monitor" FontWeight="SemiBold" Content="Monitor" Padding="6,0"/>
+      <TextBlock Text="Show the wax seal and check every six hours while running. Updates still require your approval." Margin="24,5,0,20" TextWrapping="Wrap"/>
+      <RadioButton x:Name="Automatic" FontWeight="SemiBold" Content="Automatic" Padding="6,0"/>
+      <TextBlock Text="Choose a maintenance window and review the restart policy before enabling a daily task." Margin="24,5,0,20" TextWrapping="Wrap"/>
+      <CheckBox x:Name="WelcomeStartup" Content="Start with Windows"/>
+    </StackPanel>
+   </ScrollViewer>
+   <TabControl x:Name="Tabs" Background="#FFFAED" BorderBrush="#C59C64" Padding="17,12">
+    <TabItem Header="General">
+     <ScrollViewer Margin="14,7,14,5" VerticalScrollBarVisibility="Auto">
+      <StackPanel>
+       <UniformGrid Columns="2">
+        <CheckBox x:Name="Tray" Content="Enable system tray"/>
+        <CheckBox x:Name="StartupToggle" Content="Start with Windows"/>
+        <CheckBox x:Name="Minimize" Content="Close to system tray"/>
+        <CheckBox x:Name="Scan" Content="Check automatically"/>
+       </UniformGrid>
+       <DockPanel Margin="0,8,0,10">
+         <ComboBox DockPanel.Dock="Right" x:Name="Hours"/>
+         <TextBlock VerticalAlignment="Center" Text="Check interval while Reparo is running"/>
+       </DockPanel>
+       <Separator Background="#D4B580"/>
+       <TextBlock Text="Notify me" FontFamily="Georgia" FontSize="18" Margin="0,10,0,0"/>
+       <UniformGrid Columns="2">
+        <CheckBox x:Name="Updates" Content="Updates available"/>
+        <CheckBox x:Name="Reboot" Content="Reboot pending"/>
+       </UniformGrid>
+       <DockPanel Margin="0,6,0,9">
+         <ComboBox DockPanel.Dock="Right" x:Name="Quiet" MinWidth="178"/>
+         <TextBlock VerticalAlignment="Center" Text="Snooze notifications"/>
+       </DockPanel>
+       <TextBlock Text="Alerts require the tray. The hover summary stays available while snoozed." TextWrapping="Wrap" Foreground="#72533A"/>
+      </StackPanel>
+     </ScrollViewer>
+    </TabItem>
+    <TabItem Header="Updates">
+     <ScrollViewer Margin="14,7,14,5" VerticalScrollBarVisibility="Auto">
+      <StackPanel>
+       <TextBlock Text="Interactive updates" FontFamily="Georgia" FontSize="19" Margin="0,3,0,4"/>
+       <CheckBox x:Name="Force" Content="Use Force by default in the dashboard"/>
+       <TextBlock Text="Force can close apps with unsaved work. It never grants restart permission." TextWrapping="Wrap"/>
+       <CheckBox x:Name="Restart" Content="Allow automatic restarts for Catch Up and Force all"/>
+       <TextBlock Text="You still confirm each new run. Scheduled updates have their own settings." TextWrapping="Wrap"/>
+       <Separator Margin="0,13" Background="#D4B580"/>
+       <TextBlock Text="Catch Up" FontFamily="Georgia" FontSize="19"/>
+       <DockPanel Margin="0,12">
+        <ComboBox DockPanel.Dock="Right" x:Name="Limit"/>
+        <TextBlock Text="Maximum automatic restarts" VerticalAlignment="Center"/>
+       </DockPanel>
+       <TextBlock Text="Each pass updates Windows and applications. After a restart, sign back in with this account to continue. Reparo stops if progress stalls." TextWrapping="Wrap"/>
+      </StackPanel>
+     </ScrollViewer>
+    </TabItem>
+    <TabItem Header="Exclusions">
+     <DockPanel Margin="14,7,14,5">
+      <TextBlock DockPanel.Dock="Top" Text="Right-click an app in the ledger to skip it once, ignore a version or exclude it from automatic updates. Rules apply to the listed WinGet or Store ID in this preview." TextWrapping="Wrap" Margin="0,4,0,13"/>
+      <Button x:Name="Restore" DockPanel.Dock="Bottom" Content="Restore selected on save" HorizontalAlignment="Right" Margin="0,10,0,0"/>
+      <ListBox x:Name="Rules" Background="#FFFDF5" BorderBrush="#DDC9A0" Padding="5"/>
+     </DockPanel>
+    </TabItem>
+    <TabItem x:Name="ScheduleTab" Header="Schedule">
+     <ScrollViewer Margin="14,7,14,5" VerticalScrollBarVisibility="Auto">
+      <StackPanel>
+       <CheckBox x:Name="Schedule" Content="Run daily maintenance while I’m signed in"/>
+       <StackPanel x:Name="ScheduleOptions">
+        <DockPanel Margin="0,10">
+         <ComboBox DockPanel.Dock="Right" x:Name="At"/>
+         <TextBlock Text="Start time (local)" VerticalAlignment="Center"/>
+        </DockPanel>
+        <DockPanel Margin="0,5,0,10">
+         <ComboBox DockPanel.Dock="Right" x:Name="Duration"/>
+         <TextBlock Text="Maintenance window" VerticalAlignment="Center"/>
+        </DockPanel>
+        <CheckBox x:Name="ScheduledForce" Content="Allow Force during scheduled updates"/>
+        <CheckBox x:Name="ScheduledRestart" Content="Allow a required restart within the window"/>
+       </StackPanel>
+       <TextBlock Margin="0,8" TextWrapping="Wrap" Text="One Windows and app pass per day. A running installer can finish after the window closes. Reparo won’t start a late restart. Signing out skips the next run until a scheduled time when you’re signed in."/>
+      </StackPanel>
+     </ScrollViewer>
+    </TabItem>
+   </TabControl>
+  </Grid>
+ </DockPanel>
+ </Border>
+</Window>

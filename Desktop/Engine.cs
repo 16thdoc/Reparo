@@ -18,11 +18,14 @@ internal static class Engine
     private static readonly string Local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
     internal static string[] Arguments(Request run)
     {
-        if (run.Reboot && (!run.Force || run.Target!=Scope.All)) throw new ArgumentException("Allow reboot requires a force-all request.");
+        if (run.Limit is <1 or >10) throw new ArgumentException("Invalid restart limit.");
+        if (run.Reboot && run.Target!=Scope.CatchUp && (!run.Force || run.Target!=Scope.All)) throw new ArgumentException("Allow reboot requires a force-all request.");
         if (run.Target!=Scope.Selected && run.Apps!=null) throw new ArgumentException("Bad selection.");
         var args = new List<string>();
         switch (run.Target)
         {
+            case Scope.Cancel when !run.Force: return ["-CancelCatchUp"];
+            case Scope.CatchUp: args.Add("-CatchUp"); break;
             case Scope.Selected:
                 if (run.Apps is not {Length:>0} || run.Apps.Any(a=>!Id.IsMatch(a))) throw new ArgumentException("Select exact app IDs first.");
                 string targets = string.Join(',',run.Apps.Distinct(StringComparer.OrdinalIgnoreCase));
@@ -37,6 +40,7 @@ internal static class Engine
         }
         if (run.Force) args.Add("-Force");
         if (run.Reboot) args.Add("-AllowReboot");
+        if (run.Target==Scope.CatchUp && run.Reboot) args.AddRange(["-MaxReboots",run.Limit.ToString()]);
         return args.ToArray();
     }
 
@@ -44,6 +48,8 @@ internal static class Engine
     {
         _ = Arguments(run);
         var scope = run.Target switch {
+            Scope.CatchUp=>"Repeat full Windows and app updates until no further work is reported. Stop on failure or stalled progress."+
+                (run.Reboot?$" Up to {run.Limit} restarts. Sign back in after each one.":" Sign back in after each manual restart to resume."),
             Scope.Selected=>string.Join("\n",run.Apps!.Take(10))+(run.Apps!.Length>10 ? $"\n… and {run.Apps.Length-10} more selected apps" : ""),
             Scope.Windows=>"Windows updates only",
             Scope.ThirdParty=>"WinGet, Microsoft Store, Chocolatey and Scoop",
@@ -155,11 +161,18 @@ internal static class Engine
         return new Scan(packages.Apps.Concat(store.Apps).OrderBy(p=>p.Name).ToArray(),windows,reboot,issues.ToArray(),DateTime.Now);
     }
 
-    internal static async Task<(bool Success,string Summary)> Run(Request run)
+    internal static async Task Schedule(WindowPlan plan)
     {
-        var args=Arguments(run);
-        bool admin=run.Target!=Scope.Selected;
-        string script=Path.Combine(AppContext.BaseDirectory,"Reparo.ps1");
+        var start=Worker("CatchUp.ps1",plan.Arguments(),true);
+        using var process=Process.Start(start) ?? throw new InvalidOperationException("Task settings were not saved.");
+        await process.WaitForExitAsync();
+        if (process.ExitCode!=0 || (plan.Enabled ? WindowPlan.Read()!=plan : File.Exists(WindowPlan.ScheduleFile)))
+            throw new InvalidOperationException("Could not verify the scheduled task. Check your account and Windows Task Scheduler.");
+    }
+
+    private static ProcessStartInfo Worker(string name,string[] args,bool admin)
+    {
+        string script=Path.Combine(AppContext.BaseDirectory,name);
         if (!File.Exists(script)) throw new FileNotFoundException("Reparo.ps1 is missing.");
         if (admin && !script.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles)+@"\",StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Machine-wide actions require installation in Program Files.");
@@ -167,12 +180,33 @@ internal static class Engine
             UseShellExecute=admin,CreateNoWindow=!admin,WindowStyle=ProcessWindowStyle.Hidden,
             WorkingDirectory=AppContext.BaseDirectory
         };
-        if (admin) start.Verb="runas";
+        if (admin)
+        {
+            start.Verb="runas";
+            using var current=System.Security.Principal.WindowsIdentity.GetCurrent();
+            args=[..args,name=="CatchUp.ps1"?"-Owner":"-DesktopOwner",current.User!.Value];
+        }
         foreach(var arg in new[]{"-NoLogo","-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",script}.Concat(args))
             start.ArgumentList.Add(arg);
+        return start;
+    }
+
+    internal static async Task<(bool Success,string Summary)> Run(Request run)
+    {
+        var args=Arguments(run);
+        bool admin=run.Target!=Scope.Selected;
+        var start=Worker("Reparo.ps1",args,admin);
+        var previous=Job.Read();
         var began=DateTime.UtcNow.AddSeconds(-2);
         using var process=Process.Start(start) ?? throw new InvalidOperationException("Worker was not started.");
         await process.WaitForExitAsync();
+        if (run.Target is Scope.Cancel or Scope.CatchUp)
+        {
+            var job=Job.Read();
+            if (job==null || (run.Target==Scope.CatchUp && job.Id==previous?.Id))
+                return (false,"Could not verify the job. Run reparo2 -CatchUpStatus in an administrator terminal.");
+            return (process.ExitCode==0 && job.State!="Stopped",job.Summary);
+        }
         var root=Path.Combine(admin ? Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData) : Local,"Reparo","Logs");
         try
         {

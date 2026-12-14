@@ -20,6 +20,12 @@ jobs:
       - name: Desktop scope and report on PowerShell 7
         shell: pwsh
         run: .\Tests\Test-ReparoDesktop.ps1
+      - name: Catch Up and app rules on Windows PowerShell
+        shell: powershell
+        run: .\Tests\Test-ReparoCatchUp.ps1
+      - name: Catch Up and app rules on PowerShell 7
+        shell: pwsh
+        run: .\Tests\Test-ReparoCatchUp.ps1
       - name: Steam integration regression
         shell: powershell
         run: .\Tests\Test-ReparoSteamHeadless.ps1
