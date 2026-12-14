@@ -287,7 +287,7 @@ if ($PSScriptRoot -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'Reparo.
     if ($Install -or $New -or $Latest -or $Ninja -or $Task -or $Time -or $Headless) {
         throw 'Use the stable reparo command for installation, self-update and scheduled jobs.'
     }
-    if ($Version) { Write-Host 'Reparo Desktop 2.0.0-preview.2  |  CLI engine base follows' }
+    if ($Version) { Write-Host 'Reparo Desktop 2.0.0-preview.3  |  CLI engine base follows' }
 }
 
 # Desktop controls are separate from maintenance, even for bad input, a missing
@@ -6266,7 +6266,7 @@ function Get-ReparoDesktopPackageImages {
             $icon = [Environment]::ExpandEnvironmentVariables(([string]$app.DisplayIcon -replace ',\s*-?\d+\s*$', '').Trim().Trim('"'))
             if ($icon -match '^[A-Za-z]:\\.+\.exe$' -and
                 -not $icon.StartsWith(($env:SystemRoot.TrimEnd('\') + '\'), [StringComparison]::OrdinalIgnoreCase) -and
-                [IO.Path]::GetFileNameWithoutExtension($icon) -notmatch '^(?:unins.*|uninstall.*|setup|update|updater|install|msiexec|pwsh|powershell|cmd|ssh[d]?|conhost|WindowsTerminal|Code[x]?|winget|choco|scoop)$') {
+                [IO.Path]::GetFileNameWithoutExtension($icon) -notmatch '^(?:Reparo(?:[.-].*)?|unins.*|uninstall.*|setup|update|updater|install|msiexec|pwsh|powershell|cmd|ssh[d]?|conhost|WindowsTerminal|Code[x]?|winget|choco|scoop)$') {
                 $icon
             }
         }
@@ -6309,16 +6309,21 @@ function Close-ReparoDesktopPackage {
         if (-not $candidates.Count) { return }
         $protected = @(Get-ReparoProtectedProcessIds)
         $callerSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        $callerSession = [Diagnostics.Process]::GetCurrentProcess().SessionId
+        if ($callerSession -le 0 -or $callerSid -in @('S-1-5-18','S-1-5-19','S-1-5-20')) {
+            Write-ReparoLog "[APP-CLOSE] $PackageId left running. No verified interactive caller."
+            return
+        }
         foreach ($app in $candidates) {
             if ($app.Id -in $protected -or $app.SessionId -le 0) { continue }
-            if ($callerSid -ne 'S-1-5-18' -and $app.SessionId -ne [Diagnostics.Process]::GetCurrentProcess().SessionId) { continue }
+            if ($app.SessionId -ne $callerSession -or $app.ProcessName -match '^Reparo(?:[.-]|$)') { continue }
             try {
                 [void]$app.Handle
                 if ($app.HasExited -or $app.Path -notin $images) { continue }
                 $instance = Get-CimInstance Win32_Process -Filter ("ProcessId = " + $app.Id) -ErrorAction Stop
                 $owner = Invoke-CimMethod -InputObject $instance -MethodName GetOwnerSid -ErrorAction Stop
                 if ($owner.ReturnValue -ne 0 -or -not $owner.Sid -or $owner.Sid -in @('S-1-5-18','S-1-5-19','S-1-5-20')) { continue }
-                if ($callerSid -ne 'S-1-5-18' -and $owner.Sid -ne $callerSid) { continue }
+                if ($owner.Sid -ne $callerSid) { continue }
                 [void]$targets.Add($app)
             } catch {
                 Write-ReparoLog ("[APP-CLOSE] {0}: could not verify PID {1}, leaving it running." -f $PackageId, $app.Id)
@@ -9192,7 +9197,7 @@ function Invoke-ReparoWingetPackageQueue {
         }
         } catch {
             [void]$queueOutput.Add("REPARO-WINGET-FAILED launch $($update.Id)")
-            Add-ReparoSummaryRecord -Bucket Failed -Software $update.Software -CurrentVersion $update.CurrentVersion -Version $update.Version -Method $update.Method -Reason ('launch failed; cause unknown: ' + $_.Exception.Message)
+            Add-ReparoSummaryRecord -Bucket Failed -Software $update.Software -CurrentVersion $update.CurrentVersion -Version $update.Version -Method $update.Method -PackageId $update.Id -Reason ('launch failed; cause unknown: ' + $_.Exception.Message)
         }
     }
     $stopwatch.Stop()

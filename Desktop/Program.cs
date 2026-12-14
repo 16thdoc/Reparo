@@ -111,20 +111,25 @@ internal sealed class Host : IDisposable
         };
         window.Results.Click+=(_,_)=>ShowResults();
         tray.MouseClick+=(_,e)=>{if (e.Button==Forms.MouseButtons.Left) Open();};
-        menu.Items.Add("Open Reparo",null,(_,_)=>Open());
-        menu.Items.Add("Check now",null,(_,_)=>_=Refresh());
+        ConfigureMenu(menu,Open,()=>_=Refresh(),request=>_=Update(request),Exit);
+        tray.ContextMenuStrip=menu;
+        timer.Tick+=(_,_)=>_=Refresh();
+        animation.Tick+=(_,_)=>Draw();
+    }
+
+    internal static void ConfigureMenu(Forms.ContextMenuStrip menu, Action open, Action check, Action<Request> requestUpdate, Action exit)
+    {
+        menu.Items.Add("Open Reparo",null,(_,_)=>open());
+        menu.Items.Add("Check now",null,(_,_)=>check());
         menu.Items.Add(new Forms.ToolStripSeparator());
-        void Action(string title,Request request) => menu.Items.Add(title,null,(_,_)=>_=Update(request));
+        void Action(string title,Request request) => menu.Items.Add(title,null,(_,_)=>requestUpdate(request));
         Action("Update",new(Scope.All));
         Action("Force update…",new(Scope.All,true));
         Action("Force update and allow reboot…",new(Scope.All,true,true));
         Action("Windows only…",new(Scope.Windows));
         Action("Third-party only…",new(Scope.ThirdParty));
         menu.Items.Add(new Forms.ToolStripSeparator());
-        menu.Items.Add("Exit until next sign-in",null,(_,_)=>Exit());
-        tray.ContextMenuStrip=menu;
-        timer.Tick+=(_,_)=>_=Refresh();
-        animation.Tick+=(_,_)=>Draw();
+        menu.Items.Add("Exit until next sign-in",null,(_,_)=>exit());
     }
 
     internal void Start(bool show)
@@ -199,12 +204,14 @@ internal sealed class Host : IDisposable
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(StatePath)!);
-                File.WriteAllText(StatePath,JsonSerializer.Serialize(new {
+                string staging=StatePath+"."+Environment.ProcessId+".tmp";
+                File.WriteAllText(staging,JsonSerializer.Serialize(new {
                     pid=Environment.ProcessId, session=Process.GetCurrentProcess().SessionId, tray=tray.Visible, checkedAt=current.Time,
                     apps=current.Apps.Length, windows=current.Windows,reboot=current.Reboot,
                     issues=current.Issues, notifyUpdates=settings.Updates,notifyReboot=settings.Reboot,
                     tooltip=current.Tooltip, state=Seal.State(current,false,false,failed).ToString()
                 }));
+                File.Move(staging,StatePath,true);
             }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }

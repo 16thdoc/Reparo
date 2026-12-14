@@ -1,0 +1,286 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Management;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+[assembly: AssemblyTitle("Reparo Desktop Setup")]
+[assembly: AssemblyProduct("Reparo Desktop")]
+[assembly: AssemblyFileVersion("2.0.0.3")]
+[assembly: AssemblyInformationalVersion("2.0.0-preview.3")]
+
+internal static class Setup
+{
+    // Only constants from the build and absolute OS known folders are used for
+    // elevated paths. No caller-supplied directory, executable, MSI or arguments.
+    internal static readonly string Programs=Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+    internal static readonly string Target=Path.Combine(Programs,Config.Name);
+#if VALIDATION
+    private static readonly string OldBin=Path.Combine(Programs,"Reparo Fixture 01a26ec3","bin");
+#else
+    private static readonly string OldBin=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),"Reparo","bin");
+#endif
+    private static readonly string OldShim=Path.Combine(OldBin,Config.Command+".cmd");
+    private static readonly Dictionary<string,string> Known=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase) {
+        {"Reparo.Desktop.exe","1A19FDC2526F85CEC3AC78FF7CF777C60E5A8CDD6F1452C3BB7C1D572DFF5126"},
+        {"Reparo.Desktop.dll","716190E289022B28A60029D3C677C31560D1D2ED77F78126317BC393144BC0ED"},
+        {"Reparo.Desktop.runtimeconfig.json","96BC2946DFF8790400D652EC7F8DE7BB043E954980D59470C112788B68A1FBD3"},
+        {"Reparo.Desktop.deps.json","BD1D52976B807BAA7D771724914EEEF0D2468D87ACD7819C9D2F4504328896F2"},
+        {"Reparo.ps1","02B45627C8817885E2BC6B828C8DFD2196EAA049256273A25177BA747A4698E3"}
+    };
+    [DllImport("msi.dll",CharSet=CharSet.Unicode)]
+    private static extern int MsiQueryProductState(string product);
+    internal static string Receipt="";
+    internal static string Problem="";
+    internal static bool Repair { get { return MsiQueryProductState(Config.Product)==5; } }
+
+    private static string Hash(Stream stream)
+    {
+        using (var sha=SHA256.Create()) return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-","");
+    }
+    private static string HashFile(string path)
+    {
+        using(var f=File.OpenRead(path)) return Hash(f);
+    }
+    private static void CheckPath(string path)
+    {
+        for (string p=Path.GetFullPath(path);!String.IsNullOrEmpty(p);p=Path.GetDirectoryName(p))
+        {
+            try {
+                if ((File.GetAttributes(p)&FileAttributes.ReparsePoint)!=0)
+                    throw new InvalidOperationException("Setup found a redirected installation path. Existing files were preserved.");
+            } catch (FileNotFoundException) { }
+              catch (DirectoryNotFoundException) { }
+        }
+    }
+
+    private static bool Preflight()
+    {
+        CheckPath(Target);
+        CheckPath(OldShim);
+        if (Directory.Exists(Target))
+        {
+            // No command line is recorded. Wait for an active CLI run as well as the tray.
+            using(var query=new ManagementObjectSearcher("SELECT CommandLine FROM Win32_Process WHERE Name='powershell.exe' OR Name='pwsh.exe'"))
+            using(var rows=query.Get())
+            foreach(ManagementObject worker in rows)
+            {
+                string command=worker["CommandLine"] as string;
+                if (command!=null && command.IndexOf(Target+@"\",StringComparison.OrdinalIgnoreCase)>=0)
+                    throw new IOException("Reparo is running a command. Wait for it to finish, then try again.");
+            }
+        }
+        foreach(var p in Process.GetProcessesByName("Reparo.Desktop"))
+        {
+            using (p)
+            {
+                try {
+                    if (!p.HasExited && String.Equals(p.MainModule.FileName,Path.Combine(Target,"Reparo.Desktop.exe"),StringComparison.OrdinalIgnoreCase))
+                        throw new IOException("Let any update finish. Close the Reparo window, then right-click its seal and choose “Exit until next sign-in”. Click Install again.");
+                }
+                catch (InvalidOperationException) { if (!p.HasExited) throw; }
+            }
+        }
+        string owner=(string)Registry.GetValue(@"HKEY_LOCAL_MACHINE\Software\Reparo\"+Config.Name,"Product",null);
+        bool managed=owner!=null && MsiQueryProductState(owner)==5;
+        if (managed || Repair)
+        {
+            if (File.Exists(OldShim)) throw new IOException("An extra preview command exists. Resolve the conflicting installation first.");
+            return false;
+        }
+        if (!Directory.Exists(Target) && !File.Exists(OldShim) && !File.Exists(Target)) return false;
+        if (!Directory.Exists(Target) || !File.Exists(OldShim) ||
+            Directory.GetFileSystemEntries(Target).Length!=Known.Count ||
+            HashFile(OldShim)!="50F3F9408775E38877066924E710C03DC87272B80580A7EF82DB1C15D5B00932")
+            throw Unknown();
+        foreach (var entry in Known)
+        {
+            var path=Path.Combine(Target,entry.Key);
+            CheckPath(path);
+            if (!File.Exists(path) || HashFile(path)!=entry.Value) throw Unknown();
+        }
+        return true;
+    }
+    private static Exception Unknown()
+    {
+        return new IOException("An unrecognized preview or modified file is present. Setup left it in place. Review the existing files before installing.");
+    }
+    private static Stream Package()
+    {
+        var s=Assembly.GetExecutingAssembly().GetManifestResourceStream("Reparo.msi");
+        if(s==null || Hash(s)!=Config.Hash) throw new InvalidDataException("The embedded installer failed verification.");
+        s.Position=0;
+        return s;
+    }
+
+    internal static int Run()
+    {
+        string prior=null,backupShim=null;
+        bool moved=false,archived=false,committed=false;
+        try
+        {
+            bool migrate=Preflight();
+            string parent=Path.Combine(Programs,Config.Name+" Setup");
+            CheckPath(parent);
+            string work=Path.Combine(parent,Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(work);
+            CheckPath(work);
+            Receipt=work;
+            string payload=Path.Combine(work,"desktop.msi");
+            using (var src=Package())
+            using (var dst=new FileStream(payload,FileMode.CreateNew,FileAccess.Write,FileShare.None)) src.CopyTo(dst);
+            if (HashFile(payload)!=Config.Hash) throw new InvalidDataException("The staged installer failed verification.");
+            string log=Path.Combine(work,"install.log");
+            prior=Path.Combine(work,"previous");
+            backupShim=Path.Combine(work,"previous.cmd");
+            if (migrate)
+            {
+                if (!Preflight() || !String.Equals(Path.GetPathRoot(OldShim),Path.GetPathRoot(work),StringComparison.OrdinalIgnoreCase))
+                    throw Unknown();
+                // The exact five-file pilot and its known shim are the only migration targets.
+                Directory.Move(Target,prior);
+                moved=true;
+                File.Move(OldShim,backupShim);
+                archived=true;
+            }
+#if VALIDATION
+            if (File.Exists(Path.Combine(Programs,"Reparo Fixture 01a26ec3","simulate-failure")))
+                throw new IOException("Injected migration rollback test.");
+#endif
+            string options=Repair ? "/fa" : "/i";
+            var start=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"msiexec.exe"),
+                options+" \""+payload+"\" /qn /norestart REBOOT=ReallySuppress /L*v \""+log+"\"") {
+                UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=work
+            };
+            int result;
+            using(var process=Process.Start(start)) { process.WaitForExit(); result=process.ExitCode; }
+            if (result!=0 && result!=3010)
+            {
+                Problem="Windows Installer returned "+result+". Check the installation log.";
+                return result;
+            }
+            committed=true;
+            if (!Repair || !File.Exists(Path.Combine(Target,"Reparo.Desktop.exe")) ||
+                !File.Exists(Path.Combine(Target,"Reparo.ps1")) ||
+                !File.Exists(Path.Combine(Target,"bin",Config.Command+".cmd")))
+                throw new IOException("Windows Installer finished, but installed files could not be verified. Run Repair.");
+            File.WriteAllText(Path.Combine(work,"verified.txt"),Config.Product+Environment.NewLine+Config.Hash+Environment.NewLine+Target);
+            return result;
+        }
+        catch(Exception e) { Problem=e.Message; return 1603; }
+        finally
+        {
+            if (!committed && moved)
+            {
+                try {
+                    CheckPath(Target); CheckPath(prior); CheckPath(OldShim);
+                    if (!Directory.Exists(Target)) Directory.Move(prior,Target);
+                    else throw new IOException("The target folder is occupied.");
+                    if (archived) File.Move(backupShim,OldShim);
+                }
+                catch(Exception e) { Problem+="\nRestore requires review. Previous files are retained. "+e.Message; }
+            }
+        }
+    }
+
+    [STAThread]
+    static int Main(string[] args)
+    {
+        if (args.Length==1 && args[0]=="--verify")
+        {
+            try { using(var s=Package()) return 0; } catch { return 13; }
+        }
+        if (!Environment.Is64BitOperatingSystem || Environment.OSVersion.Version.Major<10) return 1633;
+        using(var gate=new System.Threading.Mutex(false,@"Global\"+Config.Command+"-setup"))
+        {
+            try { if(!gate.WaitOne(0)) return 1618; } catch(System.Threading.AbandonedMutexException) { }
+            if (args.Length==1 && args[0]=="--quiet") return Run();
+            if (args.Length!=0) return 87;
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            using(var form=new Wizard()) { Application.Run(form); return form.Result; }
+        }
+    }
+}
+
+internal sealed class Wizard : Form
+{
+    internal int Result=1602;
+    private readonly Button go=new Button();
+    private readonly Button cancel=new Button();
+    private readonly Label description=new Label();
+    private readonly Label heading=new Label();
+    private bool busy;
+    private bool done;
+    internal Wizard()
+    {
+        Text="Reparo Desktop Setup";
+        FormBorderStyle=FormBorderStyle.FixedDialog;
+        MaximizeBox=false; MinimizeBox=false;
+        AutoScaleMode=AutoScaleMode.Dpi;
+        AutoScaleDimensions=new SizeF(96,96);
+        Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        Font=new Font("Segoe UI",10);
+        StartPosition=FormStartPosition.CenterScreen;
+        ClientSize=new Size(612,350);
+        BackColor=Color.FromArgb(253,246,229);
+        ForeColor=Color.FromArgb(63,43,34);
+        using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("Logo.png"))
+        using(var source=Image.FromStream(stream))
+            Controls.Add(new PictureBox {Image=new Bitmap(source,112,112),SizeMode=PictureBoxSizeMode.Zoom,Bounds=new Rectangle(18,6,112,112)});
+        heading.SetBounds(142,23,455,52);
+        heading.Font=new Font("Georgia",22);
+        heading.ForeColor=Color.FromArgb(106,28,39);
+        heading.Text="Reparo Desktop";
+        Controls.Add(heading);
+        Controls.Add(new Label {Text="2.0.0 Preview 3   ·   Windows x64",Bounds=new Rectangle(145,76,440,24)});
+        Controls.Add(new Panel {BackColor=Color.FromArgb(190,150,85),Bounds=new Rectangle(26,120,560,1)});
+        description.SetBounds(30,137,553,143);
+        description.Text="Includes the desktop app, Start menu shortcut, reparo2 command and .NET runtime. Your stable reparo command and schedule stay in place.\n\n"+
+            (Directory.Exists(Setup.Target) ? "Let any update finish, close the window and choose “Exit until next sign-in” from the tray menu. Setup backs up a recognized Preview 2 installation." :
+             "The tray and both notification settings start off. You can enable the tray later with reparo2 -Tray Enable.");
+        Controls.Add(description);
+        go.Text=Setup.Repair ? "Repair" : "Install";
+        go.SetBounds(449,289,137,40);
+        go.FlatStyle=FlatStyle.Flat; go.BackColor=heading.ForeColor; go.ForeColor=Color.White;
+        go.Click+=Install;
+        cancel.Text="Cancel";
+        cancel.SetBounds(320,289,116,40);
+        cancel.Click+=delegate { Close(); };
+        Controls.Add(go); Controls.Add(cancel);
+        CancelButton=cancel;
+        FormClosing+=delegate(object sender,FormClosingEventArgs args) { if(busy) args.Cancel=true; };
+    }
+    private async void Install(object sender,EventArgs args)
+    {
+        if (done) { Close(); return; }
+        busy=true;
+        cancel.Enabled=go.Enabled=false;
+        heading.Text="Installing Reparo";
+        description.Text="Checking files and installing the desktop application. This may take a minute.";
+        Result=await Task.Run(new Func<int>(Setup.Run));
+        busy=false;
+        cancel.Enabled=go.Enabled=true;
+        if (Result==0 || Result==3010)
+        {
+            done=true;
+            heading.Text="Reparo is installed";
+            description.Text="Open Reparo Desktop Preview from Start or use reparo2 -Gui in a new terminal.\n\nUse reparo2 -Tray Enable to start the seal now and at sign-in. Existing tray settings are preserved."+
+                (Result==3010 ? "\nA restart is pending. Setup will not restart Windows." : "");
+            cancel.Visible=false;
+            go.Text="Finish";
+        }
+        else
+        {
+            heading.Text="Setup paused";
+            description.Text=Setup.Problem+(String.IsNullOrEmpty(Setup.Receipt) ? "" : "\n\n"+Setup.Receipt);
+        }
+    }
+}

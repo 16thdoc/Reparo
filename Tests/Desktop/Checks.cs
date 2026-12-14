@@ -1,5 +1,7 @@
 using System;
 using System.IO;
+using System.Collections.Generic;
+using System.Windows.Controls.Primitives;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -33,6 +35,42 @@ internal static class Checks
         Expect(window.Keys() is ["winget:Mozilla.Firefox","winget:7zip.7zip"],"selection preserves source and ID");
         Expect(window.OnUpdates.IsChecked==false && window.OnReboot.IsChecked==false,"notifications off initially");
         Expect(window.Force.IsChecked==true,"visible force default");
+        var clicks=new List<string>();
+        void Record(Request request) => clicks.Add(string.Join(" ",Engine.Arguments(request)));
+        using(var trayMenu=new System.Windows.Forms.ContextMenuStrip())
+        {
+            Host.ConfigureMenu(trayMenu,()=>clicks.Add("open"),()=>clicks.Add("scan"),Record,()=>clicks.Add("exit"));
+            foreach(System.Windows.Forms.ToolStripItem item in trayMenu.Items)
+                if (item is System.Windows.Forms.ToolStripMenuItem) item.PerformClick();
+            Expect(string.Join("|",clicks)=="open|scan|-Update|-Force|-Force -AllowReboot|-WindowsUpdate|-ThirdParty|exit","actual tray menu click routing");
+        }
+        clicks.Clear();
+        window.Requested+=Record;
+        window.Check+=()=>clicks.Add("scan");
+        void Click(ButtonBase b) => b.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent,b));
+        Click(window.Selected);
+        Click(window.Windows);
+        Click(window.All);
+        Click(window.Refresh);
+        Expect(string.Join("|",clicks)=="-App winget:Mozilla.Firefox,winget:7zip.7zip -Force|-WindowsUpdate|-Force|scan","forced dashboard actions keep exact targets and reboot disabled");
+        clicks.Clear();
+        window.Force.IsChecked=false;
+        Click(window.Force);
+        Click(window.Selected);
+        Click(window.All);
+        Expect(string.Join("|",clicks)=="-App winget:Mozilla.Firefox,winget:7zip.7zip|-Update","ordinary dashboard actions omit Force");
+        window.SetBusy(true,"Fixture in progress");
+        Expect(!window.All.IsEnabled && !window.Windows.IsEnabled && !window.Selected.IsEnabled && !window.Refresh.IsEnabled,"no concurrent maintenance through the dashboard");
+        window.SetBusy(false,"Ready");
+        window.Force.IsChecked=true;
+        Click(window.Force);
+        window.SelectAll.IsChecked=true;
+        Click(window.SelectAll);
+        Expect(window.Keys().Length==5,"select-all targets listed apps");
+        window.SelectAll.IsChecked=false;
+        Click(window.SelectAll);
+        Expect(window.Keys().Length==0 && !window.Selected.IsEnabled,"deselect-all prevents an empty run");
+        scan.Apps[0].Chosen=scan.Apps[1].Chosen=true;
         Expect(Engine.Arguments(new(Scope.All)) is ["-Update"],"normal tray action");
         Expect(Engine.Arguments(new(Scope.All,true)) is ["-Force"],"force alone never grants reboot consent");
         Expect(Engine.Arguments(new(Scope.All,true,true)) is ["-Force","-AllowReboot"],"explicit reboot consent");

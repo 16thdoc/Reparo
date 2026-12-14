@@ -24,8 +24,10 @@ function Write-Info { param($Message) }
             [pscustomobject]@{PSChildName='epic-id';DisplayName='Epic Games Launcher';InstallLocation='C:\Fixture\Epic Games';DisplayIcon=$null}
             [pscustomobject]@{PSChildName='spotify';DisplayName='Spotify';DisplayIcon='"C:\Fixture\Spotify.exe",0'}
             [pscustomobject]@{PSChildName='unrelated';DisplayName='Other';DisplayIcon='C:\Fixture\other.exe'}
+            [pscustomobject]@{PSChildName='pilot';DisplayName='Reparo Desktop';DisplayIcon='C:\Fixture\Reparo.Desktop.exe'}
         )
     }
+    if (@(Get-ReparoDesktopPackageImages 'pilot' 'Reparo Desktop').Count) { throw 'Reparo must never target its own desktop.' }
     $epic = @(Get-ReparoDesktopPackageImages 'EpicGames.EpicGamesLauncher' 'Epic Games Launcher')
     if ($epic -notcontains 'C:\Fixture\Epic Games\Launcher\Engine\Binaries\Win64\EpicWebHelper.exe' -or
         $epic -notcontains 'C:\Fixture\Epic Games\Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe' -or

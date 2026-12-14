@@ -1,0 +1,40 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <!-- The separate preview product line never owns the 1.x maintenance job or runtime. -->
+  <Package Name="$(Name)" Manufacturer="Reparo" Language="1033"
+           Version="$(Version)" UpgradeCode="$(Upgrade)" ProductCode="$(Product)"
+           InstallerVersion="500" Scope="perMachine" Compressed="yes">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is installed."
+                  Schedule="afterInstallInitialize" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="mszip"/>
+    <Launch Condition="Installed OR (VersionNT64 AND Msix64)" Message="Reparo requires x64 Windows."/>
+    <Property Id="ARPNOMODIFY" Value="1"/>
+    <Property Id="REBOOT" Value="ReallySuppress"/>
+    <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable"/>
+    <Icon Id="Reparo.ico" SourceFile="$(Icon)"/>
+    <Property Id="ARPPRODUCTICON" Value="Reparo.ico"/>
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLDIR" Name="$(Name)">
+        <Directory Id="CLIDIR" Name="bin">
+          <Component Id="Command" Guid="*" Bitness="always64">
+            <File Id="CommandFile" Source="$(Command)" KeyPath="yes"/>
+            <Environment Id="PreviewPath" Name="PATH" Value="[CLIDIR]" Action="set"
+                         Part="last" System="yes" Permanent="no"/>
+          </Component>
+        </Directory>
+        <Component Id="Registration" Guid="*" Bitness="always64">
+          <RegistryValue Root="HKLM" Key="Software\Reparo\$(Name)" Name="Product"
+                         Value="[ProductCode]" Type="string" KeyPath="yes"/>
+          <Shortcut Id="Launch" Name="$(Name)" Directory="ProgramMenuFolder"
+                    Target="[#App]" WorkingDirectory="INSTALLDIR" Icon="Reparo.ico"
+                    Description="Review available updates and pending restart status"/>
+        </Component>
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder"/>
+    <Feature Id="Desktop" Title="$(Name)" Level="1">
+      <ComponentRef Id="Command"/>
+      <ComponentRef Id="Registration"/>
+      <ComponentGroupRef Id="AppFiles"/>
+    </Feature>
+  </Package>
+</Wix>
