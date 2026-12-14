@@ -57,7 +57,18 @@ function Invoke-WebRequest {
     }
     & ([scriptblock]::Create($test))
 
-    # -n and -New on the ProgramData refresh path, with a disposable mapping
+    # Exercise the real parameter binder without allowing a download. A mixed
+    # request must fail at dispatch, before any task or update is considered.
+    foreach ($arg in '-New','-Latest','-Update') {
+        $eap=$ErrorActionPreference
+        try {
+            $ErrorActionPreference='Continue'
+            $refusal = & powershell.exe -NoProfile -File $fixtureSource -n $arg 2>&1 | Out-String
+            if ($LASTEXITCODE -eq 0 -or $refusal -notmatch 'Use reparo -n by itself') {throw "Mixed development request accepted or misrouted ($arg): $refusal"}
+        } finally { $ErrorActionPreference=$eap }
+    }
+
+    # -New twice on the ProgramData refresh path, with a disposable mapping
     # and the reviewed manifest/download responses mocked at the HTTP boundary.
     $programData = $env:ProgramData
     try {
@@ -78,8 +89,8 @@ function Invoke-WebRequest {
             linuxInstallerUrl="$releaseBase/deploy/install-reparo-linux.sh"; linuxInstallerSha256='A' * 64
         } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $root 'release.json')
 
-        $update = & powershell.exe -NoProfile -File $fixtureSource -n -LogRoot $pinnedLogs 2>&1 | Out-String
-        if ($LASTEXITCODE -ne 0 -or $update -notmatch '\[UPDATED\]\s+Reparo 1\.0\.0\.0 ->') { throw "Real -n update was not reported: $update" }
+        $update = & powershell.exe -NoProfile -File $fixtureSource -New -LogRoot $pinnedLogs 2>&1 | Out-String
+        if ($LASTEXITCODE -ne 0 -or $update -notmatch '\[UPDATED\]\s+Reparo 1\.0\.0\.0 ->') { throw "Real -New update was not reported: $update" }
         $current = & powershell.exe -NoProfile -File $fixtureSource -New -LogRoot $pinnedLogs 2>&1 | Out-String
         if ($LASTEXITCODE -ne 0 -or $current -notmatch '\[UP TO DATE\]\s+Reparo' -or $current -match '(?i)\bupdated\b') { throw "Current -New installation reported a change: $current" }
         if (@(Get-ChildItem -LiteralPath (Join-Path $pinnedRuntime 'Backups') -File).Count -ne 1) { throw 'The current-release refresh created an extra backup.' }

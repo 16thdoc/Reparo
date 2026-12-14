@@ -552,9 +552,26 @@ reparo -Search git
 ```
 
 Lifecycle commands are deliberately distinct: `reparo -Install` installs the currently
-executing file offline. `reparo -n` (or `reparo -New`) installs the reviewed release in
+executing file offline. `reparo -New` installs the reviewed release in
 `deploy/reparo-release.json`. A matching install shows `UP TO DATE`. `reparo -Latest` explicitly
 installs the current `main` copy without a release pin.
+
+### Manual development builds
+
+On x64 Windows open an elevated terminal as the signed-in desktop user.
+On older versions, especially 1.4.4.15, first run `reparo -Latest` to refresh
+the CLI. Then run `reparo -n` by itself. That explicit action installs or
+updates the development desktop. The installer comes from file.thetechnologist.io.
+It must match the independent GitHub development receipt, including its hash.
+Keep the dashboard closed during setup. A running maintenance job defers the
+upgrade. The unsigned EXE includes its MSI and .NET runtime. No automatic
+restart or automatic enrollment is requested by this command.
+
+After setup, open a new terminal so the MSI launcher is on PATH. It routes
+`reparo -n` to development updates and other `reparo` actions to the original
+CLI. Use `reparo2` for the desktop CLI. The Tuesday task still calls the
+stable script directly with `-New`. On Linux, `-n` selects the native
+`--latest` runtime from main. There is no Windows desktop package on Linux.
 
 Preview the managed-client update pass:
 

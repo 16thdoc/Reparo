@@ -61,7 +61,7 @@ Modes:
   --tail                   Follow the newest Reparo Linux log.
   --tail-lines COUNT       Print this many lines before following a log. Default: 120.
   --new / --install        Verify pinned installer/runtime hashes and version.
-  --latest                 Explicitly install unreviewed main (no release pin).
+  -n, --latest             Explicitly install unreviewed main (no release pin).
   --task RECURRENCE         Named current-user cron schedule: daily, selected days,
                             weekdays/weekends, monthly dates and multiple times.
                             Legacy hourly Nhr is a midnight-reset cron pattern.
@@ -1440,8 +1440,8 @@ parse_args() {
             kill|k) ACTION=kill ;;
             tail|t|log) ACTION=tail ;;
             version|v) ACTION=version ;;
-            new|n|install|i) ACTION=install ;;
-            latest) ACTION=install; LATEST=1 ;;
+            new|install|i) ACTION=install ;;
+            n|latest) ACTION=install; LATEST=1 ;;
             report-lifecycle) ACTION=report-lifecycle ;;
             task)
                 [ "$ACTION" = update ] || die 'Task cannot be combined with lifecycle/utility actions'

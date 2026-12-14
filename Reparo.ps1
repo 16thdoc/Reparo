@@ -19,7 +19,7 @@ param(
     [Alias('V')]
     [switch]$Version,
     [switch]$Install,
-    [Alias('N')]
+    [switch]$N,
     [switch]$New,
     [switch]$Latest,
     [switch]$Ninja,
@@ -175,6 +175,66 @@ Initialize-ReparoHostModulePath
 $script:ReparoVersion = '1.4.4.15'
 $script:ReparoSourcePath = $PSCommandPath
 $script:ReparoBoundParameters = $PSBoundParameters
+# -n is intentionally separate from the stable -New action that the Tuesday
+# task invokes. Fetch only the reviewed bootstrap, then verify the current
+# development installer against independent metadata. Neither feed is edited.
+if ($PSBoundParameters.ContainsKey('N')) {
+    if (-not $N -or $PSBoundParameters.Count -ne 1) { throw 'Use reparo -n by itself.' }
+    if ([Environment]::OSVersion.Platform -ne 'Win32NT' -or -not [Environment]::Is64BitProcess) {
+        throw 'Desktop development builds require x64 Windows. Use native reparo -n on Linux.'
+    }
+    $ErrorActionPreference = 'Stop'
+    $who = [Security.Principal.WindowsIdentity]::GetCurrent()
+    if (-not [Security.Principal.WindowsPrincipal]::new($who).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) -or
+        (Get-Process -Id $PID).SessionId -le 0 -or $who.User.Value -eq 'S-1-5-18') {
+        throw 'Open a terminal as administrator in your signed-in desktop session and run reparo -n.'
+    }
+    $programs = [Environment]::GetFolderPath('ProgramFiles')
+    $folder = Join-Path $programs 'Reparo Preview Updates'
+    $manual = Join-Path $folder 'Manual.ps1'
+    $hash = '96C3701C211FBE9735457B9D18EFF1F37F045B1CA259367E427BBDDDF5E579A4'
+    $address = 'https://raw.githubusercontent.com/16thdoc/Reparo/9c99a129bf54650d5f77206d3c4994f2eaed9509/deploy/DesktopPreview/Update-ReparoPreview.ps1'
+    foreach ($node in @($programs,$folder,$manual)) {
+        if ((Test-Path -LiteralPath $node) -and ([IO.File]::GetAttributes($node) -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'Redirected development updater path refused.'
+        }
+    }
+    [void][IO.Directory]::CreateDirectory($folder)
+    $created = $false
+    if (-not [IO.File]::Exists($manual)) {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        $request = [Net.HttpWebRequest]::Create($address)
+        $request.AllowAutoRedirect = $false
+        $request.Timeout = 30000
+        $request.ReadWriteTimeout = 30000
+        $request.UserAgent = 'Reparo-Manual/1'
+        $response = $request.GetResponse()
+        try {
+            if ([int]$response.StatusCode -ne 200 -or $response.ContentLength -gt 128KB) { throw 'Unexpected bootstrap response.' }
+            $stream = $response.GetResponseStream()
+            $bytes = New-Object byte[] 131073
+            $length = 0
+            while ($length -lt $bytes.Length -and ($nread = $stream.Read($bytes,$length,$bytes.Length-$length)) -gt 0) { $length += $nread }
+            if ($length -lt 1 -or $length -gt 128KB) { throw 'Invalid bootstrap length.' }
+        } finally { $response.Dispose() }
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try { $received = [BitConverter]::ToString($sha.ComputeHash($bytes,0,$length)).Replace('-','') } finally { $sha.Dispose() }
+        if ($received -cne $hash) { throw 'Development updater integrity check failed.' }
+        $output = [IO.File]::Open($manual,'CreateNew','Write','None')
+        try { $output.Write($bytes,0,$length); $output.Flush($true) } finally { $output.Dispose() }
+        $created = $true
+    }
+    $guard = [IO.File]::Open($manual,'Open','Read','Read')
+    try {
+        if ((Get-FileHash -LiteralPath $manual -Algorithm SHA256).Hash -cne $hash) { throw 'Unrecognized manual updater. No changes made.' }
+        & $manual -Mode Edge
+    } finally {
+        $guard.Dispose()
+        if ($created) { [IO.File]::Delete($manual) }
+    }
+    return
+}
+
 if ($SignOut) {
     if ($Headless -or $Task -or $PSBoundParameters.ContainsKey('Time')) {
         throw '-SignOut requires the invoking Windows desktop session; it cannot be combined with -Headless, -Task or -Time.'
@@ -763,7 +823,7 @@ Usage:
   reparo -Update
   reparo -Install                 # offline self-install from this Reparo.ps1
   reparo -New                     # reviewed manifest-pinned release
-  reparo -N                       # newest main, intentionally unpinned
+  reparo -n                       # latest desktop development build (manual)
   reparo -Ninja                   # reviewed pinned refresh and Ninja field publish
   reparo -11
   reparo -7
@@ -874,7 +934,8 @@ Modes:
                        Example: -Syslog 192.168.50.31:514
                        Use -Syslog off or -Syslog disable to clear the saved target.
    -Install,-I           Offline: install this executing Reparo.ps1 into ProgramData.
-   -N,-New              Install/update the reviewed manifest-pinned release.
+   -New                 Install/update the reviewed manifest-pinned release.
+   -n                   Install/update the Windows desktop development build.
    -Latest              Install/update directly from main; intentionally unpinned.
    -Force               Run present maintenance and developer toolchains, including WSL apt.
                          Excludes PowerShell 7 MSI and Windows feature updates.

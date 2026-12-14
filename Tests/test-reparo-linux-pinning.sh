@@ -55,5 +55,6 @@ for bad in bad-url bad-commit bad-hash wrong-version duplicate oversize; do
     cmp "$fixture/cron" "$fixture/good-cron"
 done
 sh "$repo/linux/reparo-linux" --latest
+sh "$repo/linux/reparo-linux" -n
 if sh "$repo/linux/reparo-linux" --task daily 5am --latest --preview; then echo 'Scheduled Latest accepted' >&2; exit 1; fi
 printf '%s\n' 'Immutable native bootstrap/runtime pins, invalid manifests/digests/version, latest and preserved runtime/cron passed (isolated fixtures).'
