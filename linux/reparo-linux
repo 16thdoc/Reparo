@@ -61,7 +61,7 @@ Modes:
   --tail                   Follow the newest Reparo Linux log.
   --tail-lines COUNT       Print this many lines before following a log. Default: 120.
   --new / --install        Verify pinned installer/runtime hashes and version.
-  --latest                 Explicitly install unreviewed main (no release pin).
+  -n, --latest             Explicitly install unreviewed main (no release pin).
   --task RECURRENCE         Named current-user cron schedule: daily, selected days,
                             weekdays/weekends, monthly dates and multiple times.
                             Legacy hourly Nhr is a midnight-reset cron pattern.
@@ -339,6 +339,60 @@ def collect_facts(installed,executing,version,state,queued):
       'pending_reboot':pending,'schedule':schedule,'reporting':{'identity_scope':'native-user','status':'retrying' if state['retry_count'] else 'ready','queued':queued,'retry_count':state['retry_count'],'last_success_at':state['last_success_at']},
       'volume':volume,'package_managers':[name for name in ('apt-get','dnf','pacman','zypper','flatpak','snap','fwupdmgr','npm','pipx','pnpm','yarn','dotnet','rustup','conda','gem','composer') if shutil.which(name)]}
 
+def maintenance_diagnostics(receipts):
+    # Re-project the local repair view from a bounded file. No arbitrary
+    # member of a command, coverage line or receipt crosses the boundary.
+    source=pathlib.Path(receipts)
+    if not source.name.endswith('_receipts'): return None
+    path=source.with_name(source.name[:-9]+'_repair.json')
+    if path.is_symlink() or not path.is_file() or path.stat().st_size>2097152: return None
+    view=json.loads(path.read_text(encoding='utf-8'),object_pairs_hook=unique)
+    if view.get('schema')!='reparo-repair/1' or view.get('platform')!='linux': return None
+    trace=uuid.UUID(view['trace'])
+    if trace.version!=4: return None
+    managers='apt dnf pacman zypper flatpak snap fwupd npm opencode pipx pip pnpm yarn dotnet rust cargo gem conda composer powershell'.split()
+    ranks=('failed','blocked','pending','unknown','warning','skipped')
+    groups={}
+    records=view['records']
+    for record in records.values():
+        status=record.get('outcome')
+        if status=='coverage': status='skipped'
+        if status not in ranks: continue
+        backend=str(record.get('backend')).lower()
+        manager=backend if backend in managers else 'other'
+        phase=record.get('phase')
+        if phase not in ('package','command','discovery','worker','reporting'): phase='other'
+        code=(record.get('code') or {}).get('unsigned')
+        if type(code) is not int or not 0<=code<=4294967295: code=None
+        reason='exit-code' if code else 'unknown'
+        text=str(record.get('reason','')).lower()
+        for label,pattern in [('timeout','timed? ?out|deadline'),('permission','sudo|denied|privilege|ownership'),
+                              ('busy','running|busy|in use'),('missing','not found|missing|absent'),
+                              ('excluded','excluded|protected|not selected'),('network','network|connection|download'),
+                              ('cancelled','cancel|declin'),('unsupported','unsupported|not applicable'),
+                              ('verification','verif|receipt|hash')]:
+            if re.search(pattern,text): reason=label; break
+        key=(ranks.index(status),manager,phase,reason,-1 if code is None else code)
+        groups[key]=groups.get(key,0)+1
+    items=[dict(manager=m,phase=p,outcome=ranks[r],reason=t,code=c if c>=0 else None,count=n)
+           for (r,m,p,t,c),n in sorted(groups.items())]
+    device='unknown'
+    try:
+        chassis=int(pathlib.Path('/sys/class/dmi/id/chassis_type').read_text().strip())
+        if chassis in (3,4,5,6,7,13,15,16,35,36): device='desktop'
+        elif chassis in (8,9,10,11,14,31,32): device='portable'
+        elif chassis in (17,23,28,29): device='server'
+        elif chassis==30: device='tablet'
+    except (ValueError,OSError): pass
+    health=view['evidence_health']
+    reboot=view['consequences']['os_reboot']
+    return dict(schema=1,trace=str(trace),device=device,runtime='native',
+        mode='scoped' if view.get('scoped') is True else 'all',force=view.get('force') is True,
+        reboot=reboot if reboot in ('new','pre-existing','not-observed') else 'unknown',
+        evidence=health if health in ('complete','degraded','unavailable') else 'unknown',
+        commands=len(view['commands']),workers=0,records=len(records),issues=items[:16],
+        omitted=sum(i['count'] for i in items[16:]),preview=None,channel=None)
+
 def maintenance_results(receipts,capture_health):
     result={'updated':None,'skipped':None,'failed':None,'unknown':None,'managers':[]}
     if not receipts: return result
@@ -419,6 +473,11 @@ def main(argv):
           'source':source if source in ('mirror','github-fallback','latest','custom','offline') else None,
           'maintenance':maintenance_results(receipts,capture_health) if kind=='maintenance' else {'updated':None,'skipped':None,'failed':None,'unknown':None,'managers':[]},
           'attempted_at':os.environ.get('REPARO_REGISTRY_ATTEMPTED_AT') if re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z',os.environ.get('REPARO_REGISTRY_ATTEMPTED_AT','')) else None}
+        if kind=='maintenance' and receipts and os.environ.get('REPARO_DIAGNOSTICS_DISABLE')!='1':
+            try:
+                extra=maintenance_diagnostics(receipts)
+                if extra: operation['diagnostics']=extra
+            except (ValueError,TypeError,KeyError,OSError,AttributeError,RecursionError): pass
         event={'schema':SCHEMA,'installation_id':state['installation_id'],'event_id':str(uuid.uuid4()),'client_time':now,'event_type':kind,'facts':facts,'operation':operation}
         if len(json.dumps(event).encode())>32768: return
         queue.append(event);queue=queue[-MAX_QUEUE:]
@@ -896,9 +955,10 @@ print_repair_summary() {
         printf '%s\n' 'REPARO - EVIDENCE INCOMPLETE' 'Repair JSON unavailable: python3 is required for strict receipt export.' "Inspect retained log: $LOG_FILE"
         return
     fi
-    python3 - "$RECEIPT_ROOT" "$NOT_UPDATED_FILE" "$RUN_ID" "$HOST_NAME" "$REPARO_LINUX_VERSION" "$0" "$RUN_FAILED" "$EVIDENCE_HEALTH" "$TELEMETRY_HEALTH" "$LOG_FILE" "$REBOOT_BEFORE" "$RECEIPT_FALLBACKS" <<'PY'
+    python3 - "$RECEIPT_ROOT" "$NOT_UPDATED_FILE" "$RUN_ID" "$HOST_NAME" "$REPARO_LINUX_VERSION" "$0" "$RUN_FAILED" "$EVIDENCE_HEALTH" "$TELEMETRY_HEALTH" "$LOG_FILE" "$REBOOT_BEFORE" "$RECEIPT_FALLBACKS" "$FORCE" "${INCLUDE:+1}" <<'PY'
 import datetime,hashlib,json,os,pathlib,re,sys,tempfile
-root,coverage_file,run,host,version,source,failed,health,telemetry,log,reboot_before,fallbacks=sys.argv[1:]
+import uuid
+root,coverage_file,run,host,version,source,failed,health,telemetry,log,reboot_before,fallbacks,force,scoped=sys.argv[1:]
 records={}; commands={}; publication_errors=[]
 for path in sorted(pathlib.Path(root).glob('*.command.json'))+[pathlib.Path(p) for p in fallbacks.split('|') if p]:
     try:
@@ -965,7 +1025,7 @@ try: source_hash=hashlib.sha256(pathlib.Path(source).read_bytes()).hexdigest().u
 except OSError: source_hash=None
 reboot_after='required' if pathlib.Path('/run/reboot-required').exists() else 'not-observed'
 reboot='pre-existing' if reboot_before=='required' else ('new' if reboot_after=='required' else 'not-observed')
-view={'schema':'reparo-repair/1','run_id':run,'host':host,'platform':('linux' if sys.platform.startswith('linux') else 'posix-host-'+sys.platform),'as_of':datetime.datetime.now(datetime.timezone.utc).isoformat(),'source':{'version':version,'sha256':source_hash},
+view={'schema':'reparo-repair/1','trace':str(uuid.uuid4()),'force':force=='1','scoped':scoped=='1','run_id':run,'host':host,'platform':('linux' if sys.platform.startswith('linux') else 'posix-host-'+sys.platform),'as_of':datetime.datetime.now(datetime.timezone.utc).isoformat(),'source':{'version':version,'sha256':source_hash},
       'parent':{'exit_code':None,'requested_exit_code':int(failed),'reported_status':'FAILED' if failed=='1' else 'COMPLETE','execution_finished':True},
       'records':records,'commands':commands,'workers':{},'coverage':coverage,'evidence_health':health,'publication_errors':publication_errors,
       'consequences':{'os_reboot':reboot,'installer_restart':'unknown','app_activation':'unknown','service_restart':'unknown'},'telemetry':{'delivery':telemetry},'attention':attention,'counts':counts,
@@ -1440,8 +1500,8 @@ parse_args() {
             kill|k) ACTION=kill ;;
             tail|t|log) ACTION=tail ;;
             version|v) ACTION=version ;;
-            new|n|install|i) ACTION=install ;;
-            latest) ACTION=install; LATEST=1 ;;
+            new|install|i) ACTION=install ;;
+            n|latest) ACTION=install; LATEST=1 ;;
             report-lifecycle) ACTION=report-lifecycle ;;
             task)
                 [ "$ACTION" = update ] || die 'Task cannot be combined with lifecycle/utility actions'

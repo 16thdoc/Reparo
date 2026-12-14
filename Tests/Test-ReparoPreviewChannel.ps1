@@ -1,7 +1,8 @@
 #Requires -Version 5.1
 # No installation, registry mutation, network, task registration or tray action.
 [CmdletBinding()]
-param([string]$Source=(Join-Path $PSScriptRoot '..\deploy\DesktopPreview'),[switch]$Installed)
+param([string]$Source,[switch]$Installed)
+if (-not $Source) { $Source=Join-Path $PSScriptRoot '..\deploy\DesktopPreview' }
 $ErrorActionPreference='Stop'
 $src=Join-Path $Source 'Update-ReparoPreview.ps1'
 $errors=$null
@@ -45,6 +46,20 @@ Reject {Get-UpdateDecision @{Number=$number;Product=$release.product;Commit='oth
 Reject {Get-UpdateDecision @{Number=($number-1);Product=$release.product} $release} 'No reuse of product code'
 $old=@{Number=($number-1);Product='previous'}
 Expect ((Get-UpdateDecision $old $release) -eq 'Upgrade') 'Newer preview offered'
+& {
+    $Mode='Edge'
+    Expect ((Get-UpdateDecision $null $release) -eq 'Upgrade') 'Only explicit manual channel can install fresh'
+    function Get-ChannelText {param($Address)
+        if ($Address -notin @($edgeAuthority,"$channel/$($release.commit)/edge.json")) { throw 'Unexpected route' }
+        return $text
+    }
+    Expect ((Read-DevelopmentBuild).commit -eq $release.commit) 'Development receipt checked at immutable mirror path'
+    function Get-ChannelText {param($Address)
+        if ($Address -eq $edgeAuthority) { return $text }
+        return ($text+' ')
+    }
+    Reject { Read-DevelopmentBuild } 'Independent development receipt mismatch'
+}
 $now=[datetimeoffset]::new([datetime]::Today.AddHours(12))
 Expect (Test-CheckDue $null $now) 'Initial check due'
 Expect (-not (Test-CheckDue @{state='Current';checkedUtc=$now.AddMinutes(-30)} $now)) 'Repeat sign-in quiet after successful run'

@@ -1,4 +1,4 @@
-# Reparo Desktop 2.0.0-preview.4
+# Reparo Desktop 2.0.0-preview.5
 
 The Windows preview pairs an opt-in WPF application with its own copy of the
 CLI engine. The existing **reparo** command and its release channel keep their
@@ -152,9 +152,25 @@ may finish outside the window. Reparo checks the deadline again before
 requesting a restart. The schedule operates independently of the system tray.
 Turn off scheduling in Settings to remove the task.
 
+## Development builds
+
+Use `reparo -n` in a fresh elevated Windows terminal to explicitly install or
+update the development desktop. The installer puts a small command router in
+the protected desktop bin directory at the front of machine PATH. It handles
+only `-n`, forwarding all other commands to the existing stable CLI. The
+scheduled Tuesday task still runs that stable script directly with `-New`.
+`reparo2` remains the desktop CLI. A separate scheduled preview check can
+recognize the verified manual build without downgrading or following edge.
+Uninstalling the MSI removes the router and its PATH entry.
+
+Settings → Updates has separate restart controls. Settings → Schedule offers
+30, 60, 90, 120 (default), 180, 240 or 360 minutes. The display shows the local
+end time including midnight crossings. A running pass finishes after cutoff,
+and an automatic restart cannot start late.
+
 ## Installer and rollback
 
-Run Reparo-2.0.0-preview.4-Setup-x64.exe on Windows x64. Close the preview and
+Run Reparo-2.0.0-preview.5-Setup-x64.exe on Windows x64. Close the preview and
 exit the seal first. The unsigned EXE requires administrator approval, carries
 a self-contained .NET desktop app and installs its embedded MSI. A recognized
 unmanaged Preview 2 is backed up before migration. Unknown contents block
@@ -195,7 +211,7 @@ manifest pins the CLI source separately.
 Use the WiX 5.0.2 CLI and an empty output path. Build.ps1 publishes a
 self-contained win-x64 application, packages the MSI and embeds it in the EXE.
 Use --verify to check the embedded payload without installing. The preview
-uses internal MSI version 1.99.4 so a future stable 2.0 upgrade remains possible.
+uses internal MSI version 1.99.5 so a future stable 2.0 upgrade remains possible.
 
 ~~~powershell
 .\deploy\DesktopSetup\Build.ps1 -Output C:\Build\Reparo4 -Wix C:\Tools\wix.exe

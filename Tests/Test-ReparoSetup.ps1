@@ -37,8 +37,8 @@ function Read-TestPackage([string]$Path,[string]$Version) {
     $manifest.setup=(Resolve-Path -LiteralPath $file).Path
     return $manifest
 }
-$first=Read-TestPackage $Previous '1.99.3'
-$last=Read-TestPackage $Current '1.99.4'
+$first=Read-TestPackage $Previous '1.99.4'
+$last=Read-TestPackage $Current '1.99.5'
 function Invoke-SetupProcess($File,$Arguments,$Label,$Expected=0) {
     $process=Start-Process -FilePath $File -ArgumentList $Arguments -WindowStyle Hidden -PassThru
     if(-not $process.WaitForExit(120000)){throw 'Installer still active. Review before proceeding.'}
@@ -58,7 +58,7 @@ Invoke-SetupProcess $last.setup '--quiet' 'Major upgrade'
 Assert-SetupResult ((Get-ItemPropertyValue $key Product) -eq $last.product) 'New product registered'
 Assert-SetupResult (@([Environment]::GetEnvironmentVariable('Path','Machine').Split(';') |Where-Object { $_.TrimEnd('\') -eq "$dir\bin" }).Count -eq 1) 'Unique CLI entry'
 $version=@(& $shim -Version)
-Assert-SetupResult ($LASTEXITCODE -eq 0 -and $version[0] -like '*2.0.0-preview.4*') 'Installed CLI version'
+Assert-SetupResult ($LASTEXITCODE -eq 0 -and $version[0] -like '*2.0.0-preview.5*') 'Installed CLI version'
 $plan=@(& $shim -CatchUp -Force -AllowReboot -MaxReboots 3 -Preview)
 Assert-SetupResult ($LASTEXITCODE -eq 0 -and $plan[0] -like 'Preview only*Force=True*restarts=True*' -and $plan[1] -like '*Limit 3*') 'Installed CLI previews repeated full passes without maintenance'
 $testFile=Join-Path $dir 'Reparo.ps1'

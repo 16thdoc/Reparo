@@ -19,7 +19,7 @@ param(
     [Alias('V')]
     [switch]$Version,
     [switch]$Install,
-    [Alias('N')]
+    [switch]$N,
     [switch]$New,
     [switch]$Latest,
     [switch]$Ninja,
@@ -29,6 +29,7 @@ param(
     [switch]$WindowsUpdate,
     [switch]$CatchUp,
     [switch]$CatchUpStatus,
+    [switch]$ReportDiagnostics,
     [switch]$CancelCatchUp,
     [ValidateRange(1,10)][int]$MaxReboots = 5,
     [ValidatePattern('^[0-9a-f]{32}$')][string]$ResumeCatchUp,
@@ -292,6 +293,16 @@ public static class ReparoExplorerTokenLauncherV1448
 
 # The side-by-side preview owns neither the production install nor its schedule.
 $script:ReparoDesktopPreview = $PSScriptRoot -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'Reparo.Desktop.exe') -PathType Leaf)
+if ($PSBoundParameters.ContainsKey('N')) {
+    if (-not $N -or $PSBoundParameters.Count -ne 1 -or -not $script:ReparoDesktopPreview) {
+        throw 'Run reparo -n on the installed Windows CLI, or reparo2 -n with the desktop preview.'
+    }
+    & (Join-Path $PSScriptRoot 'Update-ReparoPreview.ps1') -Mode Edge
+    return
+}
+if ($PSBoundParameters.ContainsKey('ReportDiagnostics') -and (-not $ReportDiagnostics -or $PSBoundParameters.Count -ne 1 -or -not $script:ReparoDesktopPreview)) {
+    throw 'Use reparo2 -ReportDiagnostics alone in the Windows desktop preview.'
+}
 $script:ReparoDesktopSkipped = @()
 $script:ReparoConsumedRules = @()
 $script:ReparoDesktopSources = @()
@@ -299,7 +310,7 @@ if ($script:ReparoDesktopPreview) {
     if ($Install -or $New -or $Latest -or $Ninja -or $Task -or $Time -or $Headless) {
         throw 'Use the stable reparo command for installation, self-update and scheduled jobs.'
     }
-    if ($Version) { Write-Host 'Reparo Desktop 2.0.0-preview.4  |  CLI engine base follows' }
+    if ($Version) { Write-Host 'Reparo Desktop 2.0.0-preview.5  |  CLI engine base follows' }
 }
 
 if ($PSBoundParameters.ContainsKey('DesktopOwner')) {
@@ -979,7 +990,7 @@ Usage:
   reparo -Update
   reparo -Install                 # offline self-install from this Reparo.ps1
   reparo -New                     # reviewed manifest-pinned release
-  reparo -N                       # newest main, intentionally unpinned
+  reparo -n                       # Windows desktop development build, manual only
   reparo -Ninja                   # reviewed pinned refresh and Ninja field publish
   reparo -11
   reparo -7
@@ -1090,7 +1101,9 @@ Modes:
                        Example: -Syslog 192.168.50.31:514
                        Use -Syslog off or -Syslog disable to clear the saved target.
    -Install,-I           Offline: install this executing Reparo.ps1 into ProgramData.
-   -N,-New              Install/update the reviewed manifest-pinned release.
+   -New                 Install/update the reviewed manifest-pinned release.
+   -n                   Install/update the latest Windows desktop development build.
+   -ReportDiagnostics   Submit a desktop health check without running maintenance.
    -Latest              Install/update directly from main; intentionally unpinned.
    -Force               Run present maintenance and developer toolchains, including WSL apt.
                          Excludes PowerShell 7 MSI and Windows feature updates.
@@ -1352,6 +1365,7 @@ $script:ReparoRegistrySourceCommit = $null
 $script:ReparoRegistrySourceHash = $null
 $script:ReparoRegistryFailureStage = 'unknown'
 $script:ReparoRegistryRunClock = $null
+$script:ReparoMaintenanceDiagnostics = $null
 $script:ReparoLogFinalized = $false
 $script:ReparoSyslogEnabled = $false
 $script:ReparoSyslogTarget = $Syslog
@@ -2325,7 +2339,14 @@ function Get-ReparoRegistryFacts {
     } catch {}
     try {
         # Select only device fields: no users, serials, MACs or arbitrary WMI dump.
-        $computer = Get-CimInstance -ClassName Win32_ComputerSystem -Property DNSHostName,Domain,PartOfDomain,Workgroup -OperationTimeoutSec 1 -ErrorAction Stop
+        $computer = Get-CimInstance -ClassName Win32_ComputerSystem -Property DNSHostName,Domain,PartOfDomain,Workgroup,PCSystemType -OperationTimeoutSec 1 -ErrorAction Stop
+        if ($InputData.PSObject.Properties['operation'] -and $InputData.operation -and
+            $InputData.operation.PSObject.Properties['diagnostics'] -and $InputData.operation.diagnostics -and
+            $computer.PSObject.Properties['PCSystemType']) {
+            $InputData.operation.diagnostics.device = switch ([int]$computer.PCSystemType) {
+                1 {'desktop'} 2 {'portable'} 3 {'workstation'} 4 {'server'} 5 {'server'} 7 {'server'} 8 {'tablet'} default {'unknown'}
+            }
+        }
         if ($computer.DNSHostName) { $facts.machine_name = [string]$computer.DNSHostName }
         if ($computer.PartOfDomain -is [bool]) { $facts.domain_joined = $computer.PartOfDomain }
         if ($computer.PartOfDomain -eq $true -and $computer.Domain) { $facts.domain_name = [string]$computer.Domain; $facts.fqdn = '{0}.{1}' -f $computer.DNSHostName, $computer.Domain }
@@ -2702,6 +2723,132 @@ function Invoke-ReparoLifecycleReporting {
         $hash = if ($Outcome -in @('succeeded','unchanged')) { $script:ReparoRegistrySourceHash } else { $null }
         Invoke-ReparoRegistry -EventType $type -Operation $operation -FreshSuccessfulInstall:$freshSucceeded -SourceCommit $script:ReparoRegistrySourceCommit -SourceHash $hash
     } catch { }
+}
+
+# Build a new, finite vocabulary from the local repair view. Never serialize an
+# original record, path, package ID, command line, error or username to the API.
+function Get-ReparoChannelDiagnostic {
+    param([string]$Directory, [datetime]$Now = [datetime]::UtcNow)
+    try {
+        $path = Join-Path $Directory 'last-check.json'
+        if (-not [IO.File]::Exists($path)) { return }
+        foreach ($item in @($Directory,$path)) {
+            if ([IO.File]::GetAttributes($item) -band [IO.FileAttributes]::ReparsePoint) { return }
+        }
+        if ([IO.FileInfo]::new($path).Length -gt 4096) { return }
+        $last = [IO.File]::ReadAllText($path) | ConvertFrom-Json -ErrorAction Stop
+        $age = ($Now - ([DateTimeOffset]$last.checkedUtc).UtcDateTime).TotalHours
+        if ($age -lt 0 -or $age -gt 168) { return }
+        $state = switch ([string]$last.state) {
+            'Current' {'current'} 'Updated' {'updated'} 'Deferred' {'deferred'} 'Failed' {'failed'} default {return}
+        }
+        $phase = switch ([string]$last.phase) {
+            'Preflight' {'preflight'} 'Independent review pin' {'pin'} 'Preview channel' {'channel'}
+            'Version policy' {'policy'} 'Installed files' {'installed'} 'Download' {'download'}
+            'Verify installer' {'verify'} 'Install' {'install'} 'Verify installation' {'post-install'}
+            default {'unknown'}
+        }
+        $duration = $null
+        if ($null -ne $last.durationMs -and [string]$last.durationMs -cmatch '^[0-9]{1,8}$' -and [long]$last.durationMs -le 86400000) {
+            $duration = [long]$last.durationMs
+        }
+        return @{state=$state; phase=$phase; age_hours=[int][math]::Floor($age); duration_ms=$duration}
+    } catch { return }
+}
+
+function Get-ReparoDiagnosticSnapshot {
+    param($View,[string]$RunMode,[bool]$ForceEnabled,[string]$Controller,[string]$DesktopPath)
+    $kind = switch -Wildcard ($RunMode) {
+        'UPDATE' {'all'} 'FORCE' {'all'} 'WINDOWSUPDATE' {'windows'} 'SELECTED APPS' {'selected'}
+        'THIRD PARTY' {'third-party'} 'INCLUDE:*' {'scoped'} default {'other'}
+    }
+    $build = $null; $channel = $null
+    if ($DesktopPath) {
+        if ($Controller -eq 'scheduled') { $kind = 'scheduled' }
+        elseif ($Controller -eq 'catch-up') { $kind = 'catch-up' }
+        try {
+            $version = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $DesktopPath 'Reparo.Desktop.exe'))
+            if ($version.ProductVersion -match '^2\.0\.0-preview\.([0-9]{1,5})(?:\+|$)' -and [int]$Matches[1] -le 65535) {
+                $build = [int]$Matches[1]
+            }
+        } catch {}
+        $channel = Get-ReparoChannelDiagnostic -Directory (Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Reparo Preview Updates')
+    }
+    $records = @($View.records.PSObject.Properties | ForEach-Object { $_.Value })
+    $groups = @{}
+    foreach ($item in $records) {
+        $status = ([string]$item.outcome).ToLowerInvariant()
+        if ($status -ceq 'coverage') { $status = 'skipped' }
+        if ($status -cnotin @('failed','blocked','pending','skipped','warning','unknown')) { continue }
+        $manager = 'other'
+        if ([string]$item.backend -match '^winget/msstore') { $manager = 'msstore' }
+        elseif ([string]$item.backend -match '^(winget|msstore|choco|scoop|npm|pnpm|yarn|dotnet|pipx?|cargo|rust|gem|composer|conda|apt|dnf|pacman|zypper|flatpak|snap|fwupd|powershell|windowsfeatureupdate|windowsupdate|wsl|steam|opencode)') {
+            $manager = $Matches[1].ToLowerInvariant()
+        }
+        $phase = ([string]$item.phase).ToLowerInvariant()
+        if ($phase -cnotin @('package','command','discovery','worker','reporting')) { $phase = 'other' }
+        $code = $null
+        if ($null -ne $item.code.unsigned) { $code = [long]$item.code.unsigned -band 4294967295L }
+        $reason = switch -Regex ([string]$item.reason) {
+            'timed? ?out|deadline' {'timeout'; break}
+            'denied|privilege|sudo|elevat|permission' {'permission'; break}
+            'in use|running|busy|process lock' {'busy'; break}
+            'excluded|locked|protected|not selected|ignore|opt.out' {'excluded'; break}
+            'missing|absent|not found|not installed' {'missing'; break}
+            'reboot|restart required' {'reboot'; break}
+            'network|download|connection|DNS' {'network'; break}
+            'cancel|declin' {'cancelled'; break}
+            'verif|receipt|integrity|hash' {'verification'; break}
+            'unsupported|not applicable' {'unsupported'; break}
+            default { if ($code) {'exit-code'} else {'unknown'} }
+        }
+        $rank = [array]::IndexOf([string[]]@('failed','blocked','pending','unknown','warning','skipped'),$status)
+        $key = "$rank|$manager|$phase|$reason|$code"
+        if (-not $groups.ContainsKey($key)) {
+            $groups[$key] = @{manager=$manager;phase=$phase;outcome=$status;reason=$reason;code=$code;count=0}
+        }
+        $groups[$key].count++
+    }
+    $issues = @(); $omitted = 0
+    foreach ($key in @($groups.Keys | Sort-Object)) {
+        if ($issues.Count -lt 16) { $issues += $groups[$key] } else { $omitted += $groups[$key].count }
+    }
+    $reboot = [string]$View.consequences.os_reboot
+    if ($reboot -cnotin @('new','pre-existing','not-observed')) { $reboot = 'unknown' }
+    $health = [string]$View.evidence_health
+    if ($health -cnotin @('complete','degraded','unavailable')) { $health = 'unknown' }
+    if ($View.counts.evidence_gaps -and $health -eq 'complete') { $health = 'degraded' }
+    return [ordered]@{
+        schema=1; trace=[guid]::NewGuid().ToString(); device='unknown'
+        runtime=$(if ($PSVersionTable.PSEdition -eq 'Core') {'pwsh'} else {'windows-ps'})
+        mode=$kind; force=$ForceEnabled; reboot=$reboot; evidence=$health
+        commands=@($View.commands.PSObject.Properties | ForEach-Object { $_.Name }).Count
+        workers=@($View.workers.PSObject.Properties | ForEach-Object { $_.Name }).Count
+        records=$records.Count; issues=$issues; omitted=$omitted; preview=$build; channel=$channel
+    }
+}
+
+function Test-ReparoShareDiagnostics {
+    if ($env:REPARO_DIAGNOSTICS_DISABLE -eq '1') { return $false }
+    if (-not $script:ReparoDesktopPreview) { return $true }
+    try { return [Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\Software\Reparo\Desktop','ShareDiagnostics',1) -ne 0 }
+    catch { return $false }
+}
+
+# A deliberate, maintenance-free delivery check. Use the existing credential,
+# reporting policy, bounded queue and event type. Never fabricate an update.
+if ($ReportDiagnostics) {
+    if ($env:REPARO_REPORT_SKIP -eq '1' -or $env:REPARO_REGISTRY_DISABLE -eq '1' -or -not (Test-ReparoShareDiagnostics)) {
+        Write-Output 'Reporting disabled.'
+        return
+    }
+    $empty = [pscustomobject]@{records=[pscustomobject]@{};commands=[pscustomobject]@{};workers=[pscustomobject]@{}
+        counts=@{evidence_gaps=0};consequences=@{os_reboot='unknown'};evidence_health='unknown'}
+    $probe = Get-ReparoDiagnosticSnapshot -View $empty -RunMode other -ForceEnabled $false -DesktopPath $PSScriptRoot
+    $probe.mode = 'health-check'
+    Invoke-ReparoRegistry -EventType run -Operation @{outcome='observed';current_version=$script:ReparoVersion;diagnostics=$probe}
+    Write-Output ("Diagnostic check attempted. Verify registry trace " + $probe.trace)
+    return
 }
 
 function Get-ReparoRegistryMaintenance {
@@ -3971,6 +4118,16 @@ function Write-ReparoRepairSummary {
         $view = Get-ReparoRepairView -Ledger $ledger
         $path = Save-ReparoReceipt -Name 'repair' -Value $view
     }
+    # Correlate the typed remote projection with this local repair file. A logging
+    # failure must never alter the repair receipt or trigger a second update.
+    try {
+        $desktopPath = if ($script:ReparoDesktopPreview) { $PSScriptRoot } else { $null }
+        $snapshot = Get-ReparoDiagnosticSnapshot -View $view -RunMode $mode -ForceEnabled ([bool]$Force) -Controller $env:REPARO_DIAGNOSTIC_CONTROLLER -DesktopPath $desktopPath
+        $localSnapshot = [ordered]@{ as_of=[datetime]::UtcNow.ToString('o'); run_id=$view.run_id; diagnostics=$snapshot }
+        [void](Write-ReparoAtomicJson -Path (Join-Path $LogRoot ($view.run_id + '_diagnostics.json')) -Value $localSnapshot)
+        Write-ReparoLog ("Diagnostic trace " + $snapshot.trace)
+        $script:ReparoMaintenanceDiagnostics = $snapshot
+    } catch {}
     $lines = Get-ReparoRepairLines -View $view -RepairPath $path
     Write-Host ''
     Write-ReparoHeading $lines.Human[0]
@@ -11489,12 +11646,16 @@ if ($Tail) {
 try {
     if (-not $Preview -and $env:REPARO_REPORT_SKIP -ne '1' -and $env:REPARO_REGISTRY_DISABLE -ne '1') {
         $registryMaintenanceOutcome = if ($script:ReparoFinalStatus -eq 'FAILED') { 'failed' } elseif ($script:ReparoSummary['Pending'].Count -gt 0) { 'unknown' } elseif ($script:ReparoSummary['Updated'].Count -gt 0) { 'succeeded' } else { 'unchanged' }
-        Invoke-ReparoRegistry -EventType maintenance -Operation @{
+        $maintenanceOperation = @{
             previous_version = $null; current_version = $script:ReparoVersion; outcome = $registryMaintenanceOutcome
             attempted_at = $null; duration_ms = $(if ($script:ReparoRegistryRunClock) { [long]$script:ReparoRegistryRunClock.ElapsedMilliseconds } else { $null })
             failure_stage = $(if ($script:ReparoFinalStatus -eq 'FAILED') { 'maintenance' } else { $null }); source = 'unknown'
             maintenance = (Get-ReparoRegistryMaintenance -Summary $script:ReparoSummary)
         }
+        if ($script:ReparoMaintenanceDiagnostics -and (Test-ReparoShareDiagnostics)) {
+            $maintenanceOperation.diagnostics = $script:ReparoMaintenanceDiagnostics
+        }
+        Invoke-ReparoRegistry -EventType maintenance -Operation $maintenanceOperation
     }
 } catch { } # Collection/serialization itself is optional, not just delivery.
 Invoke-ReparoReporting -EventType maintenance_summary -Data @{

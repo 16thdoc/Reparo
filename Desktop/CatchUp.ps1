@@ -97,7 +97,7 @@ function Save-DailyPlan {
         if ([IO.File]::Exists($scheduleFile)) { [IO.File]::Delete($scheduleFile) }
         return
     }
-    if ($Minute%30 -or $Minutes -notin @(30,60,120,180,240,360)) { throw 'Invalid window.' }
+    if ($Minute%30 -or $Minutes -notin @(30,60,90,120,180,240,360)) { throw 'Invalid window.' }
     $next=[ordered]@{Enabled=$true;Minute=$Minute;Minutes=$Minutes;Force=[bool]$Aggressive;Reboot=[bool]$AutoRestart;Owner=$sid}
     try {
         Set-MaintenanceTask $name $Minute
@@ -163,7 +163,11 @@ function Invoke-FullPass([bool]$ForcePass,$Hash) {
     # only after the entire pass and its terminal receipt have been verified.
     $argsText='-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+$engine+'" '+$flag+' -LogRoot "'+$logs+'"'
     $began=[datetime]::UtcNow.AddSeconds(-2)
-    $worker=Start-Process -FilePath $shell -ArgumentList $argsText -WindowStyle Hidden -WorkingDirectory $PSScriptRoot -PassThru
+    $previousController=$env:REPARO_DIAGNOSTIC_CONTROLLER
+    try {
+        $env:REPARO_DIAGNOSTIC_CONTROLLER=if ($Mode -eq 'Scheduled') {'scheduled'} else {'catch-up'}
+        $worker=Start-Process -FilePath $shell -ArgumentList $argsText -WindowStyle Hidden -WorkingDirectory $PSScriptRoot -PassThru
+    } finally { $env:REPARO_DIAGNOSTIC_CONTROLLER=$previousController }
     try {
         $worker.WaitForExit()
         $files=@(Get-ChildItem -LiteralPath $logs -File -Filter "reparo_$($env:COMPUTERNAME)_$($worker.Id)_*_repair.json" |
@@ -187,6 +191,12 @@ function New-CatchUpJob {
 function Set-JobState($Job,$State,$Message) {
     $Job.State=$State
     $Job.Message=$Message
+    # Keep transitions with the checkpoint even when there is no running tray.
+    try {
+        $step=[ordered]@{utc=[DateTime]::UtcNow.ToString('o'); state=$State; pass=$Job.Passes; restarts=$Job.Restarts}
+        $prior=@($Job.Timeline | Where-Object { $_ } | Select-Object -Last 63)
+        $Job | Add-Member -NotePropertyName Timeline -NotePropertyValue ($prior+@($step)) -Force
+    } catch {}
     Write-MaintenanceJson $stateFile $Job
     Write-Host ("Catch Up | {0} | Pass {1} | Restarts {2}/{3} | {4}" -f $State,$Job.Passes,$Job.Restarts,$Job.Limit,$Message)
 }

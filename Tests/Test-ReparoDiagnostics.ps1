@@ -1,0 +1,67 @@
+# Offline client projection. No engine dispatch, device inventory or transport.
+[CmdletBinding()]
+param([string]$FixtureOutput)
+$ErrorActionPreference='Stop'
+$base=Split-Path $PSScriptRoot -Parent
+foreach ($file in @('Reparo.ps1','deploy\DesktopPreview\Update-ReparoPreview.ps1')) {
+    $errors=$null
+    $ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $base $file),[ref]$null,[ref]$errors)
+    if ($errors) {throw $errors[0]}
+    foreach ($node in $ast.FindAll({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in @(
+         'Get-ReparoDiagnosticSnapshot','Test-ReparoShareDiagnostics','Get-ReparoChannelDiagnostic',
+         'Save-PreviewDiagnostic','Write-LocalJson','Assert-LocalPath')},$true)) {
+        . ([scriptblock]::Create($node.Extent.Text))
+    }
+}
+function Expect($ok,$label) { if (-not $ok) { throw $label }; "PASS $label" }
+$prev=$env:REPARO_DIAGNOSTICS_DISABLE
+$programs=[IO.Path]::GetTempPath().TrimEnd('\')
+$root=Join-Path $programs ('reparo-diagnostic-test-'+[guid]::NewGuid().ToString('N'))
+[void][IO.Directory]::CreateDirectory($root)
+try {
+    $script:ReparoDesktopPreview=$false
+    $env:REPARO_DIAGNOSTICS_DISABLE=$null
+    Expect (Test-ReparoShareDiagnostics) 'Default extra reporting'
+    $env:REPARO_DIAGNOSTICS_DISABLE='1'
+    Expect (-not (Test-ReparoShareDiagnostics)) 'Opt-out for future reports'
+    $records=@{}
+    foreach ($n in 1..2) {
+        $records["private-$n"]=@{backend='winget';phase='package';outcome='failed';package='private-app';reason='timed out private-user';code=@{unsigned=4294967295L}}
+    }
+    $records.secret=@{backend='private-tool';phase='private-phase';outcome='coverage';reason='not found private-file';code=$null}
+    $records.ok=@{backend='other';phase='command';outcome='command-success';reason='private-output'}
+    function View {
+        return (@{records=$records;commands=@{abc=1};workers=@{};evidence_health='complete';counts=@{evidence_gaps=0}
+            consequences=@{os_reboot='pre-existing'}} | ConvertTo-Json -Depth 10 | ConvertFrom-Json)
+    }
+    $d=Get-ReparoDiagnosticSnapshot (View) FORCE $true 'catch-up' ''
+    Expect ($d.mode -eq 'all' -and $d.force -and $d.commands -eq 1 -and $d.workers -eq 0 -and $d.records -eq 4) 'Correct CLI mode and counts'
+    Expect ($d.issues.Count -eq 2 -and $d.issues[0].count -eq 2 -and $d.issues[0].reason -eq 'timeout' -and $d.issues[0].code -eq 4294967295L) 'Deduplicate equivalent error codes'
+    Expect ($d.issues[1].manager -eq 'other' -and $d.issues[1].reason -eq 'missing') 'Closed manager and reason vocabulary'
+    $now=[datetime]::UtcNow
+    $last=@{checkedUtc=$now.AddHours(-2.1).ToString('o');phase='Verify installer';state='Failed';mode='Update';durationMs=211;url='private-url'}
+    $path=Join-Path $root 'last-check.json'
+    Write-LocalJson $path $last
+    $d.channel=Get-ReparoChannelDiagnostic $root $now
+    Expect ($d.channel.phase -eq 'verify' -and $d.channel.age_hours -eq 2 -and $d.channel.duration_ms -eq 211) 'Fresh channel failure without raw metadata'
+    Expect ($null -eq (Get-ReparoChannelDiagnostic $root $now.AddDays(8))) 'Stale update result ignored'
+    foreach ($i in 1..66) { $last.durationMs=$i; Save-PreviewDiagnostic $last }
+    $history=Get-Content -LiteralPath (Join-Path $root 'diagnostics.json') -Raw | ConvertFrom-Json
+    Expect ($history.events.Count -eq 64 -and $history.events[0].durationMs -eq 3 -and $history.events[-1].durationMs -eq 66) 'Keep latest 64 channel actions'
+    $json=$d|ConvertTo-Json -Depth 10 -Compress
+    Expect ($json -notmatch 'private' -and $json -notmatch 'package_id|reason_text|endpoint|command_line') 'No private strings in projection'
+    if ($FixtureOutput) { [IO.File]::WriteAllText($FixtureOutput,$json,[Text.UTF8Encoding]::new($false)) }
+    $last.state='private-state'
+    Write-LocalJson $path $last
+    Expect ($null -eq (Get-ReparoChannelDiagnostic $root $now)) 'Corrupt state ignored'
+    $records=@{}
+    $empty=Get-ReparoDiagnosticSnapshot (View) UPDATE $false
+    Expect ($empty.records -eq 0 -and $empty.issues.Count -eq 0) 'Empty view'
+    foreach ($i in 1..32) { $records["$i"]=@{backend='apt';phase='command';outcome='failed';reason='private';code=@{unsigned=$i}} }
+    $bounded=Get-ReparoDiagnosticSnapshot (View) UPDATE $false
+    Expect ($bounded.issues.Count -eq 16 -and $bounded.omitted -eq 16) 'Bounded groups with exact overflow'
+} finally {
+    $env:REPARO_DIAGNOSTICS_DISABLE=$prev
+    foreach ($name in 'last-check.json','diagnostics.json') { [IO.File]::Delete((Join-Path $root $name)) }
+    [IO.Directory]::Delete($root)
+}

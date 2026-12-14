@@ -11,7 +11,7 @@ namespace Reparo.Desktop;
 
 internal sealed record WindowPlan(bool Enabled=false,int Minute=120,int Minutes=120,bool Force=false,bool Reboot=false)
 {
-    internal static readonly int[] Lengths=[30,60,120,180,240,360];
+    internal static readonly int[] Lengths=[30,60,90,120,180,240,360];
     internal static readonly string Root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"Reparo Maintenance");
     internal static string ScheduleFile=>Path.Combine(Root,"schedule-"+WindowsIdentity.GetCurrent().User!.Value+".json");
     internal static WindowPlan Read()=>File.Exists(ScheduleFile)
@@ -40,6 +40,7 @@ public partial class Options : Window
     internal Options(Dashboard dashboard,Preferences prefs,bool tray,bool startup,WindowPlan plan,Exclusion[] rules,bool first=false)
     {
         InitializeComponent();
+        TitleBar.StyleWindow(this);
         Resources.MergedDictionaries.Add(dashboard.Resources);
         var style=new Style(typeof(CheckBox),(Style)dashboard.Resources["Switch"]);
         style.Setters.Add(new Setter(MarginProperty,new Thickness(0,9,0,9)));
@@ -58,6 +59,8 @@ public partial class Options : Window
         Quiet.ItemsSource=new[]{ "Resume now","One hour","Four hours","Until tomorrow","Indefinitely","Keep current snooze" };
         Quiet.SelectedIndex=prefs.Snoozed?5:0;
         Force.IsChecked=prefs.Force;
+        ShareDiagnostics.IsChecked=WelcomeDiagnostics.IsChecked=prefs.ShareDiagnostics;
+        WelcomeDiagnostics.Click+=(_,_)=>ShareDiagnostics.IsChecked=WelcomeDiagnostics.IsChecked;
         CatchUpRestart.IsChecked=prefs.CatchUpRestart;
         ForceAllRestart.IsChecked=prefs.ForceAllRestart;
         Limit.ItemsSource=Enumerable.Range(1,10);
@@ -71,6 +74,9 @@ public partial class Options : Window
         Duration.ItemsSource=WindowPlan.Lengths.Select(n=>$"{n} minutes");
         At.SelectedIndex=plan.Minute/30;
         Duration.SelectedIndex=Array.IndexOf(WindowPlan.Lengths,plan.Minutes);
+        At.SelectionChanged+=(_,_)=>ShowWindow();
+        Duration.SelectionChanged+=(_,_)=>ShowWindow();
+        ShowWindow();
         ScheduledForce.IsChecked=plan.Force;
         ScheduledRestart.IsChecked=plan.Reboot;
         if (first)
@@ -130,7 +136,7 @@ public partial class Options : Window
     internal bool ShowTray=>Welcome.Visibility==Visibility.Visible ? Monitor.IsChecked==true : Tray.IsChecked==true;
     internal bool SignIn=>(Welcome.Visibility==Visibility.Visible ? WelcomeStartup : StartupToggle).IsChecked==true;
     internal Preferences Selection()=>original with {
-        Welcomed=welcome || original.Welcomed, Force=Force.IsChecked==true,
+        Welcomed=welcome || original.Welcomed, Force=Force.IsChecked==true, ShareDiagnostics=ShareDiagnostics.IsChecked==true,
         CatchUpRestart=CatchUpRestart.IsChecked==true, ForceAllRestart=ForceAllRestart.IsChecked==true,
         Limit=Limit.SelectedIndex+1,Updates=Updates.IsChecked==true,Reboot=Reboot.IsChecked==true,
         AutoCheck=Scan.IsChecked==true,CloseToTray=Minimize.IsChecked==true,Hours=Preferences.Frequencies[Hours.SelectedIndex],
@@ -138,6 +144,13 @@ public partial class Options : Window
     };
     internal WindowPlan Plan()=>new(Schedule.IsChecked==true,At.SelectedIndex*30,WindowPlan.Lengths[Duration.SelectedIndex],
         ScheduledForce.IsChecked==true,ScheduledRestart.IsChecked==true);
+    private void ShowWindow()
+    {
+        if (At.SelectedIndex<0 || Duration.SelectedIndex<0) { WindowTime.Text=""; return; }
+        var start=DateTime.Today.AddMinutes(At.SelectedIndex*30);
+        var end=start.AddMinutes(WindowPlan.Lengths[Duration.SelectedIndex]);
+        WindowTime.Text=$"{start:t} – {end:t}"+(start.Date!=end.Date?"  (next day)":"")+"  ·  Local time";
+    }
     private void EnableChoices()
     {
         Minimize.IsEnabled=Updates.IsEnabled=Reboot.IsEnabled=Quiet.IsEnabled=Tray.IsChecked==true;

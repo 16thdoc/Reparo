@@ -17,8 +17,9 @@
         <Directory Id="CLIDIR" Name="bin">
           <Component Id="Command" Guid="*" Bitness="always64">
             <File Id="CommandFile" Source="$(Command)" KeyPath="yes"/>
+            <File Id="ManualRoute" Source="$(Route)" />
             <Environment Id="PreviewPath" Name="PATH" Value="[CLIDIR]" Action="set"
-                         Part="last" System="yes" Permanent="no"/>
+                         Part="first" System="yes" Permanent="no"/>
           </Component>
         </Directory>
         <Component Id="Registration" Guid="*" Bitness="always64">

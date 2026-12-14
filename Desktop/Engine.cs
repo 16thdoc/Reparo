@@ -191,7 +191,7 @@ internal static class Engine
         return start;
     }
 
-    internal static async Task<(bool Success,string Summary)> Run(Request run)
+    internal static async Task<(bool Success,string Summary)> Run(Request run,Guid? trace=null)
     {
         var args=Arguments(run);
         bool admin=run.Target!=Scope.Selected;
@@ -200,6 +200,7 @@ internal static class Engine
         var began=DateTime.UtcNow.AddSeconds(-2);
         using var process=Process.Start(start) ?? throw new InvalidOperationException("Worker was not started.");
         await process.WaitForExitAsync();
+        DiagnosticLog.Current.Record(ActivityKind.Update,ActivityState.WorkerExited,request:run,trace:trace,exit:process.ExitCode,pid:process.Id);
         if (run.Target is Scope.Cancel or Scope.CatchUp)
         {
             var job=Job.Read();

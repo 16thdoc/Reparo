@@ -164,7 +164,7 @@ try {
         Set-Item -Path Function:\Get-ReparoRegistryFacts -Value ([scriptblock]::Create($originalFacts))
         function Get-CimInstance {
             param($ClassName,$Property,$OperationTimeoutSec,$ErrorAction)
-            if ($ClassName -eq 'Win32_ComputerSystem') { [pscustomobject]@{ DNSHostName='TEST-PC';Domain='example.invalid';PartOfDomain=$true;Workgroup=$null } }
+            if ($ClassName -eq 'Win32_ComputerSystem') { [pscustomobject]@{ DNSHostName='TEST-PC';PCSystemType=2;Domain='example.invalid';PartOfDomain=$true;Workgroup=$null } }
             elseif ($ClassName -eq 'Win32_OperatingSystem') { [pscustomobject]@{ Caption='Windows fixture';Version='10.0.12345';BuildNumber='12345';LastBootUpTime=[DateTime]::UtcNow.AddHours(-2);InstallDate=[DateTime]'2001-01-01' } }
             else { throw 'Unexpected WMI collection.' }
         }
@@ -181,7 +181,9 @@ try {
         $runtimePath = Join-Path $runtime 'Reparo.ps1'
         [IO.File]::WriteAllText($runtimePath, "`$script:ReparoVersion = '1.2.3.4'`n")
         $fakeState = [pscustomobject]@{ first_install_at=$null;first_install_source=$null;queue=@();retry_count=0;last_success_at=$null;source_sha256=(Get-FileHash -LiteralPath $runtimePath).Hash.ToLowerInvariant();source_commit=('c'*40) }
-        $facts = Get-ReparoRegistryFacts -InputData ([pscustomobject]@{install_root=$runtime;executed_version='1.2.3.3';machine=$false}) -State $fakeState
+        $probe = [pscustomobject]@{install_root=$runtime;executed_version='1.2.3.3';machine=$false;operation=[pscustomobject]@{diagnostics=[pscustomobject]@{device='unknown'}}}
+        $facts = Get-ReparoRegistryFacts -InputData $probe -State $fakeState
+        Assert-Fixture ($probe.operation.diagnostics.device -eq 'portable') 'Coarse device class discovery failed.'
         Assert-Fixture ($facts.machine_name -eq 'TEST-PC' -and $facts.fqdn -eq 'TEST-PC.example.invalid' -and $facts.domain_joined -eq $true) 'Machine/domain discovery lost its source facts.'
         Assert-Fixture ($facts.entra_joined -eq $null -and $facts.pending_reboot -eq $false -and $facts.first_install_at -eq $null) 'Unsupported Entra/date became invented data.'
         Assert-Fixture ($facts.os_build -eq '12345' -and $facts.installed_version -eq '1.2.3.4' -and $facts.executed_version -eq '1.2.3.3') 'Installed/executed/OS versions were conflated.'

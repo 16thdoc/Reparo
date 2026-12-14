@@ -19,17 +19,17 @@ $Wix=(Resolve-Path -LiteralPath $Wix).Path
 $versionText=& $Wix --version
 if ($LASTEXITCODE -or $versionText -notlike '5.0.2+*') { throw 'Build with the pinned WiX CLI 5.0.2.' }
 $work=(New-Item -Path $Output -ItemType Directory -ErrorAction Stop).FullName
-$version='1.99.4'
+$version='1.99.5'
 $name='Reparo Desktop Preview'
 $cli='reparo2'
 $upgrade='{4E25FF81-5956-4243-910C-2B6EC3BC56C0}'
-$stem='Reparo-2.0.0-preview.4-Setup-x64'
+$stem='Reparo-2.0.0-preview.5-Setup-x64'
 if ($Validation) {
     $name='Reparo Validation 01a26ec3'
     $cli='reparo-validation-01a26ec3'
     $upgrade='{301608CB-C16E-48F3-80FE-E476BCF02F17}'
     $stem='ValidationOnly'
-    if ($PreviousValidation) { $version='1.99.3' }
+    if ($PreviousValidation) { $version='1.99.4' }
 }
 $product=([guid]::NewGuid().ToString('B')).ToUpperInvariant()
 if (-not $Published) {
@@ -57,7 +57,7 @@ if (-not $Published) {
 $Published=(Resolve-Path -LiteralPath $Published).Path
 if ((Get-FileHash "$source\Reparo.ps1").Hash -ne (Get-FileHash "$Published\Reparo.ps1").Hash) { throw 'CLI source mismatch.' }
 if ((Get-FileHash "$source\Desktop\CatchUp.ps1").Hash -ne (Get-FileHash "$Published\CatchUp.ps1").Hash) { throw 'Catch Up controller mismatch.' }
-if ((Get-Item -LiteralPath "$Published\Reparo.Desktop.exe").VersionInfo.FileVersion -ne '2.0.0.4') { throw 'Unexpected app version.' }
+if ((Get-Item -LiteralPath "$Published\Reparo.Desktop.exe").VersionInfo.FileVersion -ne '2.0.0.5') { throw 'Unexpected app version.' }
 if (Get-ChildItem -LiteralPath $Published -Directory) { throw 'Unexpected nested publish output. Review the package layout.' }
 $files=@(Get-ChildItem -LiteralPath $Published -File | Sort-Object Name)
 if ($files.Name -notcontains 'coreclr.dll' -or $files.Name -notcontains 'PresentationFramework.dll') { throw 'Self-contained desktop runtime missing.' }
@@ -73,8 +73,11 @@ $generated=Join-Path $work 'Files.wxs'
 $command=Join-Path $work ($cli+'.cmd')
 $shim=@('@echo off','"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\Reparo.ps1" %*','exit /b %ERRORLEVEL%','')
 [IO.File]::WriteAllLines($command,$shim,[Text.Encoding]::ASCII)
+$route=Join-Path $work $(if ($Validation) {'reparo-route-validation-01a26ec3.cmd'} else {'reparo.cmd'})
+$dispatch=@('@echo off','setlocal DisableDelayedExpansion','for %%I in ("%~dp0..\Route.ps1") do set "ReparoRoute=%%~fI"','"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%ReparoRoute%" %*','exit /b %ERRORLEVEL%','')
+[IO.File]::WriteAllLines($route,$dispatch,[Text.Encoding]::ASCII)
 $msi=Join-Path $work ($stem+'.msi')
-& $Wix build "$PSScriptRoot\Package.wxs" $generated -arch x64 -pdbtype none -o $msi -d "Name=$name" -d "Version=$version" -d "Product=$product" -d "Upgrade=$upgrade" -d "Command=$command" -d "Icon=$icon" -intermediateFolder "$work\obj"
+& $Wix build "$PSScriptRoot\Package.wxs" $generated -arch x64 -pdbtype none -o $msi -d "Name=$name" -d "Version=$version" -d "Product=$product" -d "Upgrade=$upgrade" -d "Command=$command" -d "Route=$route" -d "Icon=$icon" -intermediateFolder "$work\obj"
 if ($LASTEXITCODE) { throw 'MSI compilation or validation failed.' }
 $hash=(Get-FileHash -LiteralPath $msi).Hash
 $config=Join-Path $work 'Config.cs'
@@ -87,7 +90,7 @@ $options=@('/nologo','/target:winexe','/platform:x64','/optimize+','/warnaserror
 if ($Validation) { $options+='/define:VALIDATION' }
 & $csc @options
 if($LASTEXITCODE){ throw 'Setup compilation failed.' }
-$record=[ordered]@{name=$name;preview='2.0.0-preview.4';msiVersion=$version;product=$product;upgrade=$upgrade;validation=[bool]$Validation;
+$record=[ordered]@{name=$name;preview='2.0.0-preview.5';msiVersion=$version;product=$product;upgrade=$upgrade;validation=[bool]$Validation;
     msi=$msi;msiHash=$hash;setup=$exe;setupHash=(Get-FileHash $exe).Hash;fileCount=$files.Count;wix=$versionText;
     head=(git -C $source rev-parse HEAD);cliHash=(Get-FileHash "$Published\Reparo.ps1").Hash}
 $record|ConvertTo-Json|Set-Content -LiteralPath "$work\build.json" -Encoding UTF8

@@ -56,6 +56,7 @@ public partial class Dashboard : Window
     public Dashboard()
     {
         InitializeComponent();
+        TitleBar.StyleWindow(this);
         SelectAll.Click += (_,_) => {
             bool value=SelectAll.IsChecked==true;
             foreach(var row in apps) row.Chosen=value && row.Rule==null;

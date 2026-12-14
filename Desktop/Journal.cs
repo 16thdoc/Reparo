@@ -93,7 +93,7 @@ internal static class Journal
             catch(Exception e) { text.Text=e.Message; }
         };
         if (list.Items.Count!=0) list.SelectedIndex=0;
-        new Window{Title="Reparo · Journal",Owner=owner,Content=panel,Width=950,Height=610,MinWidth=625,MinHeight=390,
-            Background=owner.Page.Background,WindowStartupLocation=WindowStartupLocation.CenterOwner}.ShowDialog();
+        TitleBar.StyleWindow(new Window{Title="Reparo · Journal",Owner=owner,Content=panel,Width=950,Height=610,MinWidth=625,MinHeight=390,
+            Background=owner.Page.Background,WindowStartupLocation=WindowStartupLocation.CenterOwner}).ShowDialog();
     }
 }

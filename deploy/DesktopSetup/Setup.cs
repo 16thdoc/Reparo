@@ -13,8 +13,8 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Reparo Desktop Setup")]
 [assembly: AssemblyProduct("Reparo Desktop")]
-[assembly: AssemblyFileVersion("2.0.0.4")]
-[assembly: AssemblyInformationalVersion("2.0.0-preview.4")]
+[assembly: AssemblyFileVersion("2.0.0.5")]
+[assembly: AssemblyInformationalVersion("2.0.0-preview.5")]
 
 internal static class Setup
 {
@@ -240,10 +240,10 @@ internal sealed class Wizard : Form
         heading.ForeColor=Color.FromArgb(106,28,39);
         heading.Text="Reparo Desktop";
         Controls.Add(heading);
-        Controls.Add(new Label {Text="2.0.0 Preview 4   ·   Windows x64",Bounds=new Rectangle(145,76,440,24)});
+        Controls.Add(new Label {Text="2.0.0 Preview 5   ·   Windows x64",Bounds=new Rectangle(145,76,440,24)});
         Controls.Add(new Panel {BackColor=Color.FromArgb(190,150,85),Bounds=new Rectangle(26,120,560,1)});
         description.SetBounds(30,137,553,143);
-        description.Text="Includes the desktop app, Start menu shortcut, reparo2 command and .NET runtime. Your stable reparo command and schedule stay in place.\n\n"+
+        description.Text="Includes the desktop app, Start menu shortcut, reparo2 command and .NET runtime. Use reparo -n for development builds. Other reparo commands and the Tuesday schedule stay on stable.\n\n"+
             (Directory.Exists(Setup.Target) ? "Let any update finish, close the window and choose “Exit until next sign-in” from the tray menu. Setup backs up a recognized Preview 2 installation." :
              "The tray and both notification settings start off. You can enable the tray later with reparo2 -Tray Enable.");
         Controls.Add(description);

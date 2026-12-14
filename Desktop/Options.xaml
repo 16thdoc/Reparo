@@ -56,6 +56,8 @@
       <RadioButton x:Name="Automatic" FontWeight="SemiBold" Content="Automatic" Padding="6,0"/>
       <TextBlock Text="Choose a maintenance window and review the restart policy before enabling a daily task." Margin="24,5,0,20" TextWrapping="Wrap"/>
       <CheckBox x:Name="WelcomeStartup" Content="Start with Windows"/>
+      <CheckBox x:Name="WelcomeDiagnostics" Content="Share extra maintenance diagnostics with The Technologist"/>
+      <TextBlock Text="Review what’s sent in Settings → Diagnostics." Margin="0,3" TextWrapping="Wrap"/>
     </StackPanel>
    </ScrollViewer>
    <TabControl x:Name="Tabs" Background="#FFFAED" BorderBrush="#C59C64" Padding="17,12">
@@ -125,10 +127,25 @@
          <ComboBox DockPanel.Dock="Right" x:Name="Duration"/>
          <TextBlock Text="Maintenance window" VerticalAlignment="Center"/>
         </DockPanel>
+        <TextBlock x:Name="WindowTime" FontWeight="SemiBold" Foreground="#781F2A" Margin="0,0,0,4"/>
         <CheckBox x:Name="ScheduledForce" Content="Allow Force during scheduled updates"/>
         <CheckBox x:Name="ScheduledRestart" Content="Allow a required restart within the window"/>
        </StackPanel>
-       <TextBlock Margin="0,8" TextWrapping="Wrap" Text="One Windows and app pass per day. A running installer can finish after the window closes. Reparo won’t start a late restart. Signing out skips the next run until a scheduled time when you’re signed in."/>
+       <TextBlock Margin="0,8" TextWrapping="Wrap" Text="One Windows and app pass per day. A running pass can finish after the window closes. Reparo won’t start a late restart. Signing out skips the next run until a scheduled time when you’re signed in."/>
+      </StackPanel>
+     </ScrollViewer>
+    </TabItem>
+    <TabItem Header="Diagnostics" x:Name="DiagnosticsTab">
+     <ScrollViewer Margin="14,7,14,5" VerticalScrollBarVisibility="Auto">
+      <StackPanel>
+       <TextBlock Text="Troubleshooting" FontFamily="Georgia" FontSize="19" Margin="0,3,0,6"/>
+       <CheckBox x:Name="ShareDiagnostics" Content="Share extra maintenance diagnostics"/>
+       <TextBlock TextWrapping="Wrap" Margin="0,5,0,12" Text="After maintenance, include device type, preview status, error categories and codes, counts and a random trace ID in the existing report to file.thetechnologist.io. Detailed logs, app names and paths stay on this PC."/>
+       <TextBlock TextWrapping="Wrap" Foreground="#72533A" Text="This choice applies to future desktop reports for this account. Basic device reporting is separate and can include this PC’s name. Set REPARO_REGISTRY_DISABLE=1 to disable the entire device registry."/>
+       <Separator Background="#D4B580" Margin="0,14"/>
+       <TextBlock Text="Local logs" FontFamily="Georgia" FontSize="18"/>
+       <TextBlock TextWrapping="Wrap" Margin="0,6,0,3" Text="Scan and update activity is recorded under %LOCALAPPDATA%\Reparo\Desktop. Maintenance files with the same run name include the trace ID and detailed repair results."/>
+       <TextBox IsReadOnly="True" Background="Transparent" BorderThickness="0" Padding="0,6" Text="https://file.thetechnologist.io/privacy.html"/>
       </StackPanel>
      </ScrollViewer>
     </TabItem>

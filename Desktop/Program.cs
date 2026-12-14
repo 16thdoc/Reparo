@@ -97,6 +97,7 @@ internal sealed class Host : IDisposable
     private Scan? last;
     private Icon? icon;
     private int frame;
+    private (string State,int Passes,int Restarts)? lastJob;
     private bool checking,updating,failed,leaving,optionsOpen,cancelling,exitWhenDone;
     private readonly DispatcherTimer progress=new() {Interval=TimeSpan.FromSeconds(2)};
     private string results="";
@@ -247,6 +248,13 @@ internal sealed class Host : IDisposable
                 last=null;
             }
             var job=Job.Read();
+            if (job!=null && lastJob!=(job.State,job.Passes,job.Restarts))
+            {
+                lastJob=(job.State,job.Passes,job.Restarts);
+                var state=job.State=="Complete"? ActivityState.Finished :
+                    Enum.TryParse<ActivityState>(job.State,out var kind) && Enum.IsDefined(kind)? kind:ActivityState.Stopped;
+                DiagnosticLog.Current.Record(ActivityKind.CatchUp,state,job:job);
+            }
             bool active=job?.Active==true;
             if (job?.State=="Stopped" && (window.CatchUpActive || results.Length==0))
             {
@@ -343,11 +351,15 @@ internal sealed class Host : IDisposable
     {
         if (leaving || checking || updating || window.CatchUpActive) return;
         checking=true;
+        var clock=Stopwatch.StartNew();
+        var trace=Guid.NewGuid();
+        DiagnosticLog.Current.Record(ActivityKind.Scan,ActivityState.Started,trace:trace);
         window.SetBusy(true,"Checking WinGet, Store and the Windows Update cache…");
         Draw();
         try
         {
             var current=Filter(await Engine.Discover(),Exclusion.Read());
+            DiagnosticLog.Current.Record(ActivityKind.Scan,current.Issues.Length==0? ActivityState.Finished:ActivityState.Partial,clock,current,trace:trace);
             if (leaving) return;
             var notice=settings.Notification(last,current);
             last=current;
@@ -369,8 +381,9 @@ internal sealed class Host : IDisposable
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         }
-        catch(Exception)
+        catch(Exception error)
         {
+            DiagnosticLog.Current.Record(ActivityKind.Scan,ActivityState.Failed,clock,error:error,trace:trace);
             last=null;
             window.Display(new Scan([],null,null,["Check failed. Update and restart status unknown."],DateTime.Now));
         }
@@ -383,19 +396,29 @@ internal sealed class Host : IDisposable
         if (updating || checking || leaving || window.CatchUpActive) { Open(); return; }
         updating=true;
         bool started=false;
+        var trace=Guid.NewGuid();
+        var clock=new Stopwatch();
         try
         {
             Open();
             if (MessageBox.Show(window,Engine.Describe(request),"Reparo · Confirm update",MessageBoxButton.YesNo,
                 MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes) return;
             started=true;
+            clock.Start();
+            DiagnosticLog.Current.Record(ActivityKind.Update,ActivityState.Started,request:request,trace:trace);
             window.SetBusy(true,"Update in progress. You can close this window while Reparo works.");
             Draw();
-            var outcome=await Engine.Run(request);
+            var outcome=await Engine.Run(request,trace);
             failed=!outcome.Success;
+            DiagnosticLog.Current.Record(ActivityKind.Update,failed?ActivityState.Failed:ActivityState.Finished,clock,request:request,trace:trace);
             results=outcome.Summary;
         }
-        catch(Exception error) { results=error.Message; failed=true; }
+        catch(Exception error)
+        {
+            DiagnosticLog.Current.Record(ActivityKind.Update,ActivityState.Failed,clock,request:request,error:error,trace:trace);
+            results=error.Message;
+            failed=true;
+        }
         finally
         {
             updating=false;
@@ -414,8 +437,8 @@ internal sealed class Host : IDisposable
             Text=results, IsReadOnly=true,TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=System.Windows.Controls.ScrollBarVisibility.Auto,
             Padding=new Thickness(20), FontSize=14,Background=window.Background
         };
-        new Window { Title="Reparo · Last update",Content=text,Owner=window,Height=520,Width=740,
-            WindowStartupLocation=WindowStartupLocation.CenterOwner }.ShowDialog();
+        TitleBar.StyleWindow(new Window { Title="Reparo · Last update",Content=text,Owner=window,Height=520,Width=740,
+            WindowStartupLocation=WindowStartupLocation.CenterOwner }).ShowDialog();
     }
 
     private void Exit()

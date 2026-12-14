@@ -8,7 +8,7 @@ namespace Reparo.Desktop;
 
 internal sealed record Preferences(bool Updates=false, bool Reboot=false, bool CloseToTray=true,
     bool AutoCheck=true, int Hours=6, bool Force=true, bool CatchUpRestart=false, bool ForceAllRestart=false, int Limit=5,
-    long SnoozedUntil=0, bool Welcomed=false)
+    long SnoozedUntil=0, bool Welcomed=false, bool ShareDiagnostics=true)
 {
     internal const string Key=@"Software\Reparo\Desktop";
     internal static readonly int[] Frequencies=[1,3,6,12,24];
@@ -31,7 +31,7 @@ internal sealed record Preferences(bool Updates=false, bool Reboot=false, bool C
         return new(Number("NotifyUpdates",0)==1,Number("NotifyReboot",0)==1,Number("CloseToTray",1)==1,
             Number("AutoCheck",1)==1,Frequencies.Contains(hours)?hours:6,Number("Force",1)==1,
             Number("CatchUpRestart",0)==1,Number("ForceAllRestart",0)==1,Math.Clamp(Number("MaxReboots",5),1,10),
-            key?.GetValue("SnoozedUntil") as long? ?? 0,Number("Welcomed",0)==1);
+            key?.GetValue("SnoozedUntil") as long? ?? 0,Number("Welcomed",0)==1,Number("ShareDiagnostics",1)==1);
     }
 
     internal void Save()
@@ -53,6 +53,7 @@ internal sealed record Preferences(bool Updates=false, bool Reboot=false, bool C
         key.SetValue("MaxReboots",Limit);
         key.SetValue("SnoozedUntil",SnoozedUntil,RegistryValueKind.QWord);
         key.SetValue("Welcomed",Welcomed ? 1 : 0);
+        key.SetValue("ShareDiagnostics",ShareDiagnostics ? 1 : 0);
     }
 
     internal Request CatchUpRequest()=>new(Scope.CatchUp,Force,CatchUpRestart,Limit:Limit);

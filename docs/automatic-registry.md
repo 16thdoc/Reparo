@@ -1,5 +1,32 @@
 # Automatic device and update registry
 
+### Optional additional diagnostics
+
+By default, maintenance runs with a readable repair view attach a compact
+diagnostic object. It includes a random per-run trace, coarse chassis class,
+runtime, mode, Force, reboot and evidence states, counts, at most 16 grouped
+issue categories with manager, phase, outcome and unsigned exit code, and an
+overflow count. Reason categories are hints inferred locally. A group counts
+observations, which may include a manager command and a related package.
+Windows desktop builds can include the preview number and the most recent
+channel result, phase, duration and age up to seven days. Native Linux has
+no Windows preview state. Unknown observations are kept explicit.
+
+Find a Windows trace in the run log and its matching `*_diagnostics.json`,
+or a native trace in `*_repair.json`. The non-elevated Windows app also keeps
+two 512 KiB local JSONL activity files in `%LOCALAPPDATA%\Reparo\Desktop`.
+Catch Up and the channel client keep at most 64 local transitions apiece.
+Raw logs, exception messages, command lines, paths, user names and app lists
+are excluded from the additional report. The ordinary device registry still
+identifies machines. The health check `reparo2 -ReportDiagnostics` submits a
+run observation and never runs maintenance or asserts that delivery succeeded.
+
+Set `REPARO_DIAGNOSTICS_DISABLE=1` or turn off extra diagnostics in Desktop
+Settings for future reports. Already queued reports retain their original
+content. `REPARO_REGISTRY_DISABLE=1` stops all registry sends including retries.
+Deploy the compatible receiver and privacy notice before switching clients.
+
+
 Reparo reports a small, allowlisted device snapshot during installation,
 self-update and normal maintenance runs. There is no enrollment command, token
 to paste, separate setup wizard, background heartbeat or additional schedule.

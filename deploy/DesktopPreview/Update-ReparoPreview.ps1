@@ -2,7 +2,7 @@
 # Standalone update client for the Windows x64 desktop preview only.
 [CmdletBinding()]
 param(
-    [ValidateSet('Enroll','Disable','Status','Check','VerifyPackage','Update','Automatic')]
+    [ValidateSet('Enroll','Disable','Status','Check','VerifyPackage','Update','Automatic','Edge')]
     [string]$Mode='Status'
 )
 $ErrorActionPreference='Stop'
@@ -23,6 +23,7 @@ $sid=$identity.User.Value
 $session=(Get-Process -Id $PID).SessionId
 $statePath=Join-Path $root 'last-check.json'
 $recovery=Join-Path $root 'resume-tray.json'
+$edgeAuthority='https://raw.githubusercontent.com/16thdoc/Reparo/refs/heads/desktop-edge/deploy/DesktopPreview/edge.json'
 $floor=4
 $script:phase='Preflight'
 
@@ -41,12 +42,28 @@ function Write-LocalJson([string]$Path,$Data) {
     Assert-LocalPath $Path
     $temp=$Path+'.'+[guid]::NewGuid().ToString('N')+'.tmp'
     try {
-        $buffer=[Text.Encoding]::UTF8.GetBytes(($Data|ConvertTo-Json -Compress))
+        $buffer=[Text.Encoding]::UTF8.GetBytes(($Data|ConvertTo-Json -Compress -Depth 5))
         $stream=[IO.File]::Open($temp,'CreateNew','Write','None')
         try {$stream.Write($buffer,0,$buffer.Length);$stream.Flush($true)} finally {$stream.Dispose()}
         if ([IO.File]::Exists($Path)) {[IO.File]::Replace($temp,$Path,[NullString]::Value)}
         else {[IO.File]::Move($temp,$Path)}
     } finally {if ([IO.File]::Exists($temp)) {[IO.File]::Delete($temp)}}
+}
+
+function Save-PreviewDiagnostic($Record) {
+    # last-check.json is still the only scheduling input. Keep the timeline
+    # bounded under the same Program Files lock without touching the task.
+    try {
+        $path=Join-Path $root 'diagnostics.json'
+        Assert-LocalPath $path
+        $events=@()
+        if ([IO.File]::Exists($path) -and [IO.FileInfo]::new($path).Length -le 32768) {
+            $prior=ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($path))
+            $events=@($prior.events | Where-Object {$_} | Select-Object -Last 63)
+        }
+        $step=[ordered]@{checkedUtc=$Record.checkedUtc;mode=$Record.mode;state=$Record.state;phase=$Record.phase;durationMs=$Record.durationMs}
+        Write-LocalJson $path @{events=($events+@($step))}
+    } catch {}
 }
 
 function Read-PreviewPin([string]$Trusted,[string]$Published) {
@@ -69,6 +86,16 @@ function Read-PreviewPin([string]$Trusted,[string]$Published) {
     $expected="$channel/$($p.commit)/Reparo-$($p.version)-Setup-x64.exe"
     if ($p.installer -cne $expected) {throw 'Unapproved installer path.'}
     return $p
+}
+
+function Read-DevelopmentBuild {
+    $script:phase='Independent review pin'
+    $raw=Get-ChannelText $edgeAuthority
+    $candidate=ConvertFrom-Json -InputObject $raw
+    if ($candidate.commit -isnot [string]) {throw 'Invalid development source.'}
+    if ($candidate.commit -cnotmatch '\A[0-9a-f]{40}\z') {throw 'Invalid development commit.'}
+    $script:phase='Preview channel'
+    return Read-PreviewPin $raw (Get-ChannelText "$channel/$($candidate.commit)/edge.json")
 }
 
 function Get-PreviewNumber([string]$Version) {
@@ -114,6 +141,8 @@ function Get-ChannelText([string]$Address) {
 }
 
 function Get-InstalledPreview {
+    if ($Mode -eq 'Edge' -and -not (Test-Path -LiteralPath $app) -and
+        -not [Microsoft.Win32.Registry]::GetValue('HKEY_LOCAL_MACHINE\Software\Reparo\Reparo Desktop Preview','Product',$null)) { return }
     Assert-LocalPath $desktop
     Assert-LocalPath (Join-Path $app 'Reparo.ps1')
     $product=[Microsoft.Win32.Registry]::GetValue('HKEY_LOCAL_MACHINE\Software\Reparo\Reparo Desktop Preview','Product',$null)
@@ -125,6 +154,7 @@ function Get-InstalledPreview {
 }
 
 function Get-UpdateDecision($Installed,$Pin) {
+    if ($null -eq $Installed -and $Mode -eq 'Edge') {return 'Upgrade'}
     $target=Get-PreviewNumber $Pin.version
     if ($target -lt $Installed.Number) {throw 'Preview rollback refused.'}
     if ($target -eq $Installed.Number) {
@@ -148,6 +178,11 @@ function Confirm-Payload($Pin) {
     $shim=Join-Path $app 'bin\reparo2.cmd'
     Assert-LocalPath $shim
     $lines+=('bin\reparo2.cmd='+(Get-FileHash -LiteralPath $shim -Algorithm SHA256).Hash)
+    if ((Get-PreviewNumber $Pin.version) -ge 5) {
+        $route=Join-Path $app 'bin\reparo.cmd'
+        Assert-LocalPath $route
+        $lines+=('bin\reparo.cmd='+(Get-FileHash -LiteralPath $route -Algorithm SHA256).Hash)
+    }
     $sha=[Security.Cryptography.SHA256]::Create()
     try {$digest=[BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(($lines -join [char]10)))).Replace('-','')}
     finally {$sha.Dispose()}
@@ -315,7 +350,7 @@ function Invoke-PreviewCheck($Installed,$Pin,[string]$Action) {
             $script:phase='Verify installer'
             Confirm-PreviewDownload $file $Pin
             if ($Action -eq 'VerifyPackage') {return 'Verified'}
-            if ($Action -notin @('Update','Automatic')) {throw 'Unexpected operation.'}
+            if ($Action -notin @('Update','Automatic','Edge')) {throw 'Unexpected operation.'}
             return Install-PreviewUpgrade $file $Pin
         } finally {$guard.Dispose()}
     } finally {
@@ -327,7 +362,10 @@ function Invoke-PreviewCheck($Installed,$Pin,[string]$Action) {
 # Dispatcher. The execution path, working directory, host and switches are
 # constants in a machine-protected folder outside the MSI-owned app directory.
 if (-not [Environment]::Is64BitProcess -or [Environment]::OSVersion.Platform -ne 'Win32NT') {throw 'Requires Windows x64.'}
-if ($PSCommandPath -ne $client) {throw 'Run the enrolled client from Program Files.'}
+if ($Mode -eq 'Edge') {
+    if ($PSCommandPath -notin @((Join-Path $app 'Update-ReparoPreview.ps1'),(Join-Path $root 'Manual.ps1'),$client)) {throw 'Use reparo -n from the managed installation.'}
+    Assert-LocalPath $PSCommandPath
+} elseif ($PSCommandPath -ne $client) {throw 'Run the enrolled client from Program Files.'}
 Assert-LocalPath $client
 Assert-LocalPath $recovery
 Assert-LocalPath $statePath
@@ -339,8 +377,14 @@ if ($Mode -eq 'Status') {
 if (-not ([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) -or $sid -eq 'S-1-5-18') {
     throw 'Use the signed-in administrator account.'
 }
+if ($Mode -eq 'Edge') {
+    if ($session -le 0) {throw 'Use reparo -n in an elevated interactive terminal.'}
+    Assert-LocalPath $root
+    [void][IO.Directory]::CreateDirectory($root)
+}
 $lockPath=Join-Path $root 'update.lock'
 Assert-LocalPath $lockPath
+$clock=[Diagnostics.Stopwatch]::StartNew()
 $lock=[IO.File]::Open($lockPath,'OpenOrCreate','ReadWrite','None')
 try {
     if ($Mode -eq 'Disable') {
@@ -350,7 +394,7 @@ try {
         return
     }
     $installed=Get-InstalledPreview
-    if ($Mode -in @('Automatic','Update')) {
+    if ($Mode -in @('Automatic','Update','Edge')) {
         if ($session -le 0) {throw 'Run updates from the signed-in session.'}
         if ($Mode -eq 'Automatic') {Confirm-Trigger (Get-OwnedTask)}
         Resume-PreviewTray
@@ -360,10 +404,23 @@ try {
         }
     }
     [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
-    $script:phase='Independent review pin'
-    $trusted=Get-ChannelText $authority
-    $script:phase='Preview channel'
-    $pin=Read-PreviewPin $trusted (Get-ChannelText "$channel/channel.json")
+    if ($Mode -eq 'Edge') {
+        $pin=Read-DevelopmentBuild
+    } else {
+        $script:phase='Independent review pin'
+        $trusted=Get-ChannelText $authority
+        $script:phase='Preview channel'
+        $pin=Read-PreviewPin $trusted (Get-ChannelText "$channel/channel.json")
+        # A manually installed build can lead the shared channel. Only accept
+        # that exact recorded product. Never roll back or auto-follow edge.
+        if ($installed.Number -gt (Get-PreviewNumber $pin.version)) {
+            $manual=Join-Path $root 'manual-build.json'
+            Assert-LocalPath $manual
+            $saved=[IO.File]::ReadAllText($manual)
+            $pin=Read-PreviewPin $saved $saved
+            if ((Get-UpdateDecision $installed $pin) -ne 'Current') {throw 'Installed build was not verified manually.'}
+        }
+    }
     if ($Mode -eq 'Enroll') {
         $script:phase='Enrollment'
         [void](Get-UpdateDecision $installed $pin)
@@ -373,16 +430,21 @@ try {
     }
     $script:phase='Version policy'
     $outcome=Invoke-PreviewCheck $installed $pin $Mode
+    if ($Mode -eq 'Edge' -and $outcome -in @('Current','Updated','RestartPending')) {
+        Write-LocalJson (Join-Path $root 'manual-build.json') $pin
+    }
+    $observed=Get-InstalledPreview
     $record=[ordered]@{
         checkedUtc=[DateTime]::UtcNow.ToString('o');state=$outcome
-        installed=(Get-InstalledPreview).Version;available=$pin.version;commit=$pin.commit
-        sha256=$pin.sha256;session=$session;mode=$Mode
+        installed=$observed.Version;available=$pin.version;commit=$pin.commit
+        sha256=$pin.sha256;session=$session;mode=$Mode;phase=$script:phase;durationMs=$clock.ElapsedMilliseconds
     }
-    if ($Mode -in @('Automatic','Update')) {Write-LocalJson $statePath $record}
+    if ($Mode -in @('Automatic','Update','Edge')) {Write-LocalJson $statePath $record}
+    Save-PreviewDiagnostic $record
     $record|ConvertTo-Json -Compress
 } catch {
-    if ($Mode -in @('Automatic','Update')) {
-        Write-LocalJson $statePath ([ordered]@{checkedUtc=[DateTime]::UtcNow.ToString('o');state='Failed';phase=$script:phase;session=$session;mode=$Mode})
-    }
+    $failed=[ordered]@{checkedUtc=[DateTime]::UtcNow.ToString('o');state='Failed';phase=$script:phase;session=$session;mode=$Mode;durationMs=$clock.ElapsedMilliseconds}
+    Save-PreviewDiagnostic $failed
+    if ($Mode -in @('Automatic','Update','Edge')) {Write-LocalJson $statePath $failed}
     throw
 } finally {$lock.Dispose()}

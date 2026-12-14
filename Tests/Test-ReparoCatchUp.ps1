@@ -125,6 +125,9 @@ try {
     $blocked=$false
     try { Get-MaintenanceTask "Reparo-CatchUp-$id" } catch { $blocked=$_.Exception.Message -like '*different task*' }
     Assert-Case $blocked 'Refuse a foreign task'
+    $schedule=@{Enabled=$true;Minute=120;Minutes=90}
+    Assert-Case ((Get-WindowEnd $schedule ([datetime]'2026-01-01T03:29')) -eq [datetime]'2026-01-01T03:30') '90-minute pass may start before cutoff'
+    Assert-Case (-not (Get-WindowEnd $schedule ([datetime]'2026-01-01T03:30'))) '90-minute cutoff is exclusive'
     $schedule=@{Enabled=$true;Minute=1410;Minutes=60}
     Assert-Case ((Get-WindowEnd $schedule ([datetime]'2026-01-01T00:13')) -eq [datetime]'2026-01-01T00:30') 'Midnight-spanning schedule'
     Assert-Case (-not (Get-WindowEnd $schedule ([datetime]'2026-01-01T00:30'))) 'Exclusive window end'

@@ -134,6 +134,26 @@ internal static class Checks
         Expect(welcome.ShowTray && !welcome.SignIn,"monitor without sign-in");
         var options=new Options(window,new(),false,false,new(),rules);
         Expect(options.Selection()==new Preferences() && options.Plan()==new WindowPlan(),"default settings roundtrip");
+        options.Duration.SelectedIndex=Array.IndexOf(WindowPlan.Lengths,90);
+        options.At.SelectedIndex=47;
+        Expect(options.Plan().Minutes==90 && options.WindowTime.Text.Contains("next day"),"90 minute window spans midnight");
+        options.At.SelectedIndex=4;
+        Expect((options.Plan() with { Enabled=true }).Arguments() is ["-Mode","SetSchedule","-Minute","120","-Minutes","90"] &&
+            !options.WindowTime.Text.Contains("next day"),"90 minute schedule command");
+        options.Duration.SelectedIndex=Array.IndexOf(WindowPlan.Lengths,120);
+        Expect(options.Selection().ShareDiagnostics && welcome.WelcomeDiagnostics.IsChecked==true,"diagnostic disclosure and default");
+        options.ShareDiagnostics.IsChecked=false;
+        var folder=Path.GetDirectoryName(args[0])!;
+        var local=new DiagnosticLog(folder);
+        string log=Path.Combine(folder,"diagnostics.jsonl");
+        File.WriteAllText(log,new string('x',DiagnosticLog.MaxBytes));
+        local.Record(ActivityKind.Update,ActivityState.Failed,request:new(Scope.Selected,true,false,["private-app"]),
+            scan:scan with {Issues=["private-detail"]},error:new IOException("private-token"));
+        string row=File.ReadAllText(log);
+        Expect(!row.Contains("private") && row.Contains("Failed") && !row.Contains("Firefox") &&
+            File.Exists(Path.Combine(folder,"diagnostics.previous.jsonl")),"local diagnostics rotate and omit package and exception text");
+        new DiagnosticLog(log).Record(ActivityKind.Scan,ActivityState.Started);
+        Expect(File.ReadAllText(log)==row,"log write failure is isolated");
         options.StartupToggle.IsChecked=true;
         Expect(options.SignIn && !options.ShowTray,"startup without tray");
         options.Tray.IsChecked=true;
@@ -158,7 +178,7 @@ internal static class Checks
                 options.Selection().Save(registry);
                 var saved=Preferences.Read(registry);
                 window.RestartSettings=saved;
-                Expect(saved.CatchUpRestart==catchUp && saved.ForceAllRestart==all && !options.Plan().Reboot,
+                Expect(saved.CatchUpRestart==catchUp && saved.ForceAllRestart==all && !saved.ShareDiagnostics && !options.Plan().Reboot,
                     $"saved restart choices Catch Up={catchUp}, Force All={all}, schedule independent");
                 Click(window.All);
                 Expect(clicks[^1]==(all?"-Force -AllowReboot":"-Force"),"Force All reads only its switch");
@@ -180,8 +200,8 @@ internal static class Checks
         window.OnUpdates.IsEnabled=window.OnReboot.IsEnabled=false;
         window.Status.Text="Preview data    ·    Select individual apps above. Update all includes Windows and other configured sources.";
         // Measure and render the real WPF content without showing a window or starting a tray.
-        var size=new Size(990,747);
-        var page=window.Page;
+        var size=new Size(990,786);
+        var page=(FrameworkElement)window.Content;
         page.Measure(size);
         page.Arrange(new Rect(size));
         page.UpdateLayout();
@@ -196,16 +216,17 @@ internal static class Checks
         options.Updates.IsChecked=false;
         options.Hours.SelectedIndex=2;
         Click(options.Tray);
-        foreach(var pair in new[]{(welcome,"welcome"),(options,"settings"),(options,"updates"),(options,"schedule")})
+        foreach(var pair in new[]{(welcome,"welcome"),(options,"settings"),(options,"updates"),(options,"schedule"),(options,"diagnostics")})
         {
             if (pair.Item2=="updates") options.Tabs.SelectedItem=options.UpdatesTab;
+            if (pair.Item2=="diagnostics") { options.ShareDiagnostics.IsChecked=true; options.Tabs.SelectedItem=options.DiagnosticsTab; }
             if (pair.Item2=="schedule") options.Tabs.SelectedItem=options.ScheduleTab;
-            var content=pair.Item1.Page;
-            var extent=new Size(670,570);
+            var content=(FrameworkElement)pair.Item1.Content;
+            var extent=new Size(670,609);
             content.Measure(extent);
             content.Arrange(new Rect(extent));
             content.UpdateLayout();
-            var shot=new RenderTargetBitmap(670,570,96,96,PixelFormats.Pbgra32);
+            var shot=new RenderTargetBitmap(670,609,96,96,PixelFormats.Pbgra32);
             shot.Render(content);
             var format=new PngBitmapEncoder();
             format.Frames.Add(BitmapFrame.Create(shot));

@@ -57,6 +57,8 @@ def prepare(folder, output):
     require(len(files) == meta["fileCount"] and sha(app / "Reparo.ps1") == meta["cliHash"], "Payload changed")
     require(all(re.fullmatch("[A-Za-z0-9_.+-]+", p.name) for p in files), "Unexpected filename")
     lines = [f"{p.name}={sha(p)}" for p in files] + ["bin\\reparo2.cmd=" + sha(folder / "reparo2.cmd")]
+    if (folder / "reparo.cmd").exists():
+        lines.append("bin\\reparo.cmd=" + sha(folder / "reparo.cmd"))
     digest = hashlib.sha256("\n".join(lines).encode("ascii")).hexdigest().upper()
     pin = dict(schema="reparo-desktop-preview/1", channel="preview", platform="windows-x64",
                version=meta["preview"], commit=meta["head"], installer=f"{BASE}/{meta['head']}/{exe.name}",

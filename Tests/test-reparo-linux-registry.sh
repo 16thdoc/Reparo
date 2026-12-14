@@ -42,6 +42,29 @@ class RegistryTests(unittest.TestCase):
     def run_report(self,kind='run',outcome='started',fresh='0',commit='',previous='',source='',duration='',failure='',receipts='',capture_health='complete'):
         module['main']([str(self.state),str(self.runtime),str(self.runtime),'1.2.3.4',kind,outcome,previous,source,duration,failure,fresh,commit,receipts,capture_health])
     def load(self,name): return json.loads((self.state/name).read_text())
+    def test_maintenance_diagnostic_projection(self):
+        receipts=self.root/'reparo_example_receipts';receipts.mkdir()
+        trace=str(uuid.uuid4())
+        report={'schema':'reparo-repair/1','trace':trace,'platform':'linux','commands':{'0':{'argv':['private-command']}},
+                'records':{'0':{'backend':'Apt','phase':'command','outcome':'failed','code':{'unsigned':100},'reason':'private-user'},
+                           '1':{'backend':'private-manager','phase':'coverage','outcome':'coverage','reason':'not found private-app'}},
+                'evidence_health':'complete','consequences':{'os_reboot':'new'}}
+        file=self.root/'reparo_example_repair.json';file.write_text(json.dumps(report))
+        self.run_report('maintenance','failed',receipts=str(receipts))
+        info=self.load('queue.json')[-1]['operation']['diagnostics']
+        self.assertEqual(info['trace'],trace)
+        self.assertEqual(info['issues'][0]['code'],100)
+        self.assertEqual(info['issues'][1]['reason'],'missing')
+        self.assertNotIn('private',json.dumps(info))
+        os.environ['REPARO_DIAGNOSTICS_DISABLE']='1'
+        try:
+            self.run_report('maintenance','failed',receipts=str(receipts))
+            self.assertNotIn('diagnostics',self.load('queue.json')[-1]['operation'])
+        finally: os.environ.pop('REPARO_DIAGNOSTICS_DISABLE')
+        file.write_text('malformed')
+        self.run_report('maintenance','failed',receipts=str(receipts))
+        self.assertNotIn('diagnostics',self.load('queue.json')[-1]['operation'])
+
     def test_automatic_identity_private_retry_and_idempotent_event(self):
         self.run_report()
         identity=self.load('identity.json');event=self.load('queue.json')[0]
