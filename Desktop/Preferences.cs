@@ -7,7 +7,7 @@ using System.Text.Json;
 namespace Reparo.Desktop;
 
 internal sealed record Preferences(bool Updates=false, bool Reboot=false, bool CloseToTray=true,
-    bool AutoCheck=true, int Hours=6, bool Force=true, bool AllowRestart=false, int Limit=5,
+    bool AutoCheck=true, int Hours=6, bool Force=true, bool CatchUpRestart=false, bool ForceAllRestart=false, int Limit=5,
     long SnoozedUntil=0, bool Welcomed=false)
 {
     internal const string Key=@"Software\Reparo\Desktop";
@@ -20,29 +20,42 @@ internal sealed record Preferences(bool Updates=false, bool Reboot=false, bool C
     internal static Preferences Read()
     {
         using var key=Registry.CurrentUser.OpenSubKey(Key);
+        return Read(key);
+    }
+
+    // The old shared permission cannot express two independent choices.
+    internal static Preferences Read(RegistryKey? key)
+    {
         int Number(string name,int fallback)=>key?.GetValue(name) is int value ? value : fallback;
         int hours=Number("Hours",6);
         return new(Number("NotifyUpdates",0)==1,Number("NotifyReboot",0)==1,Number("CloseToTray",1)==1,
             Number("AutoCheck",1)==1,Frequencies.Contains(hours)?hours:6,Number("Force",1)==1,
-            Number("AllowRestart",0)==1,Math.Clamp(Number("MaxReboots",5),1,10),
+            Number("CatchUpRestart",0)==1,Number("ForceAllRestart",0)==1,Math.Clamp(Number("MaxReboots",5),1,10),
             key?.GetValue("SnoozedUntil") as long? ?? 0,Number("Welcomed",0)==1);
     }
 
     internal void Save()
     {
         using var key=Registry.CurrentUser.CreateSubKey(Key);
+        Save(key);
+    }
+
+    internal void Save(RegistryKey key)
+    {
         key.SetValue("NotifyUpdates",Updates ? 1 : 0);
         key.SetValue("NotifyReboot",Reboot ? 1 : 0);
         key.SetValue("CloseToTray",CloseToTray ? 1 : 0);
         key.SetValue("AutoCheck",AutoCheck ? 1 : 0);
         key.SetValue("Hours",Hours);
         key.SetValue("Force",Force ? 1 : 0);
-        key.SetValue("AllowRestart",AllowRestart ? 1 : 0);
+        key.SetValue("CatchUpRestart",CatchUpRestart ? 1 : 0);
+        key.SetValue("ForceAllRestart",ForceAllRestart ? 1 : 0);
         key.SetValue("MaxReboots",Limit);
         key.SetValue("SnoozedUntil",SnoozedUntil,RegistryValueKind.QWord);
         key.SetValue("Welcomed",Welcomed ? 1 : 0);
     }
 
+    internal Request CatchUpRequest()=>new(Scope.CatchUp,Force,CatchUpRestart,Limit:Limit);
     internal string Notification(Scan? last,Scan scan)
     {
         if (Snoozed) return "";

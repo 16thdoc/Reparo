@@ -136,7 +136,7 @@ internal sealed class Host : IDisposable
             ()=>{ Open(); Journal.Show(window); },()=>OptionsDialog(),
             value=>Change(()=>Startup.Set(value)),()=>Change(()=>Startup.SetTray(false)),
             hours=>Change(()=>(settings with {SnoozedUntil=Preferences.Snooze(hours,DateTimeOffset.Now)}).Save()),
-            ()=>Startup.Enabled,()=>new(Scope.CatchUp,settings.Force,settings.AllowRestart,Limit:settings.Limit),()=>window.CatchUpActive);
+            ()=>Startup.Enabled,()=>settings.CatchUpRequest(),()=>window.CatchUpActive);
         tray.ContextMenuStrip=menu;
         timer.Tick+=(_,_)=>_=Refresh();
         animation.Tick+=(_,_)=>Draw();
@@ -309,8 +309,7 @@ internal sealed class Host : IDisposable
         window.OnReboot.IsChecked=settings.Reboot;
         window.OnUpdates.IsChecked=settings.Updates;
         window.Force.IsChecked=settings.Force;
-        window.AllowRestart=settings.AllowRestart;
-        window.RestartLimit=settings.Limit;
+        window.RestartSettings=settings;
         window.RefreshSelection();
         timer.Interval=TimeSpan.FromHours(settings.Hours);
         timer.IsEnabled=settings.AutoCheck;

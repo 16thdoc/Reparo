@@ -58,7 +58,8 @@ public partial class Options : Window
         Quiet.ItemsSource=new[]{ "Resume now","One hour","Four hours","Until tomorrow","Indefinitely","Keep current snooze" };
         Quiet.SelectedIndex=prefs.Snoozed?5:0;
         Force.IsChecked=prefs.Force;
-        Restart.IsChecked=prefs.AllowRestart;
+        CatchUpRestart.IsChecked=prefs.CatchUpRestart;
+        ForceAllRestart.IsChecked=prefs.ForceAllRestart;
         Limit.ItemsSource=Enumerable.Range(1,10);
         Limit.SelectedItem=prefs.Limit;
         foreach(var rule in rules) Rules.Items.Add(rule);
@@ -129,7 +130,8 @@ public partial class Options : Window
     internal bool ShowTray=>Welcome.Visibility==Visibility.Visible ? Monitor.IsChecked==true : Tray.IsChecked==true;
     internal bool SignIn=>(Welcome.Visibility==Visibility.Visible ? WelcomeStartup : StartupToggle).IsChecked==true;
     internal Preferences Selection()=>original with {
-        Welcomed=welcome || original.Welcomed, Force=Force.IsChecked==true, AllowRestart=Restart.IsChecked==true,
+        Welcomed=welcome || original.Welcomed, Force=Force.IsChecked==true,
+        CatchUpRestart=CatchUpRestart.IsChecked==true, ForceAllRestart=ForceAllRestart.IsChecked==true,
         Limit=Limit.SelectedIndex+1,Updates=Updates.IsChecked==true,Reboot=Reboot.IsChecked==true,
         AutoCheck=Scan.IsChecked==true,CloseToTray=Minimize.IsChecked==true,Hours=Preferences.Frequencies[Hours.SelectedIndex],
         SnoozedUntil=Quiet.SelectedIndex==5 ? original.SnoozedUntil : Preferences.Snooze(Delays[Quiet.SelectedIndex],DateTimeOffset.Now)

@@ -43,8 +43,10 @@ stops a scheduled job or cancels maintenance.
 
 Interactive updates ask for confirmation. Force starts on in the dashboard
 and can discard unsaved work. Windows only always uses the normal Windows
-lane. Reboot permission starts off. You can enable it for Catch Up and Force
-all in Settings. The regular Update and Force update tray actions keep
+lane. Settings → Updates has separate restart toggles for Catch Up and
+Force All. Both start off, even on upgrades from the shared switch. Catch Up
+uses its own restart limit in the dashboard and tray. Ordinary updates,
+selected apps and the schedule never inherit either toggle. The regular Update and Force update tray actions keep
 automatic restarts off. Select the separate reboot action to opt in there.
 
 ~~~powershell

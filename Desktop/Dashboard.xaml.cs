@@ -44,8 +44,7 @@ public partial class Dashboard : Window
     internal event Action? Check;
     internal event Action? PreferencesChanged;
     internal event Action<Package,string>? RuleChanged;
-    internal bool AllowRestart;
-    internal int RestartLimit=5;
+    internal Preferences RestartSettings=new();
     internal bool CatchUpActive;
     internal void RefreshSelection()=>SelectionChanged();
     private void RuleClick(object sender,RoutedEventArgs args)
@@ -63,8 +62,8 @@ public partial class Dashboard : Window
         };
         Refresh.Click += (_,_)=>Check?.Invoke();
         Selected.Click += (_,_)=>Requested?.Invoke(new(Scope.Selected, Force.IsChecked==true, false, Keys()));
-        All.Click += (_,_)=>Requested?.Invoke(new(Scope.All,Force.IsChecked==true,AllowRestart && Force.IsChecked==true));
-        CatchUp.Click += (_,_)=>Requested?.Invoke(new(Scope.CatchUp,Force.IsChecked==true,AllowRestart,Limit:RestartLimit));
+        All.Click += (_,_)=>Requested?.Invoke(new(Scope.All,Force.IsChecked==true,RestartSettings.ForceAllRestart && Force.IsChecked==true));
+        CatchUp.Click += (_,_)=>Requested?.Invoke((RestartSettings with { Force=Force.IsChecked==true }).CatchUpRequest());
         CancelJob.Click += (_,_)=>Requested?.Invoke(new(Scope.Cancel));
         Windows.Click += (_,_)=>Requested?.Invoke(new(Scope.Windows));
         Force.Click += (_,_)=>{ SelectionChanged(); PreferencesChanged?.Invoke(); };

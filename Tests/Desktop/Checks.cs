@@ -143,6 +143,40 @@ internal static class Checks
         Expect(options.Selection().Updates && !options.Selection().Reboot && options.Selection().Hours==1,"independent alert switches");
         Click(window.CatchUp);
         Expect(clicks[^1]=="-CatchUp -Force","dashboard Catch Up routing");
+        var scratch=@"Software\ReparoDesktopChecks-"+Guid.NewGuid().ToString("N");
+        try
+        {
+            using var registry=Microsoft.Win32.Registry.CurrentUser.CreateSubKey(scratch);
+            registry.SetValue("AllowRestart",1);
+            Expect(Preferences.Read(registry)==new Preferences(),"old blanket consent grants neither permission");
+            foreach (bool catchUp in new[]{false,true})
+            foreach (bool all in new[]{false,true})
+            {
+                options.CatchUpRestart.IsChecked=catchUp;
+                options.ForceAllRestart.IsChecked=all;
+                options.Limit.SelectedItem=3;
+                options.Selection().Save(registry);
+                var saved=Preferences.Read(registry);
+                window.RestartSettings=saved;
+                Expect(saved.CatchUpRestart==catchUp && saved.ForceAllRestart==all && !options.Plan().Reboot,
+                    $"saved restart choices Catch Up={catchUp}, Force All={all}, schedule independent");
+                Click(window.All);
+                Expect(clicks[^1]==(all?"-Force -AllowReboot":"-Force"),"Force All reads only its switch");
+                Click(window.CatchUp);
+                Expect(clicks[^1]==(catchUp?"-CatchUp -Force -AllowReboot -MaxReboots 3":"-CatchUp -Force") &&
+                    clicks[^1]==string.Join(" ",Engine.Arguments(saved.CatchUpRequest())),"Catch Up agrees with tray and limit");
+                window.Force.IsChecked=false;
+                Click(window.All);
+                Expect(clicks[^1]=="-Update","regular Update ignores both switches");
+                Click(window.CatchUp);
+                Expect(clicks[^1]==(catchUp?"-CatchUp -AllowReboot -MaxReboots 3":"-CatchUp"),"ordinary Catch Up independent");
+                window.Force.IsChecked=true;
+            }
+        }
+        finally { Microsoft.Win32.Registry.CurrentUser.DeleteSubKey(scratch,false); }
+        options.ForceAllRestart.IsChecked=options.CatchUpRestart.IsChecked=false;
+        options.Limit.SelectedItem=5;
+        window.RestartSettings=new();
         window.OnUpdates.IsEnabled=window.OnReboot.IsEnabled=false;
         window.Status.Text="Preview data    ·    Select individual apps above. Update all includes Windows and other configured sources.";
         // Measure and render the real WPF content without showing a window or starting a tray.
@@ -162,8 +196,9 @@ internal static class Checks
         options.Updates.IsChecked=false;
         options.Hours.SelectedIndex=2;
         Click(options.Tray);
-        foreach(var pair in new[]{(welcome,"welcome"),(options,"settings"),(options,"schedule")})
+        foreach(var pair in new[]{(welcome,"welcome"),(options,"settings"),(options,"updates"),(options,"schedule")})
         {
+            if (pair.Item2=="updates") options.Tabs.SelectedItem=options.UpdatesTab;
             if (pair.Item2=="schedule") options.Tabs.SelectedItem=options.ScheduleTab;
             var content=pair.Item1.Page;
             var extent=new Size(670,570);

@@ -86,17 +86,18 @@
       </StackPanel>
      </ScrollViewer>
     </TabItem>
-    <TabItem Header="Updates">
+    <TabItem Header="Updates" x:Name="UpdatesTab">
      <ScrollViewer Margin="14,7,14,5" VerticalScrollBarVisibility="Auto">
       <StackPanel>
        <TextBlock Text="Interactive updates" FontFamily="Georgia" FontSize="19" Margin="0,3,0,4"/>
        <CheckBox x:Name="Force" Content="Use Force by default in the dashboard"/>
        <TextBlock Text="Force can close apps with unsaved work. It never grants restart permission." TextWrapping="Wrap"/>
-       <CheckBox x:Name="Restart" Content="Allow automatic restarts for Catch Up and Force all"/>
+       <CheckBox x:Name="ForceAllRestart" Content="Allow restarts for Force All"/>
        <TextBlock Text="You still confirm each new run. Scheduled updates have their own settings." TextWrapping="Wrap"/>
        <Separator Margin="0,13" Background="#D4B580"/>
        <TextBlock Text="Catch Up" FontFamily="Georgia" FontSize="19"/>
-       <DockPanel Margin="0,12">
+       <CheckBox x:Name="CatchUpRestart" Content="Allow restarts for Catch Up"/>
+       <DockPanel Margin="0,8" IsEnabled="{Binding IsChecked, ElementName=CatchUpRestart}">
         <ComboBox DockPanel.Dock="Right" x:Name="Limit"/>
         <TextBlock Text="Maximum automatic restarts" VerticalAlignment="Center"/>
        </DockPanel>
