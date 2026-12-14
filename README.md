@@ -1,5 +1,8 @@
 # Reparo
 
+The [Windows desktop preview](Desktop/README.md) uses a separate `reparo2`
+command and an optional per-user tray. The stable Tuesday channel is unchanged.
+
 Release **1.4.4.14** suppresses a stray .NET task result in Windows reporting.
 See [the release notes](docs/release-1.4.4.14.md).
 
