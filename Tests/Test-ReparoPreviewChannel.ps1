@@ -60,6 +60,16 @@ Expect ((Get-UpdateDecision $old $release) -eq 'Upgrade') 'Newer preview offered
     }
     Reject { Read-DevelopmentBuild } 'Independent development receipt mismatch'
 }
+& {
+    function Test-PreviewTrayEnabled {return $false}
+    function Get-PreviewProcesses {return}
+    Expect (Test-TrayTransition Disable) 'Legacy stop requires disabled preference and process exit'
+    Expect (-not (Test-TrayTransition Enable)) 'Missing tray cannot confirm startup'
+    function Get-PreviewProcesses {[pscustomobject]@{SessionId=999;UserName='wrong'}}
+    Expect (-not (Test-TrayTransition Disable)) 'A remaining tray blocks replacement'
+    function Test-PreviewTrayEnabled {return $true}
+    Expect (-not (Test-TrayTransition Enable)) 'Other sessions cannot confirm tray recovery'
+}
 $now=[datetimeoffset]::new([datetime]::Today.AddHours(12))
 Expect (Test-CheckDue $null $now) 'Initial check due'
 Expect (-not (Test-CheckDue @{state='Current';checkedUtc=$now.AddMinutes(-30)} $now)) 'Repeat sign-in quiet after successful run'

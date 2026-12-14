@@ -278,8 +278,34 @@ function Set-PreviewTray([ValidateSet('Enable','Disable')][string]$Choice) {
     $cli=Join-Path $app 'Reparo.ps1'
     Assert-LocalPath $cli
     # The installed CLI delegates this operation to the same user's Explorer.
-    $result=& $systemShell -NoProfile -NonInteractive -File $cli -Tray $Choice
-    if ($LASTEXITCODE -ne 0) {throw "Tray control failed ($Choice)."}
+    $oldPreference=$ErrorActionPreference
+    try {
+        $ErrorActionPreference='Continue'
+        $result=& $systemShell -NoProfile -NonInteractive -File $cli -Tray $Choice 2>&1
+        $code=$LASTEXITCODE
+    } finally { $ErrorActionPreference=$oldPreference }
+    if ($code -eq 0) {return}
+    # Preview 4/5 lost ExitCode after waiting on an unattached Process.
+    # Only accept that specific false negative with positive independent
+    # evidence from the preference and this user's actual desktop session.
+    if ($code -ne 1 -or ($result -join ' ') -notmatch 'Tray change could not be confirmed' -or
+        (Get-InstalledPreview).Number -notin @(4,5)) {throw "Tray control failed ($Choice)."}
+    for ($i=0;$i -lt 50;$i++) {
+        if (Test-TrayTransition $Choice) {return}
+        Start-Sleep -Milliseconds 200
+    }
+    throw "Tray state could not be verified ($Choice)."
+}
+
+function Test-TrayTransition($Choice) {
+    $enabled=Test-PreviewTrayEnabled
+    $items=@(Get-PreviewProcesses)
+    if ($Choice -eq 'Disable') {return (-not $enabled -and $items.Count -eq 0)}
+    if (-not $enabled -or $items.Count -ne 1 -or $items[0].SessionId -ne $session -or $items[0].UserName -ne $identity.Name) {return $false}
+    try {
+        $live=[Threading.EventWaitHandle]::OpenExisting(('Local\ReparoDesktop2-'+$sid+'-visible'))
+        try {return $live.WaitOne(0)} finally {$live.Dispose()}
+    } catch {return $false}
 }
 
 function Resume-PreviewTray {
@@ -299,6 +325,7 @@ function Test-PreviewTrayEnabled {
 }
 
 function Install-PreviewUpgrade($File,$Pin) {
+    $script:phase='Preflight'
     if ($session -le 0 -or (Test-InUse)) {return 'Deferred'}
     $processes=@(Get-PreviewProcesses)
     if ($processes.Count -gt 1) {return 'Deferred'}
@@ -314,7 +341,7 @@ function Install-PreviewUpgrade($File,$Pin) {
         if ($running) {
             Write-LocalJson $recovery @{owner=$sid}
             Set-PreviewTray Disable
-            if (-not $p.WaitForExit(12000)) {return 'Deferred'}
+            if (@(Get-PreviewProcesses).Count -and -not $p.WaitForExit(12000)) {return 'Deferred'}
         }
         if ((Test-InUse) -or @(Get-PreviewProcesses).Count) {return 'Deferred'}
         if ((Get-UpdateDecision (Get-InstalledPreview) $Pin) -ne 'Upgrade') {return 'Current'}
