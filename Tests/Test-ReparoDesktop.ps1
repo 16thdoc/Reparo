@@ -28,6 +28,11 @@ $selected = @(Select-ReparoTargetUpdates -Source winget -Rows $rows -Targets $ta
 Assert-PreviewCheck ($selected.Count -eq 1 -and $selected[0].Id -eq 'My.Tool' -and $skipped.Count -eq 2) 'exact source-qualified targets only'
 Assert-PreviewCheck (@(Select-ReparoTargetUpdates -Source winget -Rows ($rows+$rows) -Targets $targets).Count -eq 0) 'ambiguous matches fail closed'
 Assert-PreviewCheck (@(Select-ReparoTargetUpdates -Source winget -Rows $rows -Targets $targets -ExcludedIds 'My.Tool').Count -eq 0) 'version locks preserved'
+$extra = @(ConvertFrom-ReparoWingetTable -Method winget -Output @('Test  My.Tool  1  2','2 upgrades available.','Tool  Example.Tool  < 150.1 150.1'))
+$bulk = @(Select-ReparoTargetUpdates -Source winget -Rows $extra -Targets @())
+$single = @(Select-ReparoTargetUpdates -Source winget -Rows $extra -Targets @('winget:Example.Tool'))
+Assert-PreviewCheck ($bulk.Count -eq 1 -and $bulk[0].Id -eq 'My.Tool' -and $skipped[-1] -eq 'Example.Tool') 'bulk update excludes explicit-only entries'
+Assert-PreviewCheck ($single.Count -eq 1 -and $single[0].CurrentVersion -eq '< 150.1' -and $single[0].Version -eq '150.1' -and $single[0].Source -eq 'winget') 'comparison versions keep their actual source'
 $Include = @('Winget')
 $Force = $true
 Assert-PreviewCheck ((Test-ReparoSectionSelected Winget) -and -not (Test-ReparoSectionSelected WindowsUpdate) -and -not (Test-ReparoSectionSelected Steam) -and -not (Test-ReparoSectionSelected WslApt)) 'Force keeps selection'

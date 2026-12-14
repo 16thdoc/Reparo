@@ -10,6 +10,8 @@ internal record Package(string Name,string Id,string Source,string Installed,str
 {
     public string Label => Source == "winget" ? "WinGet" : "Microsoft Store";
     public string Key => $"{Source}:{Id}";
+    public bool ExplicitOnly { get; init; }
+    public string Detail => ExplicitOnly ? $"{Id}   ·   Requires explicit selection" : Id;
     public event PropertyChangedEventHandler? PropertyChanged;
     private bool chosen;
     public bool Chosen

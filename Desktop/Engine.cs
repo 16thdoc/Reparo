@@ -13,7 +13,7 @@ namespace Reparo.Desktop;
 internal static class Engine
 {
     private static readonly Regex Id = new(@"\A(winget|msstore):[A-Za-z0-9][A-Za-z0-9._+-]{0,159}\z",RegexOptions.CultureInvariant);
-    private static readonly Regex Row = new(@"^(?<name>.+)\s+(?<id>(?=[\w+.-]*[A-Za-z])[\w+-]+(?:\.[\w+-]+)+|[A-Z0-9]{12})\s+(?<old>\S+)\s+(?<new>\S+)(?:\s+(?<source>winget|msstore))?\s*$",
+    private static readonly Regex Row = new(@"^(?<name>.+)\s+(?<id>(?=[\w+.-]*[A-Za-z])[\w+-]+(?:\.[\w+-]+)+|[A-Z0-9]{12})\s+(?<old>(?:[<>]=?\s+)?\S+)\s+(?<new>\S+)(?:\s+(?<source>winget|msstore))?\s*$",
         RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(200));
     private static readonly string Local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
     internal static string[] Arguments(Request run)
@@ -61,14 +61,18 @@ internal static class Engine
         if (source!="winget" && source!="msstore") throw new ArgumentException("Invalid source");
         var rows = new List<Package>();
         bool partial = exit!=0;
+        bool explicitOnly=false;
         var total=Regex.Match(text,@"(?im)^\s*(\d+)\s+upgrades?\s+available");
         foreach (string line in text.Split('\n'))
         {
             if (line.Length>2048) { partial=true; continue; }
+            if (line.Contains("require explicit targeting",StringComparison.OrdinalIgnoreCase) ||
+                Regex.IsMatch(line,@"(?i)^\s*\d+\s+upgrades?\s+available\.?\s*$"))
+            { explicitOnly=true; continue; }
             var match=Row.Match(line.Trim());
             if (!match.Success) continue;
             string value(string key)=>match.Groups[key].Value.Trim();
-            var row = new Package(value("name"),value("id"),source,value("old"),value("new"));
+            var row = new Package(value("name"),value("id"),source,value("old"),value("new")) { ExplicitOnly=explicitOnly };
             if ((value("source")!="" && value("source")!=source) || !Id.IsMatch(row.Key) ||
                 line.Contains('…') || row.Id.Contains("..",StringComparison.Ordinal))
             { partial=true; continue; }

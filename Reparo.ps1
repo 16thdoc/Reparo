@@ -287,7 +287,7 @@ if ($PSScriptRoot -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'Reparo.
     if ($Install -or $New -or $Latest -or $Ninja -or $Task -or $Time -or $Headless) {
         throw 'Use the stable reparo command for installation, self-update and scheduled jobs.'
     }
-    if ($Version) { Write-Host 'Reparo Desktop 2.0.0-preview.1  |  CLI engine base follows' }
+    if ($Version) { Write-Host 'Reparo Desktop 2.0.0-preview.2  |  CLI engine base follows' }
 }
 
 # Desktop controls are separate from maintenance, even for bad input, a missing
@@ -6548,18 +6548,19 @@ function ConvertFrom-ReparoWingetTable {
     )
 
     $updates = New-Object System.Collections.Generic.List[object]
+    $explicitOnly = $false
     foreach ($item in $Output) {
         $line = ([string]$item).TrimEnd()
+        if ($line -match 'require explicit targeting|^\s*\d+\s+upgrades?\s+available\.?$') { $explicitOnly = $true; continue }
         if ([string]::IsNullOrWhiteSpace($line)) { continue }
         if ($line -match '^(Name|[-]+)\s+') { continue }
-        if ($line -match '^\d+\s+upgrades?\s+available\.?$') { continue }
         if ($line -match '^(No installed package found|No available upgrade found|No packages found|The following packages have an upgrade)') { continue }
 
         # WinGet drops the padded Name/Id column gap when a display name exceeds
         # its nominal width. Be greedy for that name so version-shaped fragments
         # such as "go1.26.5" cannot masquerade as the package ID; the real ID is
         # the last dotted identifier before the installed/available versions.
-        $match = [regex]::Match($line, '^(?<name>.+)\s+(?<id>(?=[\w+.-]*[A-Za-z])[\w+-]+(?:\.[\w+-]+)+|[A-Z0-9]{12})\s+(?<version>\S+)\s+(?<available>\S+)(?:\s+(?<source>\S+))?\s*$')
+        $match = [regex]::Match($line, '^(?<name>.+)\s+(?<id>(?=[\w+.-]*[A-Za-z])[\w+-]+(?:\.[\w+-]+)+|[A-Z0-9]{12})\s+(?<version>(?:[<>]=?\s+)?\S+)\s+(?<available>\S+)(?:\s+(?<source>\S+))?\s*$')
         if (-not $match.Success) { continue }
 
         $name = $match.Groups['name'].Value.Trim()
@@ -6572,6 +6573,7 @@ function ConvertFrom-ReparoWingetTable {
             CurrentVersion = $match.Groups['version'].Value.Trim()
             Version        = $available
             Method         = $Method
+            ExplicitOnly   = $explicitOnly
             Source         = $(if ($match.Groups['source'].Success) { $match.Groups['source'].Value.Trim() } elseif ($Method -eq 'winget/msstore') { 'msstore' } else { 'winget' })
         })
     }
@@ -6676,7 +6678,14 @@ function Get-ReparoPendingUpdates {
 
 function Select-ReparoTargetUpdates {
     param([ValidateSet('winget','msstore')][string]$Source, [object[]]$Rows, [string[]]$Targets, [string[]]$ExcludedIds)
-    if (-not $Targets) { return $Rows }
+    if (-not $Targets) {
+        foreach ($row in $Rows) {
+            if ($row.PSObject.Properties['ExplicitOnly'] -and $row.ExplicitOnly) {
+                Add-ReparoSummaryRecord -Bucket Skipped -Software $row.Software -Version $row.Version -Method $row.Method -PackageId $row.Id -Reason 'WinGet requires explicit selection. Review the publisher requirements before updating this app individually.'
+            } else { $row }
+        }
+        return
+    }
     $method = if ($Source -eq 'msstore') { 'winget/msstore' } else { 'winget' }
     foreach ($target in $Targets) {
         $pair = $target.Split(':',2)

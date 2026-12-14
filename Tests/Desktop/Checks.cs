@@ -56,6 +56,8 @@ internal static class Checks
         Expect(Startup.CanManage(null) && Startup.CanManage(Startup.Command) && !Startup.CanManage("other.exe"),"startup entry ownership");
         var parsed=Engine.Parse("Test Browser   My.Browser    1.1  1.2 winget\r\n1 upgrade available.","winget",0);
         Expect(!parsed.Partial && parsed.Apps is [{Key:"winget:My.Browser"}],"recognize exact source rows");
+        var extra=Engine.Parse("App One   My.One  1.2  1.3\n2 upgrades available.\nThe following packages have an upgrade available, but require explicit targeting for upgrade:\nTool   Example.Tool   < 150.1 150.1\n","winget",0);
+        Expect(!extra.Partial && extra.Apps is [{ExplicitOnly:false},{Key:"winget:Example.Tool",Installed:"< 150.1",Available:"150.1",ExplicitOnly:true}],"recognize separate explicit-only rows with comparison versions");
         Expect(Engine.Parse("", "winget",1).Partial && Engine.Parse("Test  My.App  1.0 2.0\n2 upgrades available.", "winget",0).Partial,"unreadable or incomplete source never all-clear");
         var unknown=new Scan([],null,null,["incomplete"],DateTime.Now);
         Expect(Seal.State(unknown,false,false,false)==SealState.Unknown && unknown.Tooltip.Contains("unknown"),"honest partial discovery");
