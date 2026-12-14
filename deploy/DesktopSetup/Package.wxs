@@ -17,9 +17,11 @@
         <Directory Id="CLIDIR" Name="bin">
           <Component Id="Command" Guid="*" Bitness="always64">
             <File Id="CommandFile" Source="$(Command)" KeyPath="yes"/>
-            <File Id="ManualRoute" Source="$(Route)" />
             <Environment Id="PreviewPath" Name="PATH" Value="[CLIDIR]" Action="set"
                          Part="first" System="yes" Permanent="no"/>
+          </Component>
+          <Component Id="Router" Guid="*" Bitness="always64">
+            <File Id="ManualRoute" Source="$(Route)" KeyPath="yes"/>
           </Component>
         </Directory>
         <Component Id="Registration" Guid="*" Bitness="always64">
@@ -34,6 +36,7 @@
     <StandardDirectory Id="ProgramMenuFolder"/>
     <Feature Id="Desktop" Title="$(Name)" Level="1">
       <ComponentRef Id="Command"/>
+      <ComponentRef Id="Router"/>
       <ComponentRef Id="Registration"/>
       <ComponentGroupRef Id="AppFiles"/>
     </Feature>
