@@ -379,16 +379,23 @@ internal sealed class Host : IDisposable
         finally { checking=false; Draw(); }
     }
 
+    private bool cancelling;
     private async Task Update(Request request)
     {
-        if (Engine.AdminAction(request) is string skipped)
+        bool OfferOnce()=>MessageBox.Show(window,
+            "Maintenance service unavailable. Request administrator approval once for this run?\n\n"+
+            "Choose No to continue with standard permissions and report skipped work.",
+            "Reparo · Administrator approval",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)==MessageBoxResult.Yes;
+        if (request.Target==Scope.Cancel)
         {
             Open();
-            DiagnosticLog.Current.Record(ActivityKind.Update,ActivityState.Skipped,request:request);
-            results=skipped;
-            window.Results.Content="Admin command";
-            window.Results.Visibility=Visibility.Visible;
-            window.Status.Text="Skipped. View results for the administrator command.";
+            if (leaving || cancelling || !window.CatchUpActive) return;
+            if (MessageBox.Show(window,"Stop Catch Up after the active installer finishes?","Reparo · Catch Up",
+                MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes) return;
+            cancelling=true;
+            try { results=(await Engine.Run(request,Guid.NewGuid(),OfferOnce)).Summary; }
+            catch(Exception ex) { results=ex.Message; }
+            finally { cancelling=false; window.Results.Visibility=Visibility.Visible; PollJob(); }
             return;
         }
         if (updating || checking || leaving || window.CatchUpActive) { Open(); return; }
@@ -406,7 +413,7 @@ internal sealed class Host : IDisposable
             DiagnosticLog.Current.Record(ActivityKind.Update,ActivityState.Started,request:request,trace:trace);
             window.SetBusy(true,"Update in progress. You can close this window while Reparo works.");
             Draw();
-            var outcome=await Engine.Run(request,trace);
+            var outcome=await Engine.Run(request,trace,OfferOnce);
             failed=!outcome.Success;
             DiagnosticLog.Current.Record(ActivityKind.Update,failed?ActivityState.Failed:ActivityState.Finished,clock,request:request,trace:trace);
             window.Results.Content="View results";

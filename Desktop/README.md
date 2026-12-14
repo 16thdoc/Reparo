@@ -1,4 +1,4 @@
-# Reparo Desktop 2.0.0-preview.7
+# Reparo Desktop 2.0.0-preview.8
 
 The Windows preview pairs an opt-in WPF application with its own copy of the
 CLI engine. The existing **reparo** command and its release channel keep their
@@ -61,34 +61,55 @@ runtime hosts are skipped. WinGet rows requiring explicit selection are excluded
 from a bulk run. The third-party shortcut covers WinGet, Microsoft Store,
 Chocolatey and Scoop. Update all uses the CLI's wider policy including Windows.
 Review the selected targets and scope before confirming. Updates from the
-dashboard and tray run with the signed-in user's current permissions. There is
-no automatic elevation. The Reparo confirmation for an interactive action stays.
+dashboard and tray ask for confirmation before starting an update.
 A forced close requests a graceful exit first and waits five seconds before
 terminating a verified matching desktop process. No timer option is enabled.
 
-### Updates without UAC prompts
+### Maintenance service
 
-Open **View results** for skipped work and suggested actions. Windows Update,
-Catch Up and cancellation need an administrator. The dashboard shows the
-corresponding command without launching a worker. Use an already elevated
-terminal for those actions. Standard-account Force runs cannot grant restart
-permission. Existing authorized scheduled runs retain their permissions.
+Preview 8 installs **Reparo Desktop Preview Maintenance** with the machine
+MSI. Approve setup once as the Windows administrator who will use the preview.
+The desktop and tray stay at standard permissions. The service starts with
+Windows even when the tray is hidden. Windows UAC policy stays unchanged.
 
-The Windows preview checks for an exact user-scoped WinGet upgrade and
-installer type before closing an app. It allows portable, MSIX and Store
-packages through this path and constrains the upgrade to the verified type
-and scope. Unclear results and other installers are left for review.
-Dependency installation is disabled for these user upgrades. WinGet cannot fall back to an
-unrestricted install. This also applies to retries in a standard-user worker.
-The preview skips machine servicing, WinGet repair and unverified Scoop
-scripts from a standard account. Check the publisher's requirements before
-retrying skipped packages. An already elevated administrator can run
-**reparo2 -Update** or select an exact app there.
+For dashboard and tray updates, Catch Up, cancellations, schedule changes
+and matching `reparo2` update commands, the service checks the local caller
+against the installing account and installed client. It accepts a fixed set
+of requests. No caller-supplied script, executable, URL, owner or output path
+is accepted. The service uses Task Scheduler to run the installed worker
+in that account's interactive session with the account's highest available
+permissions. The temporary job has no triggers or stored password. It is
+removed after the result is collected. Package managers run in the signed-in
+account. User-only installers still use the restricted standard-user path.
+Force, Catch Up and restart permissions remain independent.
 
-Windows UAC policy is unchanged. An independent publisher's installer or
-custom package script can still have its own prompts. The separate machine
-installer requires administrator approval. The stable CLI and native Linux
-runner keep their existing permission models.
+A manual dashboard update can offer a single Windows approval if no service
+connection can be established. Decline to continue with standard permissions.
+Unattended and CLI runs never request that approval. If the service is busy
+or the outcome is uncertain, inspect History before retrying. A publisher's
+own installer may still have its own prompts. Reboot permission is dropped
+on a standard-only run. Standalone scripts, the stable CLI and native Linux
+package managers retain their existing privilege models. Linux has no Windows
+service, WinGet catalog or corresponding Parsec Windows installer.
+
+### Publisher updates
+
+WinGet lists Parsec but [its manifest](https://github.com/microsoft/winget-pkgs/blob/master/manifests/p/Parsec/Parsec/150.104.1.0/Parsec.Parsec.installer.yaml)
+denies upgrades. Select **Parsec** individually or use
+`reparo2 -App winget:Parsec.Parsec`. Add `-Preview` to see the plan without
+downloading or installing. Bulk runs leave it for explicit selection.
+This first adapter supports the per-computer 150-103a installation moving
+to 150-104a. Other versions need a separate review. Reparo checks its locks,
+WinGet pins, active processes across sessions and the installed service.
+Even Force defers when Parsec is running. It checks again after downloading.
+
+Reparo downloads from the [publisher](https://support.parsec.app/hc/en-us/articles/32381199341716-Parsec-App-for-Windows),
+checks size, SHA-256, publisher signature, certificate and file version, and
+runs the per-computer installer silently with profile cleanup disabled. A
+successful exit alone cannot mark the app updated. Reparo checks the registered
+version, installed files, selected runtime and service. If setup stages a new
+build and the runtime is still old, open Parsec locally and verify the build.
+Avoid changes to a remote access app when it is your only connection.
 
 ## Read the seal
 
@@ -154,7 +175,7 @@ independently of the tray and the dashboard startup switch.
 
 Without -AllowReboot restart manually. With permission, the controller offers
 a 60-second restart warning. Cancel there to defer the restart. Cancel Catch
-Up in the dashboard shows the administrator command to stop after an active installer pass. A blocked
+Up in the dashboard asks the service to stop after the active installer pass. A blocked
 restart may need manual action. The default limit is five restarts. Use
 -MaxReboots with -AllowReboot for a limit of one to ten. A job stops at ten
 passes, expires after 24 hours, checks the installation hashes and refuses to
@@ -169,9 +190,9 @@ starting another run. Protected checkpoints and pass logs live under
 ## Daily maintenance
 
 Scheduling starts off. Choose a local start time and a 30-minute to six-hour
-window. Changing or removing the schedule shows a command for the same
-account's administrator PowerShell window. Run it there, then save again
-to verify the change. Reparo does not launch an elevation prompt. Scheduling registers a
+window. The service applies changes and Reparo verifies the saved schedule.
+If the service is unavailable, the settings dialog shows a command for an
+administrator PowerShell window. Scheduling registers a
 separate daily Windows task for the signed-in user. A missed run waits until
 the next scheduled time. Each run makes a single full pass. Force and automatic
 reboot are two additional opt-ins, both initially off. A running installer
@@ -197,7 +218,7 @@ and an automatic restart cannot start late.
 
 ## Installer and rollback
 
-Run Reparo-2.0.0-preview.7-Setup-x64.exe on Windows x64. Close the preview and
+Run Reparo-2.0.0-preview.8-Setup-x64.exe on Windows x64. Close the preview and
 exit the seal first. The unsigned EXE requires administrator approval, carries
 a self-contained .NET desktop app and installs its embedded MSI. A recognized
 unmanaged Preview 2 is backed up before migration. Unknown contents block
@@ -238,7 +259,7 @@ manifest pins the CLI source separately.
 Use the WiX 5.0.2 CLI and an empty output path. Build.ps1 publishes a
 self-contained win-x64 application, packages the MSI and embeds it in the EXE.
 Use --verify to check the embedded payload without installing. The preview
-uses internal MSI version 1.99.7 so a future stable 2.0 upgrade remains possible.
+uses internal MSI version 1.99.8 so a future stable 2.0 upgrade remains possible.
 
 ~~~powershell
 .\deploy\DesktopSetup\Build.ps1 -Output C:\Build\Reparo4 -Wix C:\Tools\wix.exe

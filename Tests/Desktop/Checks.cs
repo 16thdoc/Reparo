@@ -20,6 +20,17 @@ internal static class Checks
     [STAThread]
     static void Main(string[] args)
     {
+        Expect(Engine.Receipt("RESULT 123 0")== (123,0),"service PID and success");
+        Expect(Engine.Receipt("RESULT 42 -1")== (42,-1),"service negative exit preserved");
+        foreach(var response in new[]{"BUSY","REJECTED","UNKNOWN","RESULT 0 0","RESULT 75 0 extra","RESULT 5 0\n"})
+        {
+            bool refused=false;
+            try { Engine.Receipt(response); } catch(InvalidOperationException) { refused=true; }
+            Expect(refused,"reject ambiguous broker receipt");
+        }
+        var publisher=new Package("Parsec","Parsec.Parsec","winget","150-103a","150.104.1.0");
+        Expect(publisher.Detail.Contains("individually") && !(publisher with {Source="msstore"}).Detail.Contains("individually"),
+            "only exact Parsec source gets the publisher action");
         var app = new Application();
         var window = new Dashboard();
         var scan = new Scan([

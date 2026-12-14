@@ -21,6 +21,8 @@ $cmd='reparo-validation-01a26ec3.cmd'
 $shim=Join-Path "$dir\bin" $cmd
 $original=[Environment]::GetEnvironmentVariable('Path','Machine')
 if ((Test-Path $dir) -or (Test-Path $fixture) -or (Test-Path $menu) -or (Test-Path $key) -or (Test-Path $Receipt) -or (Get-Command $cmd -ErrorAction SilentlyContinue)) { throw 'Validation target occupied.' }
+$service='ReparoMaintenanceValidation01a26ec3'
+if (Get-Service -Name $service -ErrorAction SilentlyContinue) { throw 'Validation service already exists.' }
 $checks=[Collections.Generic.List[string]]::new()
 function Assert-SetupResult($Pass,[string]$Label) {
     if (-not $Pass) { throw "FAILED $Label" }
@@ -37,8 +39,8 @@ function Read-TestPackage([string]$Path,[string]$Version) {
     $manifest.setup=(Resolve-Path -LiteralPath $file).Path
     return $manifest
 }
-$first=Read-TestPackage $Previous '1.99.6'
-$last=Read-TestPackage $Current '1.99.7'
+$first=Read-TestPackage $Previous '1.99.7'
+$last=Read-TestPackage $Current '1.99.8'
 function Invoke-SetupProcess($File,$Arguments,$Label,$Expected=0) {
     $process=Start-Process -FilePath $File -ArgumentList $Arguments -WindowStyle Hidden -PassThru
     if(-not $process.WaitForExit(120000)){throw 'Installer still active. Review before proceeding.'}
@@ -49,6 +51,7 @@ function Remove-TestInstallation {
     if ($id -ne $last.product) { throw 'Refusing to remove a different product.' }
     Invoke-SetupProcess "$env:SystemRoot\System32\msiexec.exe" ("/x $id /qn /norestart REBOOT=ReallySuppress") 'Remove validation MSI'
     Assert-SetupResult (-not (Test-Path $dir) -and -not (Test-Path $menu) -and -not (Test-Path $key)) 'Product, files and shortcut removed'
+    Assert-SetupResult (-not (Get-Service -Name $service -ErrorAction SilentlyContinue)) 'Validation service removed'
     Assert-SetupResult ($original -ceq [Environment]::GetEnvironmentVariable('Path','Machine')) 'Original machine PATH restored'
 }
 Invoke-SetupProcess $first.setup '--verify' 'Verify embedded MSI'
@@ -57,8 +60,41 @@ Assert-SetupResult ((Test-Path $menu) -and (Test-Path $shim) -and (Get-ItemPrope
 Invoke-SetupProcess $last.setup '--quiet' 'Major upgrade'
 Assert-SetupResult ((Get-ItemPropertyValue $key Product) -eq $last.product) 'New product registered'
 Assert-SetupResult (@([Environment]::GetEnvironmentVariable('Path','Machine').Split(';') |Where-Object { $_.TrimEnd('\') -eq "$dir\bin" }).Count -eq 1) 'Unique CLI entry'
+$serviceInfo=Get-CimInstance Win32_Service -Filter "Name='$service'"
+Assert-SetupResult ($serviceInfo.State -eq 'Running' -and $serviceInfo.StartMode -eq 'Auto' -and
+    $serviceInfo.PathName.EndsWith(('--service '+[Security.Principal.WindowsIdentity]::GetCurrent().User.Value))) 'Service running and scoped to installation owner'
+$broker=Join-Path $dir 'Reparo.Maintenance.exe'
+Invoke-SetupProcess $broker '--validate -App winget:Parsec.Parsec -Force' 'Exact publisher job accepted'
+Invoke-SetupProcess $broker '--validate -App winget:Parsec.Parsec;invalid' 'Shell input rejected' 2
+$identity=[Security.Principal.WindowsIdentity]::GetCurrent()
+$interactive=@(Get-Process explorer -IncludeUserName | Where-Object UserName -eq $identity.Name | Select-Object -ExpandProperty SessionId -Unique)
+if ($interactive.Count -ne 1) { throw 'A single signed-in session is required to test this service.' }
+function Test-ValidationClient([string]$options,[int]$expected) {
+    $name='Reparo-Validation-'+[guid]::NewGuid().ToString('N')
+    $action=New-ScheduledTaskAction -Execute $broker -Argument $options -WorkingDirectory $dir
+    $principal=New-ScheduledTaskPrincipal -UserId $identity.User.Value -LogonType Interactive -RunLevel Limited
+    $settings=New-ScheduledTaskSettingsSet -Hidden -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::FromMinutes(2))
+    Register-ScheduledTask -TaskName $name -Action $action -Principal $principal -Settings $settings | Out-Null
+    try {
+        $begin=(Get-Date).AddSeconds(-3)
+        Start-ScheduledTask $name
+        do {
+            Start-Sleep -Milliseconds 500
+            $info=Get-ScheduledTaskInfo $name
+            if ($info.LastRunTime -ge $begin -and (Get-ScheduledTask $name).State -eq 'Ready') {
+                Assert-SetupResult ($info.LastTaskResult -eq $expected) "Standard client $options exit $($info.LastTaskResult) expected $expected"
+                return
+            }
+        } while ((Get-Date) -lt $begin.AddSeconds(85))
+        throw 'Validation client timed out.'
+    } finally { Unregister-ScheduledTask $name -Confirm:$false }
+}
+Test-ValidationClient '--ping' 0
+Test-ValidationClient '--request -Version' 0
+Test-ValidationClient '--request -WindowsUpdate' 21
+Assert-SetupResult (-not (Get-ScheduledTask -TaskName "$service-*" -ErrorAction SilentlyContinue)) 'One-time worker removed'
 $version=@(& $shim -Version)
-Assert-SetupResult ($LASTEXITCODE -eq 0 -and $version[0] -like '*2.0.0-preview.7*') 'Installed CLI version'
+Assert-SetupResult ($LASTEXITCODE -eq 0 -and $version[0] -like '*2.0.0-preview.8*') 'Installed CLI version'
 $plan=@(& $shim -CatchUp -Force -AllowReboot -MaxReboots 3 -Preview)
 Assert-SetupResult ($LASTEXITCODE -eq 0 -and $plan[0] -like 'Preview only*Force=True*restarts=True*' -and $plan[1] -like '*Limit 3*') 'Installed CLI previews repeated full passes without maintenance'
 $testFile=Join-Path $dir 'Reparo.ps1'

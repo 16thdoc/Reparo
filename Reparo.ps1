@@ -311,15 +311,78 @@ if ($script:ReparoDesktopPreview) {
     if ($Install -or $New -or $Latest -or $Ninja -or $Task -or $Time -or $Headless) {
         throw 'Use the stable reparo command for installation, self-update and scheduled jobs.'
     }
-    if ($Version) { Write-Host 'Reparo Desktop 2.0.0-preview.7  |  CLI engine base follows' }
+    if ($Version) { Write-Host 'Reparo Desktop 2.0.0-preview.8  |  CLI engine base follows' }
 }
 
 if ($PSBoundParameters.ContainsKey('DesktopOwner')) {
-    if (-not $script:ReparoDesktopPreview -or -not ($CatchUp -or $CancelCatchUp -or $Force -or $WindowsUpdate -or $ThirdParty -or $Update) -or
+    if (-not $script:ReparoDesktopPreview -or -not ($CatchUp -or $CancelCatchUp -or $Force -or $WindowsUpdate -or $ThirdParty -or $Update -or $App) -or
         $DesktopOwner -ne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value) {
         throw 'Use the same signed-in administrator account. No update was started.'
     }
     [void]$PSBoundParameters.Remove('DesktopOwner')
+}
+
+# The installed Preview service accepts a closed vocabulary of maintenance
+# requests. Unsupported switches and unattended policy overrides stay local.
+# Never re-submit after the broker could have accepted a job.
+if ($script:ReparoDesktopPreview -and $env:REPARO_USER_ONLY -ne '1' -and $env:REPARO_SERVICE_JOB -ne '1' -and
+    $env:REPARO_REPORT_SKIP -ne '1' -and $env:REPARO_REGISTRY_DISABLE -ne '1' -and
+    ($Update -or $Force -or $ThirdParty -or $App -or $WindowsUpdate -or $CatchUp -or $CancelCatchUp) -and
+    -not @($PSBoundParameters.Keys | Where-Object { $_ -notin @('Update','Force','ThirdParty','App','WindowsUpdate','CatchUp','MaxReboots','CancelCatchUp','AllowReboot') }).Count) {
+    $maintenance=Join-Path $PSScriptRoot 'Reparo.Maintenance.exe'
+    $me=[Security.Principal.WindowsIdentity]::GetCurrent()
+    if ((Test-Path -LiteralPath $maintenance -PathType Leaf) -and
+        -not ([Security.Principal.WindowsPrincipal]::new($me)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        $ops=@('Update','ThirdParty','WindowsUpdate','CatchUp','CancelCatchUp','App' | Where-Object { $PSBoundParameters[$_] })
+        if ($ops.Count -gt 1 -or ($PSBoundParameters.ContainsKey('MaxReboots') -and (!$CatchUp -or !$AllowReboot))) {
+            throw 'Choose one update action. Restart limits require Catch Up with restarts enabled.'
+        }
+        $action=@()
+        if ($App) {
+            if ($App.Length -gt 16000 -or $App.Contains('..') -or $App.Split(',').Count -gt 100 -or
+                @($App.Split(',') | Where-Object { $_ -cnotmatch '\A(winget|msstore):[A-Za-z0-9][A-Za-z0-9._+-]{0,159}\z' }).Count) { throw 'Select exact app IDs.' }
+            $action+=@('-App',$App)
+        } elseif ($ops.Count) { $action+=('-'+$ops[0]) }
+        if ($Force) { $action+='-Force' }
+        if ($AllowReboot) {
+            $action+='-AllowReboot'
+            if ($CatchUp) { $action+=@('-MaxReboots',"$MaxReboots") }
+        }
+        $started=[DateTime]::UtcNow.AddSeconds(-2)
+        Write-Host 'Requesting maintenance for this signed-in account...'
+        $brokerStart=[Diagnostics.ProcessStartInfo]::new($maintenance,('--request '+($action -join ' ')))
+        $brokerStart.UseShellExecute=$false
+        $brokerStart.CreateNoWindow=$true
+        $brokerStart.RedirectStandardOutput=$true
+        $broker=[Diagnostics.Process]::Start($brokerStart)
+        try {
+            $result=$broker.StandardOutput.ReadToEnd().Trim()
+            $broker.WaitForExit()
+            $brokerExit=$broker.ExitCode
+        } finally { $broker.Dispose() }
+        if ($result -match '\ARESULT ([0-9]+) (-?[0-9]+)\z') {
+            $workerId=[int]$Matches[1]; $workerExit=[int]$Matches[2]
+            if ($CatchUp -or $CancelCatchUp) {
+                & (Join-Path $PSScriptRoot 'CatchUp.ps1') -Mode CatchUpStatus
+            } else {
+                $logs=Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Reparo\Logs'
+                $found=@(Get-ChildItem -LiteralPath $logs -Filter "reparo_*_$($workerId)_*.log" -File -ErrorAction SilentlyContinue |
+                    Where-Object { $_.LastWriteTimeUtc -ge $started -and $_.Name -notlike '*_RUNNING.log' })
+                if ($found.Count -ne 1) { throw "Service worker $workerId ended with $workerExit. Check the logs before retrying." }
+                $show=$false
+                foreach ($line in [IO.File]::ReadLines($found[0].FullName)) {
+                    if ($line -match 'Pending reboot  \|') { $show=$true }
+                    if ($line -match 'REPARO-REPAIR-HANDOFF/1') { break }
+                    if ($show) { Write-Host $line }
+                }
+                Write-Host "Run log $($found[0].FullName)"
+                if (!$show) { throw 'Update result unverified. Inspect the run log before retrying.' }
+            }
+            exit $workerExit
+        }
+        if ($brokerExit -ne 20 -or $result -ne 'UNAVAILABLE') { throw "Maintenance service returned $result. Check results before retrying." }
+        Write-Warning 'Maintenance service unavailable. Continuing with standard-user permissions only.'
+    }
 }
 
 # Catch-up has its own persistent lifecycle. Never fall through into a default run.
@@ -4070,6 +4133,10 @@ function Get-ReparoRunReport {
         $groups[$group] += "$name  -  $why"
         $action = switch -Regex ($why) {
             'non-elevated|user scope' { 'Run in the signed-in user session.'; break }
+            'Select Parsec individually' { 'Choose Parsec in the dashboard or run reparo2 -App winget:Parsec.Parsec.'; break }
+            'Open Parsec locally' { 'Verify the build in Parsec settings.'; break }
+            'maintenance service or administrator' { 'Check the Reparo maintenance service.'; break }
+            'Remote access protected' { 'Wait for remote sessions to finish before updating locally.'; break }
             'publisher|manual uninstall|manual update' { 'Use the publisher updater.'; break }
             'running|in use' { 'Save work and close the app before retrying.'; break }
             'prompt-free' { 'Review in an administrator terminal before retrying.'; break }
@@ -6953,6 +7020,10 @@ function Select-ReparoTargetUpdates {
     param([ValidateSet('winget','msstore')][string]$Source, [object[]]$Rows, [string[]]$Targets, [string[]]$ExcludedIds)
     if (-not $Targets) {
         foreach ($row in $Rows) {
+            if ($Source -eq 'winget' -and $row.Id -eq 'Parsec.Parsec' -and (Get-Variable -Name ReparoDesktopPreview -Scope Script -ValueOnly -ErrorAction SilentlyContinue)) {
+                Add-ReparoSummaryRecord -Bucket Skipped -Software 'Parsec' -Version $row.Version -Method 'publisher' -PackageId $row.Id -Reason 'Select Parsec individually for its publisher update. WinGet upgrades are disabled for this app.'
+                continue
+            }
             if ($row.PSObject.Properties['ExplicitOnly'] -and $row.ExplicitOnly) {
                 Add-ReparoSummaryRecord -Bucket Skipped -Software $row.Software -Version $row.Version -Method $row.Method -PackageId $row.Id -Reason 'WinGet requires explicit selection. Review the publisher requirements before updating this app individually.'
             } else { $row }
@@ -10744,6 +10815,15 @@ if ($runWingetSections) {
             if (Test-ReparoSectionSelected 'Winget(msstore)') {
                 $filteredRows = @(Select-ReparoDesktopRows -Source msstore -Rules $desktopRules -Explicit:([bool]$script:ReparoTargets) -Rows @(Get-ReparoPendingUpdates -Section 'Winget(msstore)'))
                 $wingetStorePendingUpdates = @(Select-ReparoTargetUpdates -Source msstore -Rows $filteredRows -Targets $script:ReparoTargets -ExcludedIds $lockedWingetIds)
+            }
+            if ($script:ReparoDesktopPreview -and $script:ReparoTargets -and $wingetPendingUpdates.Count) {
+                $adapters=Join-Path $PSScriptRoot 'Publisher.ps1'
+                if (Test-Path -LiteralPath $adapters -PathType Leaf) {
+                    . $adapters
+                    $wingetPendingUpdates=@(Select-ReparoPublisherUpdates -Rows $wingetPendingUpdates -Explicit -PreviewOnly:$Preview -ExcludedIds $lockedWingetIds)
+                } elseif ($wingetPendingUpdates.Id -contains 'Parsec.Parsec') {
+                    throw 'Publisher adapter missing. Repair the desktop installation.'
+                }
             }
             if ($script:ReparoUserRun) {
                 $wingetPendingUpdates = @(Select-ReparoUserUpdates -Rows $wingetPendingUpdates -Source winget -ExcludedIds $lockedWingetIds)

@@ -19,17 +19,17 @@ $Wix=(Resolve-Path -LiteralPath $Wix).Path
 $versionText=& $Wix --version
 if ($LASTEXITCODE -or $versionText -notlike '5.0.2+*') { throw 'Build with the pinned WiX CLI 5.0.2.' }
 $work=(New-Item -Path $Output -ItemType Directory -ErrorAction Stop).FullName
-$version='1.99.7'
+$version='1.99.8'
 $name='Reparo Desktop Preview'
 $cli='reparo2'
 $upgrade='{4E25FF81-5956-4243-910C-2B6EC3BC56C0}'
-$stem='Reparo-2.0.0-preview.7-Setup-x64'
+$stem='Reparo-2.0.0-preview.8-Setup-x64'
 if ($Validation) {
     $name='Reparo Validation 01a26ec3'
     $cli='reparo-validation-01a26ec3'
     $upgrade='{301608CB-C16E-48F3-80FE-E476BCF02F17}'
     $stem='ValidationOnly'
-    if ($PreviousValidation) { $version='1.99.6' }
+    if ($PreviousValidation) { $version='1.99.7' }
 }
 $product=([guid]::NewGuid().ToString('B')).ToUpperInvariant()
 if (-not $Published) {
@@ -57,12 +57,32 @@ if (-not $Published) {
 $Published=(Resolve-Path -LiteralPath $Published).Path
 if ((Get-FileHash "$source\Reparo.ps1").Hash -ne (Get-FileHash "$Published\Reparo.ps1").Hash) { throw 'CLI source mismatch.' }
 if ((Get-FileHash "$source\Desktop\CatchUp.ps1").Hash -ne (Get-FileHash "$Published\CatchUp.ps1").Hash) { throw 'Catch Up controller mismatch.' }
-if ((Get-Item -LiteralPath "$Published\Reparo.Desktop.exe").VersionInfo.FileVersion -ne '2.0.0.7') { throw 'Unexpected app version.' }
+if ((Get-FileHash "$source\Desktop\Publisher.ps1").Hash -ne (Get-FileHash "$Published\Publisher.ps1").Hash) { throw 'Publisher adapter mismatch.' }
+if ((Get-Item -LiteralPath "$Published\Reparo.Desktop.exe").VersionInfo.FileVersion -ne '2.0.0.8') { throw 'Unexpected app version.' }
 if (Get-ChildItem -LiteralPath $Published -Directory) { throw 'Unexpected nested publish output. Review the package layout.' }
+$service='ReparoMaintenancePreview'
+if ($Validation) { $service='ReparoMaintenanceValidation01a26ec3' }
+$csc=Join-Path ([Environment]::GetFolderPath('Windows')) 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+$broker=Join-Path $work 'Reparo.Maintenance.exe'
+$compile=@('/nologo','/target:winexe','/platform:x64','/optimize+','/warnaserror+','/codepage:65001',
+    '/reference:System.ServiceProcess.dll','/reference:System.Management.dll','/reference:Microsoft.CSharp.dll',
+    "/out:$broker","$PSScriptRoot\Maintenance.cs")
+if ($Validation) { $compile+='/define:VALIDATION' }
+& $csc @compile
+if ($LASTEXITCODE) { throw 'Maintenance service compilation failed.' }
+if (-not (Test-Path "$Published\Reparo.Maintenance.exe")) { Copy-Item -LiteralPath $broker -Destination $Published }
+if (-not $Validation -and (Get-FileHash $broker).Hash -ne (Get-FileHash "$Published\Reparo.Maintenance.exe").Hash) { throw 'Unexpected service payload.' }
 $files=@(Get-ChildItem -LiteralPath $Published -File | Sort-Object Name)
 if ($files.Name -notcontains 'coreclr.dll' -or $files.Name -notcontains 'PresentationFramework.dll') { throw 'Self-contained desktop runtime missing.' }
 $componentList=foreach($f in $files) {
     if ($f.Name -notmatch '^[A-Za-z0-9_.+-]+$') { throw "Review unexpected output $($f.Name)" }
+    if ($f.Name -eq 'Reparo.Maintenance.exe') {
+        $entry='<Component Guid="*" Id="CMaintenance" Bitness="always64"><File Id="Maintenance" KeyPath="yes" Source="{0}"/>' +
+            '<ServiceInstall Id="MaintenanceService" Name="{1}" DisplayName="{2} Maintenance" Description="Performs approved Reparo actions for the installing Windows account." Type="ownProcess" Start="auto" ErrorControl="normal" Account="LocalSystem" Arguments="--service [UserSID]"/>' +
+            '<ServiceControl Id="MaintenanceControl" Name="{1}" Start="install" Stop="both" Remove="uninstall" Wait="yes"/></Component>'
+        $entry -f [Security.SecurityElement]::Escape($broker),$service,$name
+        continue
+    }
     $id=if ($f.Name -eq 'Reparo.Desktop.exe') { 'App' } else { 'F'+[Array]::IndexOf($files,$f) }
     '    <Component Guid="*" Id="C{0}" Bitness="always64"><File Id="{0}" KeyPath="yes" Source="{1}" /></Component>' -f $id,[Security.SecurityElement]::Escape($f.FullName)
 }
@@ -90,7 +110,7 @@ $options=@('/nologo','/target:winexe','/platform:x64','/optimize+','/warnaserror
 if ($Validation) { $options+='/define:VALIDATION' }
 & $csc @options
 if($LASTEXITCODE){ throw 'Setup compilation failed.' }
-$record=[ordered]@{name=$name;preview='2.0.0-preview.7';msiVersion=$version;product=$product;upgrade=$upgrade;validation=[bool]$Validation;
+$record=[ordered]@{name=$name;preview='2.0.0-preview.8';msiVersion=$version;product=$product;upgrade=$upgrade;validation=[bool]$Validation;
     msi=$msi;msiHash=$hash;setup=$exe;setupHash=(Get-FileHash $exe).Hash;fileCount=$files.Count;wix=$versionText;
     head=(git -C $source rev-parse HEAD);cliHash=(Get-FileHash "$Published\Reparo.ps1").Hash}
 $record|ConvertTo-Json|Set-Content -LiteralPath "$work\build.json" -Encoding UTF8

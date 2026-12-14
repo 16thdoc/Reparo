@@ -91,7 +91,7 @@ public partial class Options : Window
         foreach(var toggle in new[]{Tray,Scan,Schedule}) toggle.Click+=(_,_)=>EnableChoices();
         EnableChoices();
         Closing+=(_,e)=>e.Cancel=saving;
-        Apply.Click+=(_,_)=>{
+        Apply.Click+=async (_,_)=>{
             if (saving) return;
             if (Welcome.IsVisible && Automatic.IsChecked==true)
             {
@@ -111,7 +111,7 @@ public partial class Options : Window
             try
             {
                 var next=Plan();
-                if (next!=previous && (next.Enabled || previous.Enabled) && !Engine.ScheduleMatches(next))
+                if (next!=previous && (next.Enabled || previous.Enabled) && !Engine.ScheduleMatches(next) && !await Engine.Schedule(next))
                 {
                     var text=new TextBox {
                         IsReadOnly=true,TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
