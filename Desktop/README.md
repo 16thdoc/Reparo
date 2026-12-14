@@ -1,4 +1,4 @@
-# Reparo Desktop 2.0.0-preview.6
+# Reparo Desktop 2.0.0-preview.7
 
 The Windows preview pairs an opt-in WPF application with its own copy of the
 CLI engine. The existing **reparo** command and its release channel keep their
@@ -60,10 +60,35 @@ unique match in its exact source. Missing packages, locks, protected apps and
 runtime hosts are skipped. WinGet rows requiring explicit selection are excluded
 from a bulk run. The third-party shortcut covers WinGet, Microsoft Store,
 Chocolatey and Scoop. Update all uses the CLI's wider policy including Windows.
-Review the selected targets and scope before confirming. Machine-wide actions
-request Windows elevation. Selected apps start in the signed-in user context.
+Review the selected targets and scope before confirming. Updates from the
+dashboard and tray run with the signed-in user's current permissions. There is
+no automatic elevation. The Reparo confirmation for an interactive action stays.
 A forced close requests a graceful exit first and waits five seconds before
 terminating a verified matching desktop process. No timer option is enabled.
+
+### Updates without UAC prompts
+
+Open **View results** for skipped work and suggested actions. Windows Update,
+Catch Up and cancellation need an administrator. The dashboard shows the
+corresponding command without launching a worker. Use an already elevated
+terminal for those actions. Standard-account Force runs cannot grant restart
+permission. Existing authorized scheduled runs retain their permissions.
+
+The Windows preview checks for an exact user-scoped WinGet upgrade and
+installer type before closing an app. It allows portable, MSIX and Store
+packages through this path and constrains the upgrade to the verified type
+and scope. Unclear results and other installers are left for review.
+Dependency installation is disabled for these user upgrades. WinGet cannot fall back to an
+unrestricted install. This also applies to retries in a standard-user worker.
+The preview skips machine servicing, WinGet repair and unverified Scoop
+scripts from a standard account. Check the publisher's requirements before
+retrying skipped packages. An already elevated administrator can run
+**reparo2 -Update** or select an exact app there.
+
+Windows UAC policy is unchanged. An independent publisher's installer or
+custom package script can still have its own prompts. The separate machine
+installer requires administrator approval. The stable CLI and native Linux
+runner keep their existing permission models.
 
 ## Read the seal
 
@@ -129,7 +154,7 @@ independently of the tray and the dashboard startup switch.
 
 Without -AllowReboot restart manually. With permission, the controller offers
 a 60-second restart warning. Cancel there to defer the restart. Cancel Catch
-Up in the dashboard or CLI to stop after an active installer pass. A blocked
+Up in the dashboard shows the administrator command to stop after an active installer pass. A blocked
 restart may need manual action. The default limit is five restarts. Use
 -MaxReboots with -AllowReboot for a limit of one to ten. A job stops at ten
 passes, expires after 24 hours, checks the installation hashes and refuses to
@@ -144,7 +169,9 @@ starting another run. Protected checkpoints and pass logs live under
 ## Daily maintenance
 
 Scheduling starts off. Choose a local start time and a 30-minute to six-hour
-window. Saving requires elevation from the same account. This registers a
+window. Changing or removing the schedule shows a command for the same
+account's administrator PowerShell window. Run it there, then save again
+to verify the change. Reparo does not launch an elevation prompt. Scheduling registers a
 separate daily Windows task for the signed-in user. A missed run waits until
 the next scheduled time. Each run makes a single full pass. Force and automatic
 reboot are two additional opt-ins, both initially off. A running installer
@@ -170,7 +197,7 @@ and an automatic restart cannot start late.
 
 ## Installer and rollback
 
-Run Reparo-2.0.0-preview.6-Setup-x64.exe on Windows x64. Close the preview and
+Run Reparo-2.0.0-preview.7-Setup-x64.exe on Windows x64. Close the preview and
 exit the seal first. The unsigned EXE requires administrator approval, carries
 a self-contained .NET desktop app and installs its embedded MSI. A recognized
 unmanaged Preview 2 is backed up before migration. Unknown contents block
@@ -211,7 +238,7 @@ manifest pins the CLI source separately.
 Use the WiX 5.0.2 CLI and an empty output path. Build.ps1 publishes a
 self-contained win-x64 application, packages the MSI and embeds it in the EXE.
 Use --verify to check the embedded payload without installing. The preview
-uses internal MSI version 1.99.6 so a future stable 2.0 upgrade remains possible.
+uses internal MSI version 1.99.7 so a future stable 2.0 upgrade remains possible.
 
 ~~~powershell
 .\deploy\DesktopSetup\Build.ps1 -Output C:\Build\Reparo4 -Wix C:\Tools\wix.exe

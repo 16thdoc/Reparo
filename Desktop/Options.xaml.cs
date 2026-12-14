@@ -91,7 +91,7 @@ public partial class Options : Window
         foreach(var toggle in new[]{Tray,Scan,Schedule}) toggle.Click+=(_,_)=>EnableChoices();
         EnableChoices();
         Closing+=(_,e)=>e.Cancel=saving;
-        Apply.Click+=async (_,_)=>{
+        Apply.Click+=(_,_)=>{
             if (saving) return;
             if (Welcome.IsVisible && Automatic.IsChecked==true)
             {
@@ -111,15 +111,21 @@ public partial class Options : Window
             try
             {
                 var next=Plan();
-                if (next!=previous)
+                if (next!=previous && (next.Enabled || previous.Enabled) && !Engine.ScheduleMatches(next))
                 {
-                    if (next.Enabled && MessageBox.Show(this,
-                        $"Daily at {At.SelectedItem} while signed in. Window length {next.Minutes} minutes.\n\n"+
-                        (next.Force?"Force can close apps and lose unsaved work.\n":"No forced app closure.\n")+
-                        (next.Reboot?"Automatic restarts are allowed in this window.\n":"Automatic restarts are off.\n")+
-                        "\nThis creates a Windows task with administrator privileges. Continue?",
-                        "Reparo · Schedule",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes) return;
-                    await Engine.Schedule(next);
+                    var text=new TextBox {
+                        IsReadOnly=true,TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
+                        Background=Page.Background,Padding=new Thickness(20),FontSize=14,
+                        Text="Schedule unchanged. This change needs administrator approval.\n\n"+
+                            (next.Enabled ? $"Daily at {At.SelectedItem} while signed in for {next.Minutes} minutes.\n"+
+                                (next.Force?"Force can close apps with unsaved work.\n":"")+
+                                (next.Reboot?"Automatic restarts allowed in this window.\n":"") : "Remove daily maintenance.\n")+
+                            "\nRun the following command in an administrator PowerShell window for this account, then choose Save settings again.\n\n"+
+                            Engine.ScheduleCommand(next)
+                    };
+                    TitleBar.StyleWindow(new Window { Title="Reparo · Schedule",Content=text,Owner=this,Height=360,Width=620,
+                        WindowStartupLocation=WindowStartupLocation.CenterOwner }).ShowDialog();
+                    return;
                 }
                 foreach(string key in restored) Exclusion.Change(key,null);
                 if (ShowTray!=Startup.Tray) Startup.SetTray(ShowTray);

@@ -82,6 +82,26 @@ internal static class Checks
         Expect(Engine.Arguments(new(Scope.All,true)) is ["-Force"],"force alone never grants reboot consent");
         Expect(Engine.Arguments(new(Scope.All,true,true)) is ["-Force","-AllowReboot"],"explicit reboot consent");
         Expect(Engine.Arguments(new(Scope.Windows)) is ["-WindowsUpdate"],"Windows only");
+        foreach(var request in new Request[]{new(Scope.Windows),new(Scope.CatchUp,true,true,Limit:2),new(Scope.Cancel)})
+        {
+            var outcome=Engine.Run(request).GetAwaiter().GetResult();
+            Expect(!outcome.Success && outcome.Summary.Contains("Skipped") &&
+                outcome.Summary.Contains("reparo2 "+string.Join(" ",Engine.Arguments(request))),
+                request.Target+" returns the exact administrator command without a worker");
+            bool refused=false;
+            try { Engine.Worker(request); } catch(InvalidOperationException) { refused=true; }
+            Expect(refused,request.Target+" cannot reach the normal worker");
+        }
+        foreach(var request in new Request[]{new(Scope.All),new(Scope.All,true,true),new(Scope.ThirdParty),
+            new(Scope.Selected,true,false,["winget:Example.App"])})
+        {
+            var worker=Engine.Worker(request);
+            Expect(!worker.UseShellExecute && worker.CreateNoWindow && string.IsNullOrEmpty(worker.Verb) &&
+                worker.ArgumentList.Contains("-NonInteractive") && !worker.ArgumentList.Contains("-AllowReboot") &&
+                !worker.ArgumentList.Contains("-DesktopOwner"),request.Target+" never requests elevation or restart");
+        }
+        Expect(Engine.ScheduleCommand(new(true,120,90,true)).Contains("-Mode SetSchedule -Minute 120 -Minutes 90 -Aggressive -Owner ") &&
+            Engine.ScheduleCommand(new()).Contains("-Mode RemoveSchedule -Owner "),"schedule instructions require separate administrator action");
         Expect(Engine.Arguments(new(Scope.ThirdParty)) is ["-ThirdParty"],"third-party only");
         Expect(Engine.Arguments(new(Scope.Selected,true,false,window.Keys())) is ["-App","winget:Mozilla.Firefox,winget:7zip.7zip","-Force"],"exact selection across the desktop boundary");
         foreach(var invalid in new Request[]{new(Scope.Selected),new(Scope.Selected,true,true,window.Keys()),new(Scope.Selected,false,false,["winget:foo -Force"]),new(Scope.Windows,true)})

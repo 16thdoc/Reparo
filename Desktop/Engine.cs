@@ -52,11 +52,12 @@ internal static class Engine
                 (run.Reboot?$" Up to {run.Limit} restarts. Sign back in after each one.":" Sign back in after each manual restart to resume."),
             Scope.Selected=>string.Join("\n",run.Apps!.Take(10))+(run.Apps!.Length>10 ? $"\n… and {run.Apps.Length-10} more selected apps" : ""),
             Scope.Windows=>"Windows updates only",
-            Scope.ThirdParty=>"WinGet, Microsoft Store, Chocolatey and Scoop",
-            _=>run.Force ? "All Force sources, including Windows, apps, developer tools and WSL" : "All standard Reparo sources, including Windows"
+            Scope.ThirdParty=>"Check third-party apps for this account",
+            _=>"Check all selected sources for this account"
         };
         return scope+(run.Force ? "\n\nForce can close matching apps after five seconds. Unsaved changes may be lost." : "")+
-            (run.Reboot ? "\n\nWindows may restart automatically. Save your work now." : "\n\nReparo will not request an automatic reboot.")+
+            "\n\nReparo will skip and report work that needs administrator approval or has no verified prompt-free installer."+
+            (run.Reboot ? " Restart permission only applies in an administrator run." : "")+
             "\n\nContinue?";
     }
 
@@ -98,7 +99,7 @@ internal static class Engine
                 CreateNoWindow=true,UseShellExecute=false,RedirectStandardOutput=true,RedirectStandardError=true,
                 StandardOutputEncoding=Encoding.UTF8
             };
-            foreach(string a in new[]{"upgrade","--source",source,"--include-unknown","--disable-interactivity"}) start.ArgumentList.Add(a);
+            foreach(string a in new[]{"upgrade","--source",source,"--include-unknown","--disable-interactivity","--authentication-mode","silent"}) start.ArgumentList.Add(a);
             using var process = Process.Start(start)!;
             var read=process.StandardOutput.ReadToEndAsync();
             var error=process.StandardError.ReadToEndAsync();
@@ -161,54 +162,53 @@ internal static class Engine
         return new Scan(packages.Apps.Concat(store.Apps).OrderBy(p=>p.Name).ToArray(),windows,reboot,issues.ToArray(),DateTime.Now);
     }
 
-    internal static async Task Schedule(WindowPlan plan)
+    // The tray is always a standard process. Do not request elevation, register
+    // an on-demand privileged launcher, or change the caller's Windows policy.
+    internal static string? AdminAction(Request request)
     {
-        var start=Worker("CatchUp.ps1",plan.Arguments(),true);
-        using var process=Process.Start(start) ?? throw new InvalidOperationException("Task settings were not saved.");
-        await process.WaitForExitAsync();
-        if (process.ExitCode!=0 || (plan.Enabled ? WindowPlan.Read()!=plan : File.Exists(WindowPlan.ScheduleFile)))
-            throw new InvalidOperationException("Could not verify the scheduled task. Check your account and Windows Task Scheduler.");
+        var args=Arguments(request);
+        if (request.Target is not (Scope.Windows or Scope.CatchUp or Scope.Cancel)) return null;
+        string name=request.Target switch { Scope.Windows=>"Windows Update", Scope.Cancel=>"Cancel Catch Up", _=>"Catch Up" };
+        return $"Skipped {name}. Administrator approval is required. No UAC prompt was opened.\n\n"+
+            (request.Target==Scope.Cancel ? "The existing job is still active.\n\n" : "")+
+            "Run this in an administrator terminal for your signed-in account.\n\nreparo2 "+string.Join(" ",args)+
+            (request.Force ? "\n\nForce can close apps with unsaved work." : "")+
+            (request.Reboot ? $"\n\nThis allows up to {request.Limit} automatic restarts." : "");
     }
 
-    private static ProcessStartInfo Worker(string name,string[] args,bool admin)
+    internal static string ScheduleCommand(WindowPlan plan)
     {
-        string script=Path.Combine(AppContext.BaseDirectory,name);
+        using var current=System.Security.Principal.WindowsIdentity.GetCurrent();
+        return "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "+
+            "\"$env:ProgramFiles\\Reparo Desktop Preview\\CatchUp.ps1\" "+string.Join(" ",plan.Arguments())+" -Owner "+current.User!.Value;
+    }
+
+    internal static bool ScheduleMatches(WindowPlan plan)=>plan.Enabled
+        ? WindowPlan.Read()==plan : !File.Exists(WindowPlan.ScheduleFile);
+
+    internal static ProcessStartInfo Worker(Request request)
+    {
+        if (AdminAction(request)!=null) throw new InvalidOperationException("Administrator action skipped.");
+        string script=Path.Combine(AppContext.BaseDirectory,"Reparo.ps1");
         if (!File.Exists(script)) throw new FileNotFoundException("Reparo.ps1 is missing.");
-        if (admin && !script.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles)+@"\",StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("Machine-wide actions require installation in Program Files.");
         var start=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe")) {
-            UseShellExecute=admin,CreateNoWindow=!admin,WindowStyle=ProcessWindowStyle.Hidden,
+            UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden,
             WorkingDirectory=AppContext.BaseDirectory
         };
-        if (admin)
-        {
-            start.Verb="runas";
-            using var current=System.Security.Principal.WindowsIdentity.GetCurrent();
-            args=[..args,name=="CatchUp.ps1"?"-Owner":"-DesktopOwner",current.User!.Value];
-        }
-        foreach(var arg in new[]{"-NoLogo","-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",script}.Concat(args))
+        foreach(var arg in new[]{"-NoLogo","-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",script}.Concat(Arguments(request with { Reboot=false })))
             start.ArgumentList.Add(arg);
         return start;
     }
 
     internal static async Task<(bool Success,string Summary)> Run(Request run,Guid? trace=null)
     {
-        var args=Arguments(run);
-        bool admin=run.Target!=Scope.Selected;
-        var start=Worker("Reparo.ps1",args,admin);
-        var previous=Job.Read();
+        if (AdminAction(run) is string reason) return (false,reason);
+        var start=Worker(run);
         var began=DateTime.UtcNow.AddSeconds(-2);
         using var process=Process.Start(start) ?? throw new InvalidOperationException("Worker was not started.");
         await process.WaitForExitAsync();
         DiagnosticLog.Current.Record(ActivityKind.Update,ActivityState.WorkerExited,request:run,trace:trace,exit:process.ExitCode,pid:process.Id);
-        if (run.Target is Scope.Cancel or Scope.CatchUp)
-        {
-            var job=Job.Read();
-            if (job==null || (run.Target==Scope.CatchUp && job.Id==previous?.Id))
-                return (false,"Could not verify the job. Run reparo2 -CatchUpStatus in an administrator terminal.");
-            return (process.ExitCode==0 && job.State!="Stopped",job.Summary);
-        }
-        var root=Path.Combine(admin ? Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData) : Local,"Reparo","Logs");
+        var root=Path.Combine(Local,"Reparo","Logs");
         try
         {
             var files=new DirectoryInfo(root).GetFiles($"reparo_*_{process.Id}_*.log")
@@ -219,7 +219,10 @@ internal static class Engine
                 if (lines.Length!=0)
                 {
                     var report=string.Join(Environment.NewLine,lines.Select(s=>Regex.Replace(s,@"^\[[^\]]+\]\s?","")));
-                    return (process.ExitCode==0 && files[0].Name.EndsWith("_COMPLETE.log",StringComparison.OrdinalIgnoreCase), report+"\n\n"+files[0].FullName);
+                    bool needsReview=report.Contains("administrator privileges required",StringComparison.OrdinalIgnoreCase)
+                        || report.Contains("prompt-free",StringComparison.OrdinalIgnoreCase);
+                    if (run.Reboot) report+="\n\nSkipped automatic restart. Administrator privileges required.";
+                    return (!needsReview && !run.Reboot && process.ExitCode==0 && files[0].Name.EndsWith("_COMPLETE.log",StringComparison.OrdinalIgnoreCase), report+"\n\n"+files[0].FullName);
                 }
             }
         }

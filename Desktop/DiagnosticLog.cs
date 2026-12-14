@@ -8,7 +8,7 @@ namespace Reparo.Desktop;
 // Local-only desktop timeline. Deliberately no message, path, argument,
 // package, window-title or exception-text field. Never used as updater input.
 internal enum ActivityKind { Scan, Update, CatchUp }
-internal enum ActivityState { Started, Finished, Partial, WorkerExited, Failed, Cancelled, Running, Waiting, Countdown, Restarting, Stopped }
+internal enum ActivityState { Started, Finished, Partial, WorkerExited, Failed, Skipped, Cancelled, Running, Waiting, Countdown, Restarting, Stopped }
 internal sealed class DiagnosticLog(string folder)
 {
     private readonly object gate=new();
