@@ -77,6 +77,19 @@ function Get-ReparoParsecProfile([string]$Data,[switch]$IgnoreDecoderCache) {
     return $hashes -join ';'
 }
 
+function Assert-ReparoParsecModule($Plan,$Program,$Data,$App,$SelectedHash,$Path) {
+    if ($Path -eq "$Data\$App") {return}
+    # The service can launch a verified twin alongside the per-machine runtime.
+    # Never accept an arbitrary duplicate, even one with the right name.
+    $verified="$Program\verified"
+    if ($Path -ne "$verified\$App" -or $App -cne 'parsecd-150-105c.dll' -or
+        $SelectedHash -cne $Plan.Hash -or ([IO.File]::GetAttributes($verified) -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Running Parsec module differs from selected build'
+    }
+    Assert-ReparoParsecFile $Path $Plan.Signer
+    if ((Get-FileHash -LiteralPath $Path -ErrorAction Stop).Hash -cne $SelectedHash) {throw 'Verified module mismatch'}
+}
+
 function Get-ReparoParsecState($Plan) {
     $program=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Parsec'
     $data=Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Parsec'
@@ -104,8 +117,8 @@ function Get-ReparoParsecState($Plan) {
                 if ($p.MainModule.FileName -ne $launcher) {throw 'Unexpected Parsec process'}
                 foreach ($dll in $p.Modules) {
                     if ($dll.ModuleName -cmatch '\Aparsecd-(150-[0-9]{2,4}[a-z]?)\.dll\z') {
-                        if ($dll.FileName -ne "$data\$app") {throw 'Running Parsec module differs from selected build'}
-                        $Matches[1]
+                        Assert-ReparoParsecModule $Plan $program $data $app $hash $dll.FileName
+                        $build
                     }
                 }
             } finally {$p.Dispose()}
@@ -294,11 +307,14 @@ function Invoke-ReparoParsecUpdate {
             }
             $receipt=Start-ReparoProcessWithExplorerToken -ApplicationPath $before.Launcher -Arguments ' ' -ObserveStartup
             if ($null -eq $receipt.StartupExit) {break}
-            if ($attempt -ne 1 -or $receipt.StartupExit -ne 2) {throw 'Unexpected Parsec startup exit'}
-            # The tested loader exits 2 after seeding the new runtime. No
-            # general retry on failure or when another process is present.
+            Write-ReparoLog ("[PUBLISHER] Parsec bootstrap exit {0}. Verifying signed handoff." -f $receipt.StartupExit)
+            # Some installs already have a service-launched client at bootstrap
+            # exit. Trust only the full verified outcome below, never the code alone.
             $seeded=Get-ReparoParsecState $Plan
-            if (!$seeded -or $seeded.Loaded -or $seeded.Hash -cne $Plan.Hash -or $seeded.Runtime -cne $Plan.Display) {throw 'Unexpected seeded build'}
+            if (!$seeded -or $seeded.Hash -cne $Plan.Hash -or $seeded.Runtime -cne $Plan.Display) {throw 'Unexpected seeded build'}
+            if ($seeded.Loaded) {break}
+            if ($attempt -ne 1 -or $receipt.StartupExit -ne 2) {throw 'Unexpected Parsec startup exit'}
+            # A second launch is restricted to a verified seed and no client.
             Assert-ReparoParsecStage $Plan $before
             Write-ReparoLog '[PUBLISHER] Verified Parsec bootstrap exit 2 and selected 150-105c. Retrying startup once.'
         }

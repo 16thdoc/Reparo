@@ -148,12 +148,12 @@ foreach($prop in 'Profile','Drivers','Service') {
         if (!$ObserveStartup) {throw 'unobserved client'}
         $script:started++
         $script:hostState=$script:newClient.PSObject.Copy()
-        $script:hostState.Loaded=$script:started -gt 1
+        $script:hostState.Loaded=$script:started -gt 1 -or $script:handoff
         [pscustomobject]@{StartupExit=if($script:started -eq 1){$script:firstExit}else{$null}}
     }
     function Reset-ClientFixture {
         $script:started=0;$script:idleChecks=0;$script:setups=0;$script:verified=0
-        $script:firstExit=2;$script:busyAt=0;$script:approved=$true;$script:sessionOk=$true
+        $script:handoff=$false;$script:firstExit=2;$script:busyAt=0;$script:approved=$true;$script:sessionOk=$true
         $script:hostState=New-HostFixture
         $script:newClient=New-HostFixture '150-105c'
         $script:newClient|Add-Member NoteProperty Hash $plan.Hash
@@ -175,6 +175,14 @@ foreach($prop in 'Profile','Drivers','Service') {
         Confirm-Adapter ($out[0] -ne 'Updated' -and ($at -gt 2 -or !$setups) -and $started -eq [int]($at -eq 4)) "client race check $at"
     }
     Reset-ClientFixture
+    $script:handoff=$true
+    $script:firstExit=0
+    Confirm-Adapter ((Invoke-ReparoParsecUpdate $plan -ForceUpdate)[0] -eq 'Updated' -and $started -eq 1) 'live signed service handoff accepted without relaunch'
+    Reset-ClientFixture
+    $script:handoff=$true
+    $script:newClient.Hash='unreviewed'
+    Confirm-Adapter ((Invoke-ReparoParsecUpdate $plan -ForceUpdate)[0] -eq 'Failed' -and $started -eq 1) 'running service cannot substitute a different DLL'
+    Reset-ClientFixture
     $script:firstExit=9
     Confirm-Adapter ((Invoke-ReparoParsecUpdate $plan -ForceUpdate)[0] -eq 'Failed' -and $started -eq 1) 'no retry of unrelated startup failure'
     Reset-ClientFixture
@@ -193,4 +201,28 @@ foreach($prop in 'Profile','Drivers','Service') {
 & {
     function Get-ReparoParsecState {throw 'Fixture access denied'}
     Confirm-Adapter ((Invoke-ReparoParsecUpdate $plan)[0] -eq 'Failed') 'inaccessible inventory stops work'
+}
+
+& {
+    $dir=Join-Path ([IO.Path]::GetTempPath()) ('Reparo-module-'+[guid]::NewGuid().ToString('N'))
+    $sub=[IO.Directory]::CreateDirectory("$dir\verified")
+    $app='parsecd-150-105c.dll'
+    $sample="$dir\verified\$app"
+    try {
+        [IO.File]::WriteAllText($sample,'verified')
+        $review=[pscustomobject]@{Hash=(Get-FileHash $sample).Hash;Signer='vendor'}
+        function Assert-ReparoParsecFile($Path,$Signer){if($Signer -ne 'vendor'){throw 'wrong signer'}}
+        Assert-ReparoParsecModule $review $dir "$dir\data" $app $review.Hash $sample
+        Confirm-Adapter $true 'exact verified DLL accepted'
+        foreach($bad in "$dir\unverified\$app","$dir\verified\other.dll",$sample){
+            [IO.File]::WriteAllText($sample,'changed')
+            $blocked=$false
+            try{Assert-ReparoParsecModule $review $dir "$dir\data" $app $review.Hash $bad}catch{$blocked=$true}
+            Confirm-Adapter $blocked 'reject other location, selected name or bytes'
+        }
+    } finally {
+        [IO.File]::Delete($sample)
+        [IO.Directory]::Delete($sub.FullName,$false)
+        [IO.Directory]::Delete($dir,$false)
+    }
 }

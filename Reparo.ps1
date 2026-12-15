@@ -324,7 +324,7 @@ if ($script:ReparoDesktopPreview) {
     if ($Install -or $New -or $Latest -or $Ninja -or $Task -or $Time -or $Headless) {
         throw 'Use the stable reparo command for installation, self-update and scheduled jobs.'
     }
-    if ($Version) { Write-Host 'Reparo Desktop 2.0.0-preview.11  |  CLI engine base follows'; Write-Host '  /|..|\  ->  [||]    "Mischief managed."  - J. K. Rowling, Harry Potter and the Prisoner of Azkaban' }
+    if ($Version) { Write-Host 'Reparo Desktop 2.0.0-preview.12  |  CLI engine base follows'; Write-Host '  /\  /\  _/~~  "The Road goes ever on and on"  - J. R. R. Tolkien, The Fellowship of the Ring' }
 }
 
 if ($PSBoundParameters.ContainsKey('DesktopOwner')) {

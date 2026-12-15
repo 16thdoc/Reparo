@@ -1,4 +1,4 @@
-# Reparo Desktop 2.0.0-preview.11
+# Reparo Desktop 2.0.0-preview.12
 
 The activity strip follows a live process and its creation timestamp. Click the
 progress bar or Activity for recent steps and a diagnostic ID. The bar counts
@@ -125,9 +125,15 @@ attempt. If setup fails, only a verified original or approved installation
 can reopen automatically. Use the retained installer for local repair if
 verification fails.
 
-Preview 11 pairs a closing map with
-[“Mischief managed.”](https://www.harrypotter.com/fact-file/objects/the-marauders-map)
-from J. K. Rowling’s *Harry Potter and the Prisoner of Azkaban*.
+Preview 12 pairs a road over the mountains with
+[“The Road goes ever on and on”](https://wist.info/tolkien-jrr/30495/)
+from J. R. R. Tolkien’s *The Fellowship of the Ring*, book 1, chapter 1.
+
+The Windows client compiles the user launcher outside the packaged .NET
+runtime directory. A running Parsec client can have two processes. The
+reviewed 150-105c DLL in the program's verified directory is accepted only
+with the same hash, vendor signature and filename as the selected DLL.
+A verified live handoff does not trigger a second launch.
 
 ### Publisher updates
 
@@ -265,7 +271,7 @@ and an automatic restart cannot start late.
 
 ## Installer and rollback
 
-Run Reparo-2.0.0-preview.11-Setup-x64.exe on Windows x64. Close the preview and
+Run Reparo-2.0.0-preview.12-Setup-x64.exe on Windows x64. Close the preview and
 exit the seal first. The unsigned EXE requires administrator approval, carries
 a self-contained .NET desktop app and installs its embedded MSI. A recognized
 unmanaged Preview 2 is backed up before migration. Unknown contents block
@@ -306,7 +312,7 @@ manifest pins the CLI source separately.
 Use the WiX 5.0.2 CLI and an empty output path. Build.ps1 publishes a
 self-contained win-x64 application, packages the MSI and embeds it in the EXE.
 Use --verify to check the embedded payload without installing. The preview
-uses internal MSI version 1.99.11 so a future stable 2.0 upgrade remains possible.
+uses internal MSI version 1.99.12 so a future stable 2.0 upgrade remains possible.
 
 ~~~powershell
 .\deploy\DesktopSetup\Build.ps1 -Output C:\Build\Reparo4 -Wix C:\Tools\wix.exe
