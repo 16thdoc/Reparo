@@ -55,7 +55,9 @@ internal static class Engine
             Scope.ThirdParty=>"Check third-party apps for this account",
             _=>"Check all selected sources for this account"
         };
-        return scope+(run.Force ? "\n\nForce can close matching apps after five seconds. Unsaved changes may be lost." : "")+
+        bool parsec=run.Apps?.Contains("winget:Parsec.Parsec",StringComparer.OrdinalIgnoreCase)==true;
+        if (parsec) scope+="\n\nParsec uses its own updater. Reparo checks its version and drivers without closing or reinstalling it.";
+        return scope+(run.Force && (!parsec || run.Apps!.Length>1) ? "\n\nForce can close matching apps after five seconds. Unsaved changes may be lost." : "")+
             "\n\nReparo will use its maintenance service. Apps that need a standard session run separately."+
             (run.Reboot ? " You are allowing automatic restarts for this run." : "")+
             "\n\nContinue?";

@@ -115,6 +115,7 @@ internal sealed class Host : IDisposable
         window.Requested+=run=>_=Update(run);
         window.PreferencesChanged+=Save;
         window.SettingsButton.Click+=(_,_)=>OptionsDialog();
+        window.DesktopUpdates.Click+=(_,_)=>CheckDesktop();
         window.Journal.Click+=(_,_)=>Journal.Show(window);
         window.TraySwitch.Click+=(_,_)=>Change(()=>Startup.SetTray(window.TraySwitch.IsChecked==true));
         window.RuleChanged+=(package,mode)=>{
@@ -205,6 +206,25 @@ internal sealed class Host : IDisposable
         catch(Exception e) { MessageBox.Show(e.Message,"Reparo · Settings"); }
         settings=Preferences.Read();
         Sync();
+    }
+
+    private void CheckDesktop()
+    {
+        if (optionsOpen || leaving || checking || updating || window.CatchUpActive) return;
+        optionsOpen=updating=true;
+        bool ready=false;
+        try
+        {
+            var dialog=new DesktopUpdate(window){Owner=window};
+            dialog.Loaded+=async (_,_)=>await dialog.Check();
+            ready=dialog.ShowDialog()==true;
+        }
+        finally
+        {
+            optionsOpen=updating=false;
+            if (ready || exitWhenDone) Exit();
+            else Draw();
+        }
     }
 
     private void OptionsDialog(bool first=false)

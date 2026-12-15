@@ -61,6 +61,13 @@ internal static class Journal
             Foreground=Brushes.Maroon,Margin=new Thickness(0,0,0,14) };
         DockPanel.SetDock(heading,Dock.Top);
         panel.Children.Add(heading);
+        if (SelfUpdate.LastAttempt() is string attempt)
+        {
+            var recent=new TextBlock { Text=attempt,TextWrapping=TextWrapping.Wrap,Foreground=Brushes.Maroon,
+                Margin=new Thickness(0,0,0,14) };
+            DockPanel.SetDock(recent,Dock.Top);
+            panel.Children.Add(recent);
+        }
         var list=new ListBox { Width=240,Margin=new Thickness(0,0,13,0),Background=Brushes.FloralWhite };
         var text=new TextBox { IsReadOnly=true,TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
             Padding=new Thickness(16),Background=Brushes.OldLace,Text="No completed sessions found." };

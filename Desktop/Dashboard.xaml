@@ -126,6 +126,8 @@
       <Grid ClipToBounds="True">
         <local:Chart/>
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,34,0">
+          <Button x:Name="DesktopUpdates" Content="Check for Reparo updates" Padding="12,10" Margin="0,0,9,0"
+                  ToolTip="Check the manual desktop preview channel (reparo -n)"/>
           <Button x:Name="Journal" Content="History" Margin="0,0,9,0"/>
           <Button x:Name="SettingsButton" ToolTip="Preferences, exclusions and scheduled maintenance">
             <StackPanel Orientation="Horizontal">
@@ -135,12 +137,12 @@
             </StackPanel>
           </Button>
         </StackPanel>
-        <StackPanel Orientation="Horizontal" Margin="24,0">
+        <StackPanel Orientation="Horizontal" Margin="24,0" IsHitTestVisible="False">
           <Image Source="Artwork/Reparo.png" Width="119" Height="119" RenderOptions.BitmapScalingMode="HighQuality"/>
           <StackPanel VerticalAlignment="Center" Margin="12,0,0,0">
             <TextBlock FontFamily="Palatino Linotype" FontSize="49" Foreground="#641B25" Text="Reparo"/>
             <TextBlock FontFamily="Georgia" FontSize="13" FontStyle="Italic" Foreground="#69412B"
-                Margin="3,-3,0,7" Text="The update ledger   ·   2.0 preview"/>
+                Margin="3,-3,0,7" x:Name="DesktopVersion"/>
           </StackPanel>
         </StackPanel>
       </Grid>

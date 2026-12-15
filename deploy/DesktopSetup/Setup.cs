@@ -8,13 +8,14 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Threading.Tasks;
+using System.Text.RegularExpressions;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Reparo Desktop Setup")]
 [assembly: AssemblyProduct("Reparo Desktop")]
-[assembly: AssemblyFileVersion("2.0.0.8")]
-[assembly: AssemblyInformationalVersion("2.0.0-preview.8")]
+[assembly: AssemblyFileVersion("2.0.0.9")]
+[assembly: AssemblyInformationalVersion("2.0.0-preview.9")]
 
 internal static class Setup
 {
@@ -61,6 +62,22 @@ internal static class Setup
         }
     }
 
+    // Setup can be launched by the very script it is about to replace.
+    // Permit only that parent with one of our exact, closed command forms.
+    // Other sessions, siblings and general CLI actions must still defer.
+    internal static bool Controller(uint parent,uint pid,string image,string command)
+    {
+        string shell=Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe");
+        if (pid!=parent || !String.Equals(image,shell,StringComparison.OrdinalIgnoreCase)) return false;
+        string executable=Regex.Escape(shell);
+        string target=Regex.Escape(Target+@"\");
+        string prefix="\\A(?:\""+executable+"\"|"+executable+") ";
+        string desktop="-NoProfile (?:-NoLogo -NonInteractive|-NonInteractive -NoLogo) -ExecutionPolicy Bypass -File \""+
+            target+"Update-ReparoPreview\\.ps1\" -Mode Desktop -Approval [0-9A-F]{64} -Ticket [0-9a-f]{32} -Owner S-1-5-21-[0-9-]{7,80}";
+        string edge="-NoProfile -ExecutionPolicy Bypass -File \""+target+@"(?:Route|(?:bin\\\.\.\\)?Reparo)\.ps1"" -n";
+        return Regex.IsMatch(command,prefix+"(?:"+desktop+"|"+edge+")\\z",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
+    }
+
     private static bool Preflight()
     {
         CheckPath(Target);
@@ -68,12 +85,16 @@ internal static class Setup
         if (Directory.Exists(Target))
         {
             // No command line is recorded. Wait for an active CLI run as well as the tray.
-            using(var query=new ManagementObjectSearcher("SELECT CommandLine FROM Win32_Process WHERE Name='powershell.exe' OR Name='pwsh.exe'"))
+            uint parent;
+            using(var current=new ManagementObject("Win32_Process.Handle='"+Process.GetCurrentProcess().Id+"'"))
+                parent=(uint)current["ParentProcessId"];
+            using(var query=new ManagementObjectSearcher("SELECT ProcessId,ExecutablePath,CommandLine FROM Win32_Process WHERE Name='powershell.exe' OR Name='pwsh.exe'"))
             using(var rows=query.Get())
             foreach(ManagementObject worker in rows)
             {
                 string command=worker["CommandLine"] as string;
-                if (command!=null && command.IndexOf(Target+@"\",StringComparison.OrdinalIgnoreCase)>=0)
+                if (command!=null && command.IndexOf(Target+@"\",StringComparison.OrdinalIgnoreCase)>=0 &&
+                    !Controller(parent,(uint)worker["ProcessId"],worker["ExecutablePath"] as string,command))
                     throw new IOException("Reparo is running a command. Wait for it to finish, then try again.");
             }
         }

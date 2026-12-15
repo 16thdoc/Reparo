@@ -13,7 +13,7 @@ internal record Package(string Name,string Id,string Source,string Installed,str
     public bool ExplicitOnly { get; init; }
     public string? Rule {get; init;}
     public bool Selectable=>Rule==null;
-    public string Detail => Rule!=null ? Rule+"   ·   "+Id : Key.Equals("winget:Parsec.Parsec",StringComparison.OrdinalIgnoreCase) ? "Parsec installer   ·   Select individually when idle" : ExplicitOnly ? $"{Id}   ·   Requires explicit selection" : Id;
+    public string Detail => Rule!=null ? Rule+"   ·   "+Id : Key.Equals("winget:Parsec.Parsec",StringComparison.OrdinalIgnoreCase) ? "Built-in updater   ·   Select individually to verify Parsec" : ExplicitOnly ? $"{Id}   ·   Requires explicit selection" : Id;
     public event PropertyChangedEventHandler? PropertyChanged;
     private bool chosen;
     public bool Chosen
@@ -57,6 +57,7 @@ public partial class Dashboard : Window
     {
         InitializeComponent();
         TitleBar.StyleWindow(this);
+        DesktopVersion.Text="The update ledger   ·   "+DesktopOffer.Version;
         SelectAll.Click += (_,_) => {
             bool value=SelectAll.IsChecked==true;
             foreach(var row in apps) row.Chosen=value && row.Rule==null;
@@ -91,7 +92,7 @@ public partial class Dashboard : Window
         Status.Text=message;
         busy=value;
         Refresh.IsEnabled=Force.IsEnabled=!busy;
-        CatchUp.IsEnabled=Windows.IsEnabled=All.IsEnabled=Packages.IsEnabled=!busy && !CatchUpActive;
+        DesktopUpdates.IsEnabled=CatchUp.IsEnabled=Windows.IsEnabled=All.IsEnabled=Packages.IsEnabled=!busy && !CatchUpActive;
         SelectionChanged();
     }
 

@@ -39,8 +39,8 @@ function Read-TestPackage([string]$Path,[string]$Version) {
     $manifest.setup=(Resolve-Path -LiteralPath $file).Path
     return $manifest
 }
-$first=Read-TestPackage $Previous '1.99.7'
-$last=Read-TestPackage $Current '1.99.8'
+$first=Read-TestPackage $Previous '1.99.8'
+$last=Read-TestPackage $Current '1.99.9'
 function Invoke-SetupProcess($File,$Arguments,$Label,$Expected=0) {
     $process=Start-Process -FilePath $File -ArgumentList $Arguments -WindowStyle Hidden -PassThru
     if(-not $process.WaitForExit(120000)){throw 'Installer still active. Review before proceeding.'}
@@ -54,6 +54,20 @@ function Remove-TestInstallation {
     Assert-SetupResult (-not (Get-Service -Name $service -ErrorAction SilentlyContinue)) 'Validation service removed'
     Assert-SetupResult ($original -ceq [Environment]::GetEnvironmentVariable('Path','Machine')) 'Original machine PATH restored'
 }
+# Inspect the reviewed validation assembly in memory. Never lock the fixture.
+$setupType=[Reflection.Assembly]::Load([IO.File]::ReadAllBytes($last.setup)).GetType('Setup',$true)
+$guard=$setupType.GetMethod('Controller',[Reflection.BindingFlags]'NonPublic,Static')
+$shell=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+$launcher='"'+$shell+'" -NoProfile -NoLogo -NonInteractive -ExecutionPolicy Bypass -File "'+$dir+'\Update-ReparoPreview.ps1" -Mode Desktop -Approval '+('A'*64)+' -Ticket '+('b'*32)+' -Owner S-1-5-21-1111111111-2222222222-3333333333-1001'
+$manual='"'+$shell+'" -NoProfile -ExecutionPolicy Bypass -File "'+$dir+'\Route.ps1" -n'
+foreach($command in $launcher,$launcher.Replace('-NoLogo -NonInteractive','-NonInteractive -NoLogo'),$manual,$manual.Replace('Route','bin\..\Reparo')) {
+    Assert-SetupResult ($guard.Invoke($null,@([uint32]10,[uint32]10,[string]$shell,[string]$command))) 'Direct self-update parent allowed'
+}
+foreach($command in ($launcher+' -Extra'),$manual.Replace('-n','-Update'),$launcher.Replace('Desktop -Approval','Other -Approval')) {
+    Assert-SetupResult (!$guard.Invoke($null,@([uint32]10,[uint32]10,[string]$shell,[string]$command))) 'Unrelated CLI blocks setup'
+}
+Assert-SetupResult (!$guard.Invoke($null,@([uint32]10,[uint32]11,[string]$shell,[string]$launcher))) 'Concurrent controller blocks setup'
+Assert-SetupResult (!$guard.Invoke($null,@([uint32]10,[uint32]10,'other.exe',$launcher))) 'Unrelated process blocks setup'
 Invoke-SetupProcess $first.setup '--verify' 'Verify embedded MSI'
 Invoke-SetupProcess $first.setup '--quiet' 'Clean install'
 Assert-SetupResult ((Test-Path $menu) -and (Test-Path $shim) -and (Get-ItemPropertyValue $key Product) -eq $first.product) 'Start menu, command and product present'
@@ -91,10 +105,22 @@ function Test-ValidationClient([string]$options,[int]$expected) {
 }
 Test-ValidationClient '--ping' 0
 Test-ValidationClient '--request -Version' 0
+$metadata='-DesktopUpdate '+('A'*64)+' '+('b'*32)
+Invoke-SetupProcess $broker ('--validate '+$metadata) 'Exact offer digest and ticket accepted'
+Invoke-SetupProcess $broker ('--validate '+$metadata+' -Owner arbitrary') 'Caller-supplied owner rejected' 2
+Invoke-SetupProcess $broker ('--validate '+$metadata.Replace('A','z')) 'Malformed digest rejected' 2
+Test-ValidationClient ('--request '+$metadata) 21
+$leasePath=Join-Path $dir 'update.lock'
+$lease=Get-Item -LiteralPath $leasePath -Force
+if ($lease.Length -ne 0 -or $lease.Attributes -band [IO.FileAttributes]::ReparsePoint -or
+    (Get-Item $dir).Attributes -band [IO.FileAttributes]::ReparsePoint) {throw 'Unexpected validation lock.'}
+$held=[IO.File]::Open($leasePath,'Open','ReadWrite','None')
+try {Test-ValidationClient '--request -Version' 21} finally {$held.Dispose()}
+Remove-Item -LiteralPath $leasePath
 Test-ValidationClient '--request -WindowsUpdate' 21
 Assert-SetupResult (-not (Get-ScheduledTask -TaskName "$service-*" -ErrorAction SilentlyContinue)) 'One-time worker removed'
 $version=@(& $shim -Version)
-Assert-SetupResult ($LASTEXITCODE -eq 0 -and $version[0] -like '*2.0.0-preview.8*') 'Installed CLI version'
+Assert-SetupResult ($LASTEXITCODE -eq 0 -and $version[0] -like '*2.0.0-preview.9*') 'Installed CLI version'
 $plan=@(& $shim -CatchUp -Force -AllowReboot -MaxReboots 3 -Preview)
 Assert-SetupResult ($LASTEXITCODE -eq 0 -and $plan[0] -like 'Preview only*Force=True*restarts=True*' -and $plan[1] -like '*Limit 3*') 'Installed CLI previews repeated full passes without maintenance'
 $testFile=Join-Path $dir 'Reparo.ps1'

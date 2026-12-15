@@ -16,6 +16,25 @@ closed. Open windows and active maintenance defer an upgrade. A tray-only
 process can exit gracefully for setup and is then restored. Failed checks retry
 at the next trigger. Removing the desktop will not cause it to be reinstalled.
 
+## Desktop self-update in Preview 9
+
+The dashboard checks the manual desktop-edge offer through the installed
+Update-ReparoPreview.ps1 in Inspect mode. It does not change enrollment.
+The user sees both versions. Only a newer verified offer can be installed.
+The service accepts a digest and ticket, never a URL or installer path.
+The updater locks out overlapping maintenance, verifies the package, checks
+the current offer again and waits for the original client to acknowledge
+readiness and exit. A STARTED response alone cannot authorize closing.
+Setup permits the direct controller parent and defers for another active CLI.
+After setup the updater verifies the payload and records the manual build.
+The desktop-action.json record in the protected update directory reports the
+latest interactive attempt separately from the automatic last-check.json.
+If the pilot is ahead of both channels, leave its verified manual receipt in
+place. Never advance a shared release pointer to test a private pilot.
+
+This Windows-only workflow uses MSI, a signed-in desktop and the maintenance
+service. It does not change the native Linux installer or stable CLI.
+
 ## Enrollment and exit
 
 Install the verified desktop preview first. Place the independently reviewed

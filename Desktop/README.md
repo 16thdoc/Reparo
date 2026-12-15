@@ -1,4 +1,4 @@
-# Reparo Desktop 2.0.0-preview.8
+# Reparo Desktop 2.0.0-preview.9
 
 The Windows preview pairs an opt-in WPF application with its own copy of the
 CLI engine. The existing **reparo** command and its release channel keep their
@@ -92,24 +92,43 @@ on a standard-only run. Standalone scripts, the stable CLI and native Linux
 package managers retain their existing privilege models. Linux has no Windows
 service, WinGet catalog or corresponding Parsec Windows installer.
 
+### Check for Reparo updates
+
+**Check for Reparo updates** compares the installed Windows desktop with the
+manual development feed used by `reparo -n`. A check needs no elevation and
+changes nothing. The installed version stays put if the feed is older.
+**Install and reopen** appears only for a verified newer version. This is
+independent of application updates, scheduled preview checks and Tuesday's
+stable channel. The Windows CLI engine and Linux release keep their own version.
+
+The service accepts an offer digest and a one-time ticket. It accepts no
+download location or command line from the UI. If the service is unavailable,
+the owner can explicitly request one Windows approval or cancel. Active jobs
+and other desktop sessions block the upgrade. Reparo rechecks both sources
+and verifies the package before asking the original dashboard to exit.
+Closing the dashboard alone never authorizes installation. Setup preserves
+tray preferences and suppresses restarts. History shows the last desktop
+attempt. If setup fails, only a verified original or approved installation
+can reopen automatically. Use the retained installer for local repair if
+verification fails.
+
+Preview 9 pairs the folded map and footsteps with
+[“Mischief managed.”](https://www.harrypotter.com/fact-file/objects/the-marauders-map)
+from J. K. Rowling’s *Harry Potter and the Prisoner of Azkaban*.
+
 ### Publisher updates
 
 WinGet lists Parsec but [its manifest](https://github.com/microsoft/winget-pkgs/blob/master/manifests/p/Parsec/Parsec/150.104.1.0/Parsec.Parsec.installer.yaml)
-denies upgrades. Select **Parsec** individually or use
-`reparo2 -App winget:Parsec.Parsec`. Add `-Preview` to see the plan without
-downloading or installing. Bulk runs leave it for explicit selection.
-This first adapter supports the per-computer 150-103a installation moving
-to 150-104a. Other versions need a separate review. Reparo checks its locks,
-WinGet pins, active processes across sessions and the installed service.
-Even Force defers when Parsec is running. It checks again after downloading.
-
-Reparo downloads from the [publisher](https://support.parsec.app/hc/en-us/articles/32381199341716-Parsec-App-for-Windows),
-checks size, SHA-256, publisher signature, certificate and file version, and
-runs the per-computer installer silently with profile cleanup disabled. A
-successful exit alone cannot mark the app updated. Reparo checks the registered
-version, installed files, selected runtime and service. If setup stages a new
-build and the runtime is still old, open Parsec locally and verify the build.
-Avoid changes to a remote access app when it is your only connection.
+denies upgrades. Select **Parsec** individually or run
+`reparo2 -App winget:Parsec.Parsec`. Add `-Preview` to see the plan.
+Reparo checks the publisher's built-in update. Installer registration alone
+cannot prove that the selected runtime and any loaded client are current.
+Missing or unhealthy display or USB drivers, a version mismatch, or an
+unverified signature are reported with the next action. Bulk runs skip Parsec.
+Even Force leaves Parsec and its drivers alone. Automatic launch is disabled
+until a safe recovery procedure has been demonstrated. Open Parsec locally
+when convenient, let it update, then repeat the check. Reparo never silently
+reinstalls Parsec.
 
 ## Read the seal
 
@@ -218,7 +237,7 @@ and an automatic restart cannot start late.
 
 ## Installer and rollback
 
-Run Reparo-2.0.0-preview.8-Setup-x64.exe on Windows x64. Close the preview and
+Run Reparo-2.0.0-preview.9-Setup-x64.exe on Windows x64. Close the preview and
 exit the seal first. The unsigned EXE requires administrator approval, carries
 a self-contained .NET desktop app and installs its embedded MSI. A recognized
 unmanaged Preview 2 is backed up before migration. Unknown contents block
@@ -259,7 +278,7 @@ manifest pins the CLI source separately.
 Use the WiX 5.0.2 CLI and an empty output path. Build.ps1 publishes a
 self-contained win-x64 application, packages the MSI and embeds it in the EXE.
 Use --verify to check the embedded payload without installing. The preview
-uses internal MSI version 1.99.8 so a future stable 2.0 upgrade remains possible.
+uses internal MSI version 1.99.9 so a future stable 2.0 upgrade remains possible.
 
 ~~~powershell
 .\deploy\DesktopSetup\Build.ps1 -Output C:\Build\Reparo4 -Wix C:\Tools\wix.exe

@@ -311,7 +311,7 @@ if ($script:ReparoDesktopPreview) {
     if ($Install -or $New -or $Latest -or $Ninja -or $Task -or $Time -or $Headless) {
         throw 'Use the stable reparo command for installation, self-update and scheduled jobs.'
     }
-    if ($Version) { Write-Host 'Reparo Desktop 2.0.0-preview.8  |  CLI engine base follows' }
+    if ($Version) { Write-Host 'Reparo Desktop 2.0.0-preview.9  |  CLI engine base follows'; Write-Host '  /\/\  . .  /\/\    "Mischief managed."  - J. K. Rowling, Harry Potter and the Prisoner of Azkaban' }
 }
 
 if ($PSBoundParameters.ContainsKey('DesktopOwner')) {
@@ -7021,7 +7021,7 @@ function Select-ReparoTargetUpdates {
     if (-not $Targets) {
         foreach ($row in $Rows) {
             if ($Source -eq 'winget' -and $row.Id -eq 'Parsec.Parsec' -and (Get-Variable -Name ReparoDesktopPreview -Scope Script -ValueOnly -ErrorAction SilentlyContinue)) {
-                Add-ReparoSummaryRecord -Bucket Skipped -Software 'Parsec' -Version $row.Version -Method 'publisher' -PackageId $row.Id -Reason 'Select Parsec individually for its publisher update. WinGet upgrades are disabled for this app.'
+                Add-ReparoSummaryRecord -Bucket Skipped -Software 'Parsec' -Version $row.Version -Method 'publisher' -PackageId $row.Id -Reason 'Select Parsec individually to verify its built-in update. WinGet upgrades are disabled for this app.'
                 continue
             }
             if ($row.PSObject.Properties['ExplicitOnly'] -and $row.ExplicitOnly) {
