@@ -1412,7 +1412,7 @@ elseif ($SevenZip) {
 
     $Include = @('7Zip')
 }
-elseif ($script:ReparoIsWindows -and $WindowsUpdate -and $Force -and -not ($Update -or $Task -or $WindowsFeatureUpdate)) {
+elseif ($script:ReparoIsWindows -and $WindowsUpdate -and $Force -and -not ($Update -or $Task -or $WindowsFeatureUpdate -or ($Include -contains 'WindowsFeatureUpdate'))) {
     # An explicit Windows-only request must never expand to app maintenance.
     $Include = @('WindowsUpdate')
 }

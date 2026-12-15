@@ -264,7 +264,7 @@ internal sealed class Wizard : Form
         Controls.Add(new Label {Text="2.0.0.14   ·   Windows x64",Bounds=new Rectangle(145,76,440,24)});
         Controls.Add(new Panel {BackColor=Color.FromArgb(190,150,85),Bounds=new Rectangle(26,120,560,1)});
         description.SetBounds(30,137,553,143);
-        description.Text="Includes the desktop app, Start menu shortcut, reparo2 command and .NET runtime. Use reparo -n for development builds. Other reparo commands and the Tuesday schedule stay on stable.\n\n"+
+        description.Text="Includes the desktop app, Start menu shortcut, reparo2 command and .NET runtime. Use reparo -N for manual upgrades. Force on WSUS clients requests public Windows Update. Scheduled self-updates stay on stable.\n\n"+
             (Directory.Exists(Setup.Target) ? "Let any update finish, close the window and choose “Exit until next sign-in” from the tray menu. Setup backs up a recognized legacy installation." :
              "The tray and both notification settings start off. You can enable the tray later with reparo2 -Tray Enable.");
         Controls.Add(description);
