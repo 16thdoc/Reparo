@@ -279,6 +279,9 @@ function Invoke-ReparoParsecUpdate {
         $phase='checking the local desktop'
         [void](Start-ReparoProcessWithExplorerToken -ApplicationPath $before.Launcher -Arguments ' ' -CheckOnly)
         if (!(Test-ReparoParsecIdle)) {return @('Skipped','Remote access protected. Parsec started during verification.')}
+        if (Get-Command Write-ReparoActivity -CommandType Function -ErrorAction SilentlyContinue) {
+            Write-ReparoActivity 'Running' 'Updating Parsec and checking its virtual drivers'
+        }
         $phase='applying the signed Parsec program update'
         $setupPhase=$true
         if (!(Install-ReparoParsecProgram $Plan $before)) {

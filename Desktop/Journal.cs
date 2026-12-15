@@ -24,6 +24,29 @@ internal record Job(string State,string Message,int Passes,int Restarts,int Limi
 
 internal static class Journal
 {
+    internal static Guid? FindTrace(string file)
+    {
+        try
+        {
+            var info=new FileInfo(file[..file.LastIndexOf('_')]+"_diagnostics.json");
+            if (!info.Exists || info.Length>256*1024 || info.Attributes.HasFlag(FileAttributes.ReparsePoint)) return null;
+            using var doc=JsonDocument.Parse(File.ReadAllBytes(info.FullName));
+            return doc.RootElement.GetProperty("diagnostics").GetProperty("trace").GetGuid();
+        }
+        catch(Exception) { return null; }
+    }
+
+    internal static void CopyId(Guid id)
+    {
+        try { Clipboard.SetText(id.ToString()); }
+        catch(System.Runtime.InteropServices.ExternalException) {
+            MessageBox.Show("Clipboard is busy. Select the ID in the report to copy it manually.","Reparo");
+        }
+    }
+
+    internal static string WithTrace(string file,string report)=>
+        FindTrace(file) is Guid id ? "Diagnostic ID    "+id+"\n\n"+report : report;
+
     internal static string Report(string file)
     {
         var lines=File.ReadLines(file).SkipWhile(s=>!s.Contains("Pending reboot  |",StringComparison.Ordinal))
@@ -60,6 +83,20 @@ internal static class Journal
         var heading=new TextBlock { Text="Maintenance history",FontFamily=new FontFamily("Palatino Linotype"),FontSize=30,
             Foreground=Brushes.Maroon,Margin=new Thickness(0,0,0,14) };
         DockPanel.SetDock(heading,Dock.Top);
+        var copy=new Button {Content="Copy diagnostic ID",Padding=new Thickness(12,5,12,5),Visibility=Visibility.Collapsed};
+        copy.Click+=(_,_)=>{if (copy.Tag is Guid id) CopyId(id);};
+        DockPanel.SetDock(copy,Dock.Bottom);
+        panel.Children.Add(copy);
+        var retry=new Button {Content="Retry failed apps",Padding=new Thickness(12,5,12,5),Visibility=Visibility.Collapsed};
+        retry.Click+=(_,_)=>{
+            if (retry.Tag is string[] targets)
+            {
+                Window.GetWindow(panel)?.Close();
+                owner.Retry(targets);
+            }
+        };
+        DockPanel.SetDock(retry,Dock.Bottom);
+        panel.Children.Add(retry);
         panel.Children.Add(heading);
         if (SelfUpdate.LastAttempt() is string attempt)
         {
@@ -82,19 +119,39 @@ internal static class Journal
             try
             {
                 if (Directory.Exists(path)) logs.AddRange(new DirectoryInfo(path).EnumerateFiles("reparo_*.log")
-                    .Where(f=>f.Name.EndsWith("_COMPLETE.log") || f.Name.EndsWith("_FAILED.log")));
+                    .Where(f=>f.Name.EndsWith("_COMPLETE.log") || f.Name.EndsWith("_FAILED.log") || f.Name.EndsWith("_STALE.log")));
             }
             catch(Exception e) { text.Text=e.Message; }
         }
         foreach(var item in logs.OrderByDescending(f=>f.LastWriteTime))
             list.Items.Add(new ListBoxItem{Content=item.LastWriteTime.ToString("MMM d, yyyy   HH:mm:ss")+
-                (item.Name.EndsWith("_FAILED.log")?"   Failed":"   Complete"),Tag=item.FullName,Padding=new Thickness(5,8,0,8)});
+                (item.Name.EndsWith("_FAILED.log")?"   Failed":item.Name.EndsWith("_STALE.log")?"   Interrupted":"   Complete"),Tag=item.FullName,Padding=new Thickness(5,8,0,8)});
         list.SelectionChanged+=(_,_)=>{
             if (list.SelectedItem is not ListBoxItem {Tag:string file}) return;
             try
             {
+                retry.Visibility=Visibility.Collapsed;
+                copy.Tag=FindTrace(file);
+                copy.Visibility=copy.Tag==null?Visibility.Collapsed:Visibility.Visible;
                 var receipt=file[..file.LastIndexOf('_')]+"_repair.json";
-                text.Text=(File.Exists(receipt)?Versions(File.ReadAllText(receipt)):"")+Report(file)+"\n\n"+file;
+                string details="";
+                if (File.Exists(receipt))
+                {
+                    var json=File.ReadAllText(receipt);
+                    details=Versions(json);
+                    using var doc=JsonDocument.Parse(json);
+                    if (doc.RootElement.TryGetProperty("desktop_report",out var summary))
+                    {
+                        var targets=owner.RetryTargets(summary);
+                        retry.Tag=targets;
+                        retry.Content=$"Retry {targets.Length} failed app(s) without force";
+                        if (targets.Length>0) retry.Visibility=Visibility.Visible;
+                    }
+                }
+                if (file.EndsWith("_STALE.log")) details="Interrupted. Check for updates again before retrying.\n\n"+details;
+                var span=File.GetLastWriteTimeUtc(file)-File.GetCreationTimeUtc(file);
+                if (span.TotalSeconds>=0) details=$"Log duration   {span:hh\\:mm\\:ss}\n\n"+details;
+                text.Text=WithTrace(file,details+Report(file))+"\n\n"+file;
                 text.ScrollToHome();
             }
             catch(Exception e) { text.Text=e.Message; }

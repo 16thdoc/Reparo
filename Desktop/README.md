@@ -1,4 +1,17 @@
-# Reparo Desktop 2.0.0-preview.9
+# Reparo Desktop 2.0.0-preview.10
+
+The activity strip follows a live process and its creation timestamp. Click the
+progress bar or Activity for recent steps and a diagnostic ID. The bar counts
+completed positions in a known package queue. Unmeasured phases have no
+percentage. History can retry failed apps only by matching the source and
+package ID against eligible offers. Retry asks again without force or reboot.
+Recheck after interruption. Reparo never replays a saved command line.
+
+Local engine debug logging is on by default in the installed preview.
+Set REPARO_LOCAL_DEBUG_DISABLE=1 to opt out. Sharing diagnostics remains a
+separate choice. The private registry receives bounded diagnostic fields,
+never the activity file, raw debug transcript or installer output.
+
 
 The Windows preview pairs an opt-in WPF application with its own copy of the
 CLI engine. The existing **reparo** command and its release channel keep their
@@ -112,8 +125,8 @@ attempt. If setup fails, only a verified original or approved installation
 can reopen automatically. Use the retained installer for local repair if
 verification fails.
 
-Preview 9 pairs the folded map and footsteps with
-[“Mischief managed.”](https://www.harrypotter.com/fact-file/objects/the-marauders-map)
+Preview 10 pairs a folded map and footsteps with
+[“I solemnly swear that I am up to no good.”](https://www.harrypotter.com/fact-file/objects/the-marauders-map)
 from J. K. Rowling’s *Harry Potter and the Prisoner of Azkaban*.
 
 ### Publisher updates
@@ -252,7 +265,7 @@ and an automatic restart cannot start late.
 
 ## Installer and rollback
 
-Run Reparo-2.0.0-preview.9-Setup-x64.exe on Windows x64. Close the preview and
+Run Reparo-2.0.0-preview.10-Setup-x64.exe on Windows x64. Close the preview and
 exit the seal first. The unsigned EXE requires administrator approval, carries
 a self-contained .NET desktop app and installs its embedded MSI. A recognized
 unmanaged Preview 2 is backed up before migration. Unknown contents block
@@ -293,7 +306,7 @@ manifest pins the CLI source separately.
 Use the WiX 5.0.2 CLI and an empty output path. Build.ps1 publishes a
 self-contained win-x64 application, packages the MSI and embeds it in the EXE.
 Use --verify to check the embedded payload without installing. The preview
-uses internal MSI version 1.99.9 so a future stable 2.0 upgrade remains possible.
+uses internal MSI version 1.99.10 so a future stable 2.0 upgrade remains possible.
 
 ~~~powershell
 .\deploy\DesktopSetup\Build.ps1 -Output C:\Build\Reparo4 -Wix C:\Tools\wix.exe

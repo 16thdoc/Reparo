@@ -39,8 +39,8 @@ function Read-TestPackage([string]$Path,[string]$Version) {
     $manifest.setup=(Resolve-Path -LiteralPath $file).Path
     return $manifest
 }
-$first=Read-TestPackage $Previous '1.99.8'
-$last=Read-TestPackage $Current '1.99.9'
+$first=Read-TestPackage $Previous '1.99.9'
+$last=Read-TestPackage $Current '1.99.10'
 function Invoke-SetupProcess($File,$Arguments,$Label,$Expected=0) {
     $process=Start-Process -FilePath $File -ArgumentList $Arguments -WindowStyle Hidden -PassThru
     if(-not $process.WaitForExit(120000)){throw 'Installer still active. Review before proceeding.'}
@@ -120,7 +120,7 @@ Remove-Item -LiteralPath $leasePath
 Test-ValidationClient '--request -WindowsUpdate' 21
 Assert-SetupResult (-not (Get-ScheduledTask -TaskName "$service-*" -ErrorAction SilentlyContinue)) 'One-time worker removed'
 $version=@(& $shim -Version)
-Assert-SetupResult ($LASTEXITCODE -eq 0 -and $version[0] -like '*2.0.0-preview.9*') 'Installed CLI version'
+Assert-SetupResult ($LASTEXITCODE -eq 0 -and $version[0] -like '*2.0.0-preview.10*') 'Installed CLI version'
 $plan=@(& $shim -CatchUp -Force -AllowReboot -MaxReboots 3 -Preview)
 Assert-SetupResult ($LASTEXITCODE -eq 0 -and $plan[0] -like 'Preview only*Force=True*restarts=True*' -and $plan[1] -like '*Limit 3*') 'Installed CLI previews repeated full passes without maintenance'
 $testFile=Join-Path $dir 'Reparo.ps1'

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
+using System.Text.Json;
 using System.Windows;
 
 namespace Reparo.Desktop;
@@ -57,6 +58,13 @@ public partial class Dashboard : Window
     {
         InitializeComponent();
         TitleBar.StyleWindow(this);
+        Meter.Cursor=System.Windows.Input.Cursors.Hand;
+        Meter.MouseLeftButtonUp+=(_,_)=>Steps.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+        Steps.Click+=(_,_)=>{
+            Ledger.Visibility=Ledger.Visibility==Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+            Steps.Content=Ledger.Visibility==Visibility.Visible ? "Hide activity" : "Activity";
+            Events.ScrollToEnd();
+        };
         DesktopVersion.Text="The update ledger   ·   "+DesktopOffer.Version;
         SelectAll.Click += (_,_) => {
             bool value=SelectAll.IsChecked==true;
@@ -73,6 +81,28 @@ public partial class Dashboard : Window
         OnReboot.Click += (_,_)=>PreferencesChanged?.Invoke();
         SelectionChanged();
     }
+    internal string[] RetryTargets(JsonElement report)
+    {
+        var targets=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (busy || CatchUpActive || !report.TryGetProperty("Failed",out var rows) || rows.ValueKind!=JsonValueKind.Array) return [];
+        foreach(var row in rows.EnumerateArray())
+        {
+            if (!row.TryGetProperty("PackageId",out var id) || !row.TryGetProperty("Method",out var method)) continue;
+            var matches=apps.Where(a=>a.Rule==null && string.Equals(a.Id,id.GetString(),StringComparison.OrdinalIgnoreCase)
+                && (string.Equals(a.Source,method.GetString(),StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(a.Label,method.GetString(),StringComparison.OrdinalIgnoreCase))).ToArray();
+            if (matches.Length==1) targets.Add(matches[0].Key);
+        }
+        return targets.ToArray();
+    }
+    internal void Retry(string[] keys)
+    {
+        if (busy || CatchUpActive || keys.Length==0) return;
+        var fresh=apps.Where(p=>p.Rule==null && keys.Contains(p.Key)).Select(p=>p.Key).ToArray();
+        if (fresh.Length==keys.Length) Requested?.Invoke(new(Scope.Selected,false,false,fresh));
+        else Check?.Invoke();
+    }
+
     internal string[] Keys() => apps.Where(row=>row.Chosen && row.Rule==null).Select(row=>row.Key).ToArray();
 
     private void SelectionChanged()
@@ -85,6 +115,30 @@ public partial class Dashboard : Window
         Selected.IsEnabled=!busy && !CatchUpActive && n>0;
         Selected.Content=(forced ? "Force selected" : "Update selected")+$"  ({n})";
         All.Content=forced ? "Force all" : "Update all";
+    }
+
+    private Guid? liveTrace;
+    private void CopyTrace(object sender,RoutedEventArgs args)
+    {
+        if (liveTrace is Guid trace) Reparo.Desktop.Journal.CopyId(trace);
+    }
+
+    internal void ShowActivity(LiveActivity? current)
+    {
+        liveTrace=current?.Trace;
+        Live.Visibility=current==null?Visibility.Collapsed:Visibility.Visible;
+        if (current==null) { Meter.IsIndeterminate=false; return; }
+        Operation.Text=current.Title;
+        Operation.ToolTip=current.Title;
+        var elapsed=DateTime.UtcNow-new DateTime(long.Parse(current.Start),DateTimeKind.Utc);
+        Elapsed.Text=$"{(int)elapsed.TotalHours:00}:{elapsed.Minutes:00}:{elapsed.Seconds:00}";
+        Identifier.Text="Diagnostic ID    "+current.Trace;
+        Meter.IsIndeterminate=current.Total==0;
+        Meter.Maximum=Math.Max(1,current.Total);
+        Meter.Value=Math.Max(0,current.Index-1);
+        string events=string.Join(Environment.NewLine,current.History);
+        if (Events.Text!=events) { Events.Text=events; Events.ScrollToEnd(); }
+        Status.Text=current.Counts;
     }
 
     internal void SetBusy(bool value, string message)

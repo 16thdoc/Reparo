@@ -319,7 +319,7 @@ if ($script:ReparoDesktopPreview) {
     if ($Install -or $New -or $Latest -or $Ninja -or $Task -or $Time -or $Headless) {
         throw 'Use the stable reparo command for installation, self-update and scheduled jobs.'
     }
-    if ($Version) { Write-Host 'Reparo Desktop 2.0.0-preview.9  |  CLI engine base follows'; Write-Host '  /\/\  . .  /\/\    "Mischief managed."  - J. K. Rowling, Harry Potter and the Prisoner of Azkaban' }
+    if ($Version) { Write-Host 'Reparo Desktop 2.0.0-preview.10  |  CLI engine base follows'; Write-Host '  /|..|\   /|..|\    "I solemnly swear that I am up to no good."  - J. K. Rowling, Harry Potter and the Prisoner of Azkaban' }
 }
 
 if ($PSBoundParameters.ContainsKey('DesktopOwner')) {
@@ -1429,7 +1429,8 @@ if (-not $script:ReparoIsWindows -and -not ($Update -or $Force -or $Include -or 
 
 $script:ReparoLogBaseName = $null
 $script:ReparoLogPath = $null
-$script:ReparoDebug = $PSBoundParameters.ContainsKey('Debug') -or ($DebugPreference -ne 'SilentlyContinue' -and $DebugPreference -ne 'Ignore')
+$script:ReparoActivity = $null
+$script:ReparoDebug = ($script:ReparoDesktopPreview -and $env:REPARO_LOCAL_DEBUG_DISABLE -ne '1') -or $PSBoundParameters.ContainsKey('Debug') -or ($DebugPreference -ne 'SilentlyContinue' -and $DebugPreference -ne 'Ignore')
 # Event IDs are scoped by LogName + Source. Reparo uses Application/Reparo with local ranges:
 # 1000-1099 run lifecycle, 1100-1199 install/update, 1200-1299 command/section,
 # 1300-1399 reboot handling, 1400-1499 kill operations, 1500-1599 bootstrap/repair.
@@ -3502,7 +3503,7 @@ function Write-ReparoLog {
                 $fs.Dispose()
             }
 
-            Send-ReparoSyslogMessage -Message $Message
+            if (!$Message.StartsWith('[DEBUG]')) { Send-ReparoSyslogMessage -Message $Message }
             return
         }
         catch {
@@ -3888,6 +3889,26 @@ function Get-ReparoOutcomeId {
     finally { $sha.Dispose() }
 }
 
+# A display-only projection. Receipts remain the authority for outcomes.
+function Write-ReparoActivity {
+    param([string]$Stage,[string]$Label,[string]$Worker='')
+    if (!$script:ReparoDesktopPreview -or !$script:ReparoActivity) { return }
+    try {
+        $a=$script:ReparoActivity
+        $clean=([string]$Label -replace '[\x00-\x1f\x7f]',' ').Trim()
+        $clean=$clean.Substring(0,[Math]::Min(140,$clean.Length))
+        $a.at=[datetime]::UtcNow.ToString('o')
+        if($Stage -ne 'Result') {
+            $a.stage=$Stage; $a.label=$clean; $a.worker=$Worker
+        }
+        foreach ($name in 'Updated','Skipped','Failed','Pending') {
+            $a[$name]=$script:ReparoSummary[$name].Count
+        }
+        $a.history=@(@($a.history)+@((Get-Date -Format 'HH:mm:ss')+'   '+$clean) | Select-Object -Last 24)
+        [void](Write-ReparoAtomicJson -Path (Join-Path $LogRoot ($script:ReparoLogBaseName+'_activity.json')) -Value $a)
+    } catch { } # UI failure cannot interrupt an installer.
+}
+
 function Write-ReparoAtomicJson {
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)]$Value)
     $temporary = $Path + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
@@ -4207,6 +4228,10 @@ function Write-ReparoRepairSummary {
     try {
         $desktopPath = if ($script:ReparoDesktopPreview) { $PSScriptRoot } else { $null }
         $snapshot = Get-ReparoDiagnosticSnapshot -View $view -RunMode $mode -ForceEnabled ([bool]$Force) -Controller $env:REPARO_DIAGNOSTIC_CONTROLLER -DesktopPath $desktopPath
+        if ($script:ReparoActivity) {
+            $snapshot.trace=$script:ReparoActivity.trace
+            Write-ReparoActivity 'Finishing' 'Verifying results and recording the summary'
+        }
         $localSnapshot = [ordered]@{ as_of=[datetime]::UtcNow.ToString('o'); run_id=$view.run_id; diagnostics=$snapshot }
         [void](Write-ReparoAtomicJson -Path (Join-Path $LogRoot ($view.run_id + '_diagnostics.json')) -Value $localSnapshot)
         Write-ReparoLog ("Diagnostic trace " + $snapshot.trace)
@@ -6811,6 +6836,9 @@ function Add-ReparoSummaryRecord {
         Reason         = $Reason
     })
 
+    if (Get-Command Write-ReparoActivity -CommandType Function -ErrorAction SilentlyContinue) {
+        Write-ReparoActivity 'Result' ("$Bucket  $Software")
+    }
     if ($Bucket -eq 'Failed') {
         Write-ReparoEventLog -EventId 1202 -EntryType Error -Message @"
 Reparo section/package failed.
@@ -7148,7 +7176,9 @@ function New-ReparoWingetUpgradeQueueCommand {
     [void]$commands.Add("`$nonElevatedPackages = @()")
     [void]$commands.Add("`$notApplicablePackages = @()")
     [void]$commands.Add("`$blockedPackages = @()")
+    $ordinal=0
     foreach ($update in $updates) {
+        $ordinal++
         if ($runtimeHostIds | Where-Object { $_ -ieq $update.Id }) {
             [void]$commands.Add(("Write-Host {0}" -f (ConvertTo-ReparoPowerShellLiteral -Value ("Skipping runtime-host winget package until Reparo exits: {0}" -f $update.Id))))
             continue
@@ -7174,6 +7204,12 @@ function New-ReparoWingetUpgradeQueueCommand {
                 throw 'Refusing a standard-account upgrade without a verified prompt-free installer.'
             }
             $forceArgument += ' --authentication-mode silent'
+        }
+        if (Get-Variable -Name ReparoDesktopPreview -Scope Script -ValueOnly -ErrorAction SilentlyContinue) {
+            $label=([string]$update.Software -replace '[^a-zA-Z0-9 ._()+-]',' ').Trim()
+            if (!$label) {$label=$update.Id}
+            $note="REPARO-ACTIVITY $ordinal $(@($updates).Count) "+$label.Substring(0,[Math]::Min(80,$label.Length))
+            [void]$commands.Add(('Write-Output '+(ConvertTo-ReparoPowerShellLiteral -Value $note)))
         }
         $id = ConvertTo-ReparoPowerShellLiteral -Value $update.Id
         [void]$commands.Add(("`$wingetOutput = @(winget upgrade --id {0} --exact --source {1} --include-unknown --accept-source-agreements --accept-package-agreements --disable-interactivity --silent{2} 2>&1)" -f $id, $source, $forceArgument))
@@ -9270,6 +9306,9 @@ public sealed class ReparoRawCaptureV1448 {
         $receipt.state = 'running'
         if (Get-Command Save-ReparoReceipt -ErrorAction SilentlyContinue) { [void](Save-ReparoReceipt -Name ('started-' + $key) -Value $receipt) }
 
+        if ($Section -like 'Winget*' -and (Get-Command Write-ReparoActivity -CommandType Function -ErrorAction SilentlyContinue)) {
+            Write-ReparoActivity 'Running' $Section ([IO.Path]::GetFileName($commandOutputPath))
+        }
         $stdout = [ReparoRawCaptureV1448]::Start($process.StandardOutput.BaseStream, $commandOutputPath)
         $stderr = [ReparoRawCaptureV1448]::Start($process.StandardError.BaseStream, $errorPath)
         while (-not $process.WaitForExit(250)) {
@@ -10267,6 +10306,7 @@ function Invoke-ReparoCommandStep {
     }
 
     Write-Step $Section
+    if (Get-Command Write-ReparoActivity -CommandType Function -ErrorAction SilentlyContinue) { Write-ReparoActivity 'Running' $Section }
     Write-ReparoLog "[STEP] $Section"
     Write-ReparoLog ("[CMD] {0}" -f $Command)
     # Do not assign the result of this if-expression. In Windows PowerShell
@@ -10716,6 +10756,14 @@ else {
 
 if ($Preview) { $mode = "$mode + PREVIEW" }
 $script:ReparoUserRun = $script:ReparoDesktopPreview -and -not $Preview -and -not (Test-ReparoCurrentProcessElevated)
+if ($script:ReparoDesktopPreview) {
+    $script:ReparoActivity=[ordered]@{
+        schema=1; pid=$PID; start=[Diagnostics.Process]::GetCurrentProcess().StartTime.ToUniversalTime().Ticks.ToString()
+        at=$null; trace=[guid]::NewGuid().ToString(); stage='Starting'; label=''; worker=''; history=@()
+        Updated=0;Skipped=0;Failed=0;Pending=0
+    }
+    Write-ReparoActivity 'Discovery' 'Checking requirements and pending restarts'
+}
 Write-ReparoCapabilityPlan -Sections $Include
 $script:ReparoRebootProbeFailed = $false
 $rebootBefore = [bool](Test-ReparoPendingReboot)
@@ -10818,10 +10866,12 @@ if ($runWingetSections) {
             $wingetPendingUpdates = @()
             $wingetStorePendingUpdates = @()
             if (Test-ReparoSectionSelected 'Winget') {
+                Write-ReparoActivity 'Discovery' 'Looking for application updates'
                 $filteredRows = @(Select-ReparoDesktopRows -Source winget -Rules $desktopRules -Explicit:([bool]$script:ReparoTargets) -Rows @(Get-ReparoPendingUpdates -Section 'Winget'))
                 $wingetPendingUpdates = @(Select-ReparoTargetUpdates -Source winget -Rows $filteredRows -Targets $script:ReparoTargets -ExcludedIds $lockedWingetIds -ForcePublisher:$Force)
             }
             if (Test-ReparoSectionSelected 'Winget(msstore)') {
+                Write-ReparoActivity 'Discovery' 'Checking Microsoft Store updates'
                 $filteredRows = @(Select-ReparoDesktopRows -Source msstore -Rules $desktopRules -Explicit:([bool]$script:ReparoTargets) -Rows @(Get-ReparoPendingUpdates -Section 'Winget(msstore)'))
                 $wingetStorePendingUpdates = @(Select-ReparoTargetUpdates -Source msstore -Rows $filteredRows -Targets $script:ReparoTargets -ExcludedIds $lockedWingetIds)
             }

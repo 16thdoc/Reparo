@@ -20,6 +20,8 @@ internal static class Checks
     [STAThread]
     static void Main(string[] args)
     {
+        AppContext.SetSwitch("Switch.System.Windows.Media.ShouldRenderEvenWhenNoDisplayDevicesAreAvailable",true);
+        System.Windows.Media.RenderOptions.ProcessRenderMode=System.Windows.Interop.RenderMode.SoftwareOnly;
         Expect(Engine.Receipt("RESULT 123 0")== (123,0),"service PID and success");
         Expect(Engine.Receipt("RESULT 42 -1")== (42,-1),"service negative exit preserved");
         foreach(var response in new[]{"BUSY","REJECTED","UNKNOWN","RESULT 0 0","RESULT 75 0 extra","RESULT 5 0\n"})
@@ -35,15 +37,15 @@ internal static class Checks
         var window = new Dashboard();
         string Offer(string state,string version)=>System.Text.Json.JsonSerializer.Serialize(new {
             channel="desktop-edge",installed=DesktopOffer.Version,available="2.0.0-preview."+version,state,approval=new string('A',64)});
-        string offered=Offer("Available","10");
+        string offered=Offer("Available","11");
         var newer=DesktopOffer.Parse(offered,DesktopOffer.Version);
-        var same=DesktopOffer.Parse(Offer("Current","9"),DesktopOffer.Version);
+        var same=DesktopOffer.Parse(Offer("Current","10"),DesktopOffer.Version);
         var older=DesktopOffer.Parse(Offer("Ahead","7"),DesktopOffer.Version);
         Expect(newer.CanInstall && !same.CanInstall && !older.CanInstall,"desktop offer uses numeric order and never downgrades");
         foreach(string invalidOffer in new[]{offered.Replace("desktop-edge","stable"),Offer("Available","7"),
-            Offer("Current","10"),Offer("Available","010"),Offer("Available","65536"),
+            Offer("Current","11"),Offer("Available","011"),Offer("Available","65536"),
             offered.Replace(new string('A',64),"file.exe"),offered.Replace("}",",\"path\":\"bad\"}"),
-            offered.Replace("preview.9","preview.8")})
+            offered.Replace("preview.10","preview.9")})
         {
             bool rejected=false;
             try { DesktopOffer.Parse(invalidOffer,DesktopOffer.Version); } catch(InvalidDataException) { rejected=true; }
@@ -299,6 +301,47 @@ internal static class Checks
         var png=new PngBitmapEncoder();
         png.Frames.Add(BitmapFrame.Create(bmp));
         using (var f=File.Create(args[0])) png.Save(f);
+        using(var self=System.Diagnostics.Process.GetCurrentProcess())
+        {
+            var sample=new LiveActivity(1,self.Id,self.StartTime.ToUniversalTime().Ticks.ToString(),Guid.NewGuid(),
+                "Running","Checking software","",["01:04:00   Scanning","01:04:06   Installing updates"],2,1,0,0);
+            var prefix=Path.Combine(Path.GetDirectoryName(args[0])!,$"reparo_TEST_{self.Id}_2026-12-15_020000");
+            var running=prefix+"_RUNNING.log";
+            File.WriteAllText(running,"");
+            void Publish(LiveActivity a)=>File.WriteAllText(prefix+"_activity.json",System.Text.Json.JsonSerializer.Serialize(a));
+            Publish(sample with {Start="0"});
+            Expect(LiveActivity.Read(running)==null,"reused process cannot reattach a stale run");
+            var worker=prefix+"_Winget_test.stdout.raw";
+            File.WriteAllText(worker,"REPARO-ACTIVITY 2 5 Old\nREPARO-ACTIVITY 3 5 Visual Studio Code\r\n");
+            Publish(sample with {Worker=Path.GetFileName(worker)});
+            var snapshot=LiveActivity.Read(running);
+            Expect(snapshot is {Index:3,Total:5,Label:"Visual Studio Code"},"read current package, not stale progress");
+            window.ShowActivity(snapshot);
+            Expect(window.Meter.Value==2 && !window.Meter.IsIndeterminate && window.Status.Text.Contains("2 updated"),"no speculative completions");
+            page.Measure(size); page.Arrange(new Rect(size)); page.UpdateLayout();
+            var live=new RenderTargetBitmap((int)size.Width,(int)size.Height,96,96,PixelFormats.Pbgra32);
+            live.Render(page);
+            var pixel=new byte[4];
+            live.CopyPixels(new Int32Rect(30,20,1,1),pixel,4,0);
+            Expect(pixel[3]!=0,"off-screen dashboard capture is not blank");
+            using var retry=System.Text.Json.JsonDocument.Parse("""{"Failed":[{"Method":"winget","PackageId":"Mozilla.Firefox"},{"Method":"winget","PackageId":"missing"}]}""");
+            Expect(window.RetryTargets(retry.RootElement) is ["winget:Mozilla.Firefox"],"retry intersects exact IDs with current eligible offers");
+            window.SetBusy(true,"Running");
+            Expect(window.RetryTargets(retry.RootElement).Length==0,"busy runs cannot retry");
+            window.SetBusy(false,"Done");
+            var shot=new PngBitmapEncoder();
+            shot.Frames.Add(BitmapFrame.Create(live));
+            using (var f=File.Create(Path.Combine(Path.GetDirectoryName(args[0])!,"activity.png"))) shot.Save(f);
+            window.ShowActivity(sample);
+            Expect(window.Meter.IsIndeterminate,"no percentage for unmeasured work");
+            Publish(sample with {Worker="../"+Path.GetFileName(worker)});
+            Expect(LiveActivity.Read(running)?.Total==0,"ignore worker paths outside session");
+            File.Delete(running);
+            Expect(LiveActivity.Read(running)==null,"completed log ends progress");
+            File.WriteAllText(prefix+"_diagnostics.json",System.Text.Json.JsonSerializer.Serialize(new {diagnostics=new {trace=sample.Trace}}));
+            Expect(Journal.FindTrace(prefix+"_COMPLETE.log")==sample.Trace,"diagnostic receipt associated with correct run");
+            window.ShowActivity(null);
+        }
         welcome.Manual.IsChecked=true;
         options.Tray.IsChecked=false;
         options.StartupToggle.IsChecked=false;

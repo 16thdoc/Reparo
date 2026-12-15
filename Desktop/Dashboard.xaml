@@ -235,7 +235,24 @@
             Foreground="{StaticResource Soft}" Text="Tray off"/>
       </DockPanel>
     </Border>
-    <Border Grid.Row="5" Background="#4C2022" Padding="34,10">
+    <Border Grid.Row="5" Background="#4C2022" Padding="32,10">
+      <StackPanel>
+      <StackPanel x:Name="Live" Visibility="Collapsed">
+        <DockPanel Margin="0,0,0,6">
+          <Button x:Name="Steps" DockPanel.Dock="Right" Content="Activity" Padding="12,3" Margin="16,0,0,0" Background="#742D37" Foreground="#FFF0CC"/>
+          <TextBlock x:Name="Elapsed" DockPanel.Dock="Right" FontSize="14" Foreground="#EFD39B" VerticalAlignment="Center"/>
+          <TextBlock x:Name="Operation" FontSize="16" FontWeight="SemiBold" Foreground="#FFF0CC" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+        </DockPanel>
+        <ProgressBar x:Name="Meter" AutomationProperties.Name="Current update" Height="5" BorderThickness="0" Background="#81544C" Foreground="#EDC884"/>
+        <StackPanel x:Name="Ledger" Visibility="Collapsed" Margin="0,9,0,0">
+          <TextBox x:Name="Events" Background="#351A1D" Padding="8,5" BorderThickness="0" Foreground="#FFE5B8" IsReadOnly="True" VerticalScrollBarVisibility="Auto" Height="82"/>
+          <DockPanel Margin="0,4,0,0">
+            <Button DockPanel.Dock="Right" Content="Copy ID" Click="CopyTrace" Padding="9,3" Foreground="#FFF0CC" Background="#742D37"/>
+            <TextBlock x:Name="Identifier" Foreground="#EFD39B" VerticalAlignment="Center"/>
+          </DockPanel>
+        </StackPanel>
+        <Border Height="7"/>
+      </StackPanel>
       <DockPanel>
         <Button x:Name="CancelJob" DockPanel.Dock="Right" Content="Cancel Catch Up" Visibility="Collapsed" Padding="9,4"/>
         <Button x:Name="Results" DockPanel.Dock="Right" Content="View results" Margin="8,0,0,0" Padding="8,3"
@@ -243,6 +260,7 @@
         <TextBlock x:Name="Status" FontSize="13" Foreground="#FFF0CC" TextWrapping="Wrap" VerticalAlignment="Center"
                  Text="Checking for updates. No installations will start automatically."/>
       </DockPanel>
+      </StackPanel>
     </Border>
   </Grid>
 </Window>

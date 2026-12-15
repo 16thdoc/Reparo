@@ -302,7 +302,7 @@ internal static class Engine
                     report.Contains("Remote access protected",StringComparison.OrdinalIgnoreCase) ||
                     (run.Target==Scope.Selected && Regex.IsMatch(report,@"(?im)^Skipped\s*\r?\n[ \t]+(?!None\b|-{2,})\S"));
                 if (run.Reboot && !elevated) report+="\n\nSkipped automatic restart. Administrator privileges required.";
-                return (!needsReview && (!run.Reboot || elevated) && code==0 && files[0].Name.EndsWith("_COMPLETE.log",StringComparison.OrdinalIgnoreCase),report+"\n\n"+files[0].FullName);
+                return (!needsReview && (!run.Reboot || elevated) && code==0 && files[0].Name.EndsWith("_COMPLETE.log",StringComparison.OrdinalIgnoreCase),Journal.WithTrace(files[0].FullName,report)+"\n\n"+files[0].FullName);
             }
         }
         catch(Exception) { /* Never repeat a run when its result is inaccessible. */ }
