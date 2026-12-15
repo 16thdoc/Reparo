@@ -142,6 +142,34 @@ internal static class Setup
         return s;
     }
 
+    internal static int ServiceResult;
+    static int CheckService(string work)
+    {
+        string log=Path.Combine(work,"service-start.log");
+        Action<string> record=delegate(string line) {
+            File.AppendAllText(log,DateTime.UtcNow.ToString("o")+" "+line+Environment.NewLine);
+        };
+        try {
+            record("Reparo "+FileVersionInfo.GetVersionInfo(Assembly.GetExecutingAssembly().Location).FileVersion+" / "+Config.Service);
+            string path=Path.Combine(Target,"Reparo.Maintenance.exe");
+            CheckPath(path);
+            using(var key=Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\"+Config.Service))
+            using(var me=System.Security.Principal.WindowsIdentity.GetCurrent()) {
+                if(key==null || !ReparoServiceReadiness.Matches(path,me.User.Value,key.GetValue("ImagePath") as string,
+                    key.GetValue("ObjectName") as string,Config.ServiceHash,HashFile(path))) {
+                    record("Registration, installation owner or binary mismatch. No start attempted.");
+                    return 13;
+                }
+            }
+            int code=ReparoServiceReadiness.Check(Config.Service,record);
+            record("Result="+code);
+            return code;
+        } catch(Exception ex) {
+            try { record("Service check failed: "+ex.GetType().Name+" HRESULT=0x"+ex.HResult.ToString("X8")); } catch {}
+            return 1062;
+        }
+    }
+
     internal static int Run()
     {
         string prior=null,backupShim=null;
@@ -197,7 +225,9 @@ internal static class Setup
             Schedule=ReparoWeekly.Migrate();
 #endif
             File.WriteAllText(Path.Combine(work,"verified.txt"),Config.Product+Environment.NewLine+Config.Hash+Environment.NewLine+Target+Environment.NewLine+Schedule);
-            return result;
+            ServiceResult=CheckService(work);
+            // Quiet updates must not claim readiness for an unavailable service.
+            return ServiceResult==0 ? result : ServiceResult;
         }
         catch(Exception e) { Problem=e.Message; return 1603; }
         finally
@@ -293,7 +323,16 @@ internal sealed class Wizard : Form
         Result=await Task.Run(new Func<int>(Setup.Run));
         busy=false;
         cancel.Enabled=go.Enabled=true;
-        if (Result==0 || Result==3010)
+        if (Setup.ServiceResult!=0)
+        {
+            done=true;
+            heading.Text="Service unavailable";
+            description.Text="Reparo is installed. Maintenance could not start (code "+Setup.ServiceResult+"). No updates were run.\n\n"+
+                "Check service-start.log in this folder and Windows System events.\n"+Setup.Receipt;
+            go.Text="Finish";
+            cancel.Visible=false;
+        }
+        else if (Result==0 || Result==3010)
         {
             done=true;
             heading.Text="Reparo is installed";

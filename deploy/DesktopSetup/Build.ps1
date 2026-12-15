@@ -83,7 +83,7 @@ $componentList=foreach($f in $files) {
     if ($f.Name -eq 'Reparo.Maintenance.exe') {
         $entry='<Component Guid="*" Id="CMaintenance" Bitness="always64"><File Id="Maintenance" KeyPath="yes" Source="{0}"/>' +
             '<ServiceInstall Id="MaintenanceService" Name="{1}" DisplayName="{2} Maintenance" Description="Performs approved Reparo actions for the installing Windows account." Type="ownProcess" Start="auto" ErrorControl="normal" Account="LocalSystem" Arguments="--service [UserSID]"/>' +
-            '<ServiceControl Id="MaintenanceControl" Name="{1}" Start="install" Stop="both" Remove="uninstall" Wait="yes"/></Component>'
+            '<ServiceControl Id="MaintenanceControl" Name="{1}" Stop="both" Remove="uninstall" Wait="yes"/></Component>'
         $entry -f [Security.SecurityElement]::Escape($broker),$service,$displayName
         continue
     }
@@ -105,12 +105,13 @@ $msi=Join-Path $work ($stem+'.msi')
 if ($LASTEXITCODE) { throw 'MSI compilation or validation failed.' }
 $hash=(Get-FileHash -LiteralPath $msi).Hash
 $config=Join-Path $work 'Config.cs'
-[IO.File]::WriteAllText($config,("internal static class Config { public const string Product = ""$product"", Name = ""$name"", Command = ""$cli"", Hash = ""$hash""; }"),$utf8)
+$serviceHash=(Get-FileHash -LiteralPath $broker).Hash
+[IO.File]::WriteAllText($config,("internal static class Config { public const string Product = ""$product"", Name = ""$name"", Command = ""$cli"", Service = ""$service"", ServiceHash = ""$serviceHash"", Hash = ""$hash""; }"),$utf8)
 $exe=Join-Path $work ($stem+'.exe')
 $csc=Join-Path ([Environment]::GetFolderPath('Windows')) 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $options=@('/nologo','/target:winexe','/platform:x64','/optimize+','/warnaserror+',"/win32icon:$icon","/win32manifest:$PSScriptRoot\setup.manifest","/out:$exe",
     '/reference:System.Windows.Forms.dll','/reference:System.Drawing.dll','/reference:System.Management.dll','/codepage:65001',
-    "/resource:$msi,Reparo.msi","/resource:$png,Logo.png",'/reference:Microsoft.CSharp.dll',$config,"$PSScriptRoot\Weekly.cs","$PSScriptRoot\Setup.cs")
+    "/resource:$msi,Reparo.msi","/resource:$png,Logo.png",'/reference:Microsoft.CSharp.dll',$config,'/reference:System.ServiceProcess.dll',"$PSScriptRoot\Readiness.cs","$PSScriptRoot\Weekly.cs","$PSScriptRoot\Setup.cs")
 if ($Validation) { $options+='/define:VALIDATION' }
 & $csc @options
 if($LASTEXITCODE){ throw 'Setup compilation failed.' }

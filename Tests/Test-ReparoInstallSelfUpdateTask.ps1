@@ -56,6 +56,7 @@ if (-not $selfUpdateFunction) {
 
 if ($PSVersionTable.PSEdition -eq 'Desktop') {
     & (Join-Path $PSScriptRoot 'Test-ReparoWeeklyPlan.ps1')
+    & (Join-Path $PSScriptRoot 'Test-ReparoServiceStart.ps1')
 }
 Invoke-Expression $selfUpdateFunction.Extent.Text
 $script:ReparoIsWindows = $true

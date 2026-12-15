@@ -350,6 +350,21 @@ a self-contained .NET desktop app and installs its embedded MSI. A recognized
 unmanaged Preview 2 is backed up before migration. Unknown contents block
 migration. A managed preview can upgrade in place. Open a new terminal for
 the separate reparo2 command, or launch Reparo Desktop from Start.
+### Service startup
+
+Use the EXE for setup. An MSI transaction registers the automatic service.
+After commit the EXE verifies its path, image hash, account and owner, then
+requests one start and checks for a running service. The raw MSI does not
+perform that immediate start. This avoids rolling the desktop back when
+Windows times out waiting for the service during installation. A failed
+start leaves the desktop installed. Setup shows a warning and returns a
+nonzero result even in quiet mode. Check `service-start.log` alongside
+`install.log` in the setup receipt folder, then review System and Application
+events for Reparo. Resolve the cause before choosing Repair. The installer
+never changes machine-wide service timeouts or reboots the PC.
+
+### Weekly schedule
+
 The EXE migrates a recognized weekly `-New` job to Friday at 11 AM local
 time. Its historical `Reparo-SelfUpdate-Tuesday-1000` name stays intact
 for older clients. Setup checks the action and SYSTEM identity first, keeps

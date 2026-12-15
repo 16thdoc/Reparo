@@ -58,6 +58,12 @@ internal sealed class Maintenance : ServiceBase
     static readonly SecurityIdentifier Network=new SecurityIdentifier(WellKnownSidType.NetworkSid,null);
     static readonly Encoding Utf8=new UTF8Encoding(false,true);
     SecurityIdentifier owner;
+    string installingOwner;
+    static bool ValidLocation()
+    {
+        return String.Equals(typeof(Maintenance).Assembly.Location,Program,StringComparison.OrdinalIgnoreCase) &&
+               (File.GetAttributes(Root)&FileAttributes.ReparsePoint)==0;
+    }
     volatile bool stopping;
     readonly object gate=new object();
     NamedPipeServerStream listener;
@@ -138,9 +144,22 @@ internal sealed class Maintenance : ServiceBase
     }
     protected override void OnStart(string[] args)
     {
-        if (owner==SystemSid || !owner.IsAccountSid() || !WindowsIdentity.GetCurrent().IsSystem) throw new UnauthorizedAccessException();
-        listener=Listen(Endpoint,owner);
-        Task.Run((Action)Accept);
+        // Tell SCM the service has connected before loading identity and pipe dependencies.
+        RequestAdditionalTime(60000);
+        string step="location";
+        try {
+            if (!ValidLocation() || Environment.UserInteractive) throw new UnauthorizedAccessException();
+            step="identity";
+            owner=new SecurityIdentifier(installingOwner);
+            if (owner==SystemSid || !owner.IsAccountSid() || !WindowsIdentity.GetCurrent().IsSystem) throw new UnauthorizedAccessException();
+            step="listener";
+            listener=Listen(Endpoint,owner);
+            Task.Run((Action)Accept);
+        } catch(Exception ex) {
+            ExitCode=1064;
+            try { EventLog.WriteEntry("Reparo startup failed at "+step+": "+ex.GetType().Name+" 0x"+ex.HResult.ToString("X8"),EventLogEntryType.Error); } catch { }
+            throw;
+        }
     }
     protected override void OnStop()
     {
@@ -339,15 +358,14 @@ internal sealed class Maintenance : ServiceBase
     {
         try
         {
-            if(args.Length>1 && args[0]=="--validate") return MaintenancePlan.Valid(String.Join(" ",args.Skip(1)))?0:2;
-            if(!String.Equals(typeof(Maintenance).Assembly.Location,Program,StringComparison.OrdinalIgnoreCase) ||
-                (File.GetAttributes(Root)&FileAttributes.ReparsePoint)!=0) return 3;
-            if(args.Length==2 && args[0]=="--service" && !Environment.UserInteractive)
+            if(args.Length==2 && args[0]=="--service")
             {
-                using(var service=new Maintenance {ServiceName=NameId,owner=new SecurityIdentifier(args[1])})
+                using(var service=new Maintenance {ServiceName=NameId,installingOwner=args[1]})
                     ServiceBase.Run(service);
                 return 0;
             }
+            if(args.Length>1 && args[0]=="--validate") return MaintenancePlan.Valid(String.Join(" ",args.Skip(1)))?0:2;
+            if(!ValidLocation()) return 3;
             if(args.Length==2 && args[0]=="--job") return Worker(args[1]);
             if(args.Length==1 && args[0]=="--ping") return Client("PING");
             string request=String.Join(" ",args.Skip(1));
