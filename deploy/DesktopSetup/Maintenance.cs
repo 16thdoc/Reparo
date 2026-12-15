@@ -16,7 +16,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Win32.SafeHandles;
 
-[assembly: System.Reflection.AssemblyFileVersion("2.0.0.13")]
+[assembly: System.Reflection.AssemblyFileVersion("2.0.0.14")]
 
 internal static class MaintenancePlan
 {
@@ -24,7 +24,7 @@ internal static class MaintenancePlan
     // installer arguments, command fragments, extra flags or implicit defaults.
     private const string App = @"(?:winget|msstore):[A-Za-z0-9][A-Za-z0-9._+-]{0,159}";
     private static readonly Regex Allowed = new Regex(
-        @"\A(?:-Version|-Update|-WindowsUpdate|-Force(?: -AllowReboot)?|-ThirdParty(?: -Force)?"+
+        @"\A(?:-Version|-Update|-WindowsUpdate(?: -Force)?|-Force(?: -AllowReboot)?|-ThirdParty(?: -Force)?"+
         @"|-DesktopUpdate [0-9A-F]{64} [a-f0-9]{32}"+
         @"|-App "+App+@"(?:,"+App+@"){0,99}(?: -Force)?"+
         @"|-CatchUp(?: -Force)?(?: -AllowReboot -MaxReboots (?:[1-9]|10))?|-CancelCatchUp"+

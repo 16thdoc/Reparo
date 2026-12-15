@@ -14,8 +14,8 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Reparo Desktop Setup")]
 [assembly: AssemblyProduct("Reparo Desktop")]
-[assembly: AssemblyFileVersion("2.0.0.13")]
-[assembly: AssemblyInformationalVersion("2.0.0-preview.13")]
+[assembly: AssemblyFileVersion("2.0.0.14")]
+[assembly: AssemblyInformationalVersion("2.0.0.14")]
 
 internal static class Setup
 {
@@ -113,7 +113,7 @@ internal static class Setup
         bool managed=owner!=null && MsiQueryProductState(owner)==5;
         if (managed || Repair)
         {
-            if (File.Exists(OldShim)) throw new IOException("An extra preview command exists. Resolve the conflicting installation first.");
+            if (File.Exists(OldShim)) throw new IOException("An extra Reparo command exists. Resolve the conflicting installation first.");
             return false;
         }
         if (!Directory.Exists(Target) && !File.Exists(OldShim) && !File.Exists(Target)) return false;
@@ -131,7 +131,7 @@ internal static class Setup
     }
     private static Exception Unknown()
     {
-        return new IOException("An unrecognized preview or modified file is present. Setup left it in place. Review the existing files before installing.");
+        return new IOException("An unrecognized installation or modified file is present. Setup left it in place. Review the existing files before installing.");
     }
     private static Stream Package()
     {
@@ -261,11 +261,11 @@ internal sealed class Wizard : Form
         heading.ForeColor=Color.FromArgb(106,28,39);
         heading.Text="Reparo Desktop";
         Controls.Add(heading);
-        Controls.Add(new Label {Text="2.0.0 Preview 6   ·   Windows x64",Bounds=new Rectangle(145,76,440,24)});
+        Controls.Add(new Label {Text="2.0.0.14   ·   Windows x64",Bounds=new Rectangle(145,76,440,24)});
         Controls.Add(new Panel {BackColor=Color.FromArgb(190,150,85),Bounds=new Rectangle(26,120,560,1)});
         description.SetBounds(30,137,553,143);
         description.Text="Includes the desktop app, Start menu shortcut, reparo2 command and .NET runtime. Use reparo -n for development builds. Other reparo commands and the Tuesday schedule stay on stable.\n\n"+
-            (Directory.Exists(Setup.Target) ? "Let any update finish, close the window and choose “Exit until next sign-in” from the tray menu. Setup backs up a recognized Preview 2 installation." :
+            (Directory.Exists(Setup.Target) ? "Let any update finish, close the window and choose “Exit until next sign-in” from the tray menu. Setup backs up a recognized legacy installation." :
              "The tray and both notification settings start off. You can enable the tray later with reparo2 -Tray Enable.");
         Controls.Add(description);
         go.Text=Setup.Repair ? "Repair" : "Install";
@@ -293,7 +293,7 @@ internal sealed class Wizard : Form
         {
             done=true;
             heading.Text="Reparo is installed";
-            description.Text="Open Reparo Desktop Preview from Start or use reparo2 -Gui in a new terminal.\n\nUse reparo2 -Tray Enable to start the seal now and at sign-in. Existing tray settings are preserved."+
+            description.Text="Open Reparo Desktop from Start or use reparo2 -Gui in a new terminal.\n\nUse reparo2 -Tray Enable to start the seal now and at sign-in. Existing tray settings are preserved."+
                 (Result==3010 ? "\nA restart is pending. Setup will not restart Windows." : "");
             cancel.Visible=false;
             go.Text="Finish";

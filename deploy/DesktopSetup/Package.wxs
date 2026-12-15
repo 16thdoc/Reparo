@@ -1,6 +1,6 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <!-- The separate preview product line never owns the 1.x maintenance job or runtime. -->
-  <Package Name="$(Name)" Manufacturer="Reparo" Language="1033"
+  <Package Name="$(DisplayName)" Manufacturer="Reparo" Language="1033"
            Version="$(Version)" UpgradeCode="$(Upgrade)" ProductCode="$(Product)"
            InstallerVersion="500" Scope="perMachine" Compressed="yes">
     <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is installed."
@@ -27,14 +27,14 @@
         <Component Id="Registration" Guid="*" Bitness="always64">
           <RegistryValue Root="HKLM" Key="Software\Reparo\$(Name)" Name="Product"
                          Value="[ProductCode]" Type="string" KeyPath="yes"/>
-          <Shortcut Id="Launch" Name="$(Name)" Directory="ProgramMenuFolder"
+          <Shortcut Id="Launch" Name="$(DisplayName)" Directory="ProgramMenuFolder"
                     Target="[#App]" WorkingDirectory="INSTALLDIR" Icon="Reparo.ico"
                     Description="Review available updates and pending restart status"/>
         </Component>
       </Directory>
     </StandardDirectory>
     <StandardDirectory Id="ProgramMenuFolder"/>
-    <Feature Id="Desktop" Title="$(Name)" Level="1">
+    <Feature Id="Desktop" Title="$(DisplayName)" Level="1">
       <ComponentRef Id="Command"/>
       <ComponentRef Id="Router"/>
       <ComponentRef Id="Registration"/>

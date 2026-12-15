@@ -17,6 +17,10 @@ internal record DesktopOffer(string State,string Installed,string Available,stri
     internal static readonly string Version=typeof(DesktopOffer).Assembly
         .GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.Split('+')[0];
 
+    // The existing updater signs off on the original version grammar. Keep
+    // the wire identity intact and present the file version to people.
+    internal static string DisplayVersion(string value)=>value.Replace("-preview.", ".", StringComparison.Ordinal);
+
     internal static DesktopOffer Parse(string text,string expected)
     {
         using var doc=JsonDocument.Parse(text);
@@ -115,7 +119,7 @@ internal static class SelfUpdate
 
     internal static async Task<bool> Apply(DesktopOffer offer,Func<bool> approveOnce)
     {
-        if (!offer.CanInstall) throw new InvalidOperationException("No newer desktop preview is available.");
+        if (!offer.CanInstall) throw new InvalidOperationException("No newer desktop build is available.");
         var ticket=Guid.NewGuid().ToString("N");
         using var release=new EventWaitHandle(false,EventResetMode.AutoReset,
             @"Local\ReparoDesktopRelease-"+ticket,out bool created);

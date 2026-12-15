@@ -1,4 +1,4 @@
-# Reparo Desktop 2.0.0-preview.13
+# Reparo Desktop 2.0.0.14
 
 The activity strip follows a live process and its creation timestamp. Click the
 progress bar or Activity for recent steps and a diagnostic ID. The bar counts
@@ -7,16 +7,15 @@ percentage. History can retry failed apps only by matching the source and
 package ID and both versions against eligible offers. Retry asks again without force or reboot.
 Recheck after interruption. Reparo never replays a saved command line.
 
-Local engine debug logging is on by default in the installed preview.
+Local engine debug logging is on by default in Reparo Desktop.
 Set REPARO_LOCAL_DEBUG_DISABLE=1 to opt out. Sharing diagnostics remains a
 separate choice. The private registry receives bounded diagnostic fields,
 never the activity file, raw debug transcript or installer output.
 
 
-The Windows preview pairs an opt-in WPF application with its own copy of the
-CLI engine. The existing **reparo** command and its release channel keep their
-original paths. The desktop package has its own build number. The CLI still
-prints the 1.4.4.15 base version alongside the preview number.
+Reparo Desktop for Windows pairs an opt-in WPF application with its own copy of the
+CLI engine. Use `reparo2 -Version` to see the desktop build followed by its
+1.4.4.15 engine base. Scheduled Tuesday updates still read the stable release.
 
 ## Use the pilot
 
@@ -55,8 +54,8 @@ Reparo. Disable system tray persists until you turn it back on. Neither exit
 stops a scheduled job or cancels maintenance.
 
 Interactive updates ask for confirmation. Force starts on in the dashboard
-and can discard unsaved work. Windows only always uses the normal Windows
-lane. Settings → Updates has separate restart toggles for Catch Up and
+and can discard unsaved work. Windows only follows Force and never requests
+an automatic restart. Settings → Updates has separate restart toggles for Catch Up and
 Force All. Both start off, even on upgrades from the shared switch. Catch Up
 uses its own restart limit in the dashboard and tray. Ordinary updates,
 selected apps and the schedule never inherit either toggle. The regular Update and Force update tray actions keep
@@ -80,8 +79,8 @@ terminating a verified matching desktop process. No timer option is enabled.
 
 ### Maintenance service
 
-Preview 8 installs **Reparo Desktop Preview Maintenance** with the machine
-MSI. Approve setup once as the Windows administrator who will use the preview.
+Setup installs **Reparo Desktop Maintenance** with the machine
+MSI. Approve setup once as the Windows administrator who will use Reparo.
 The desktop and tray stay at standard permissions. The service starts with
 Windows even when the tray is hidden. Windows UAC policy stays unchanged.
 
@@ -111,7 +110,7 @@ service, WinGet catalog or corresponding Parsec Windows installer.
 manual development feed used by `reparo -n`. A check needs no elevation and
 changes nothing. The installed version stays put if the feed is older.
 **Install and reopen** appears only for a verified newer version. This is
-independent of application updates, scheduled preview checks and Tuesday's
+independent of application updates, scheduled desktop checks and Tuesday's
 stable channel. The Windows CLI engine and Linux release keep their own version.
 
 The service accepts an offer digest and a one-time ticket. It accepts no
@@ -125,9 +124,9 @@ attempt. If setup fails, only a verified original or approved installation
 can reopen automatically. Use the retained installer for local repair if
 verification fails.
 
-Preview 13 pairs a magnifying glass with
-[“There is nothing like looking, if you want to find something”](https://www.somersetcentral.org/ourpages/auto/2013/1/31/74549160/TheHobbit-J_R_R_%20TolkienEBook.pdf#page=44)
-from J. R. R. Tolkien’s *The Hobbit*, chapter 4.
+Build 14 pairs a forked signpost with Frodo’s “Short cuts make long delays,
+but inns make longer ones.” J. R. R. Tolkien, *The Fellowship of the Ring*,
+Book I, chapter 4, “A Short Cut to Mushrooms”.
 
 The Windows client compiles the user launcher outside the packaged .NET
 runtime directory. A running Parsec client can have two processes. The
@@ -151,7 +150,7 @@ virtual display and USB devices, and a verified machine installation are
 required. Package locks and pins still apply. The reviewed transition covers
 the 150-103a client with the 104a loader and service to 150-105c. Unrecognized
 builds and ambiguous rows are skipped. This path is specific to the Windows
-desktop preview. The standalone script and native Linux runner have no
+desktop app. The standalone script and native Linux runner have no
 equivalent Windows service, client or virtual driver installation.
 
 Reparo checks the installer hash and signature, locks the settings against
@@ -225,7 +224,7 @@ distinct. Right-click an app to skip the next matching run, ignore the
 offered version, turn off automatic updates or restore them. One skipped run
 includes all its Catch Up passes. Settings can restore rules for apps that
 are no longer listed. Rules follow the exact WinGet or Store source and ID
-for this user across preview bulk actions. Explicit CLI selection, unrelated
+for this user across desktop bulk actions. Explicit CLI selection, unrelated
 package managers, the stable CLI and vendor self-updaters are separate.
 Machine version locks and publisher protections still apply.
 
@@ -277,16 +276,46 @@ may finish outside the window. Reparo checks the deadline again before
 requesting a restart. The schedule operates independently of the system tray.
 Turn off scheduling in Settings to remove the task.
 
-## Development builds
+## Manual updates
 
-Use `reparo -n` in a fresh elevated Windows terminal to explicitly install or
-update the development desktop. The installer puts a small command router in
-the protected desktop bin directory at the front of machine PATH. It handles
-only `-n`, forwarding all other commands to the existing stable CLI. The
-scheduled Tuesday task still runs that stable script directly with `-New`.
-`reparo2` remains the desktop CLI. A separate scheduled preview check can
-recognize the verified manual build without downgrading or following edge.
-Uninstalling the MSI removes the router and its PATH entry.
+Run `reparo -N` by itself from a fresh elevated Windows terminal to install
+or update Reparo Desktop. On a 1.x installation without the short switch,
+run `reparo -Latest` once to get the Windows bridge first. The updater
+checks the manual GitHub pointer against file.thetechnologist.io and
+verifies the installer and installed files. Earlier updaters require the
+original `-preview.` version and filename format. The legacy URL serves
+the same EXE as the numbered installer. The internal installation path
+and IDs remain compatible with earlier versions.
+
+Setup places a command router at the front of machine PATH. In a fresh
+terminal `reparo -Force` and `reparo -WindowsUpdate -Force` use this build.
+The short forms accept `-Preview` for a dry run. Only full Force also
+accepts `-AllowReboot`. Use `reparo2` for other desktop options.
+Regular `reparo -Update`, `-New` and scheduled tasks stay on the stable
+CLI. The scheduled desktop check will not downgrade a verified manual build.
+Uninstalling the MSI removes its router and PATH entry.
+
+## Force on WSUS clients
+
+Run `reparo -WindowsUpdate -Force` for Windows patches alone. In the
+dashboard turn Force on and choose **Windows only**, or choose **Force
+Windows only** in the tray. For a normal pass use `reparo2 -WindowsUpdate`
+or turn Force off. A full `reparo -Force` also updates apps and developer
+tools and can close applications. A forced Catch Up repeats the override
+for each Windows pass.
+
+When WSUS settings indicate a managed update source, Force requests
+public Windows Update from the first scan, regardless of server health.
+It uses PSWindowsUpdate’s `-WindowsUpdate` for that scan and for each
+exact update ID downloaded and installed. The direct scan selects
+[assigned, non-optional software](https://learn.microsoft.com/en-us/windows/win32/api/wuapi/nf-wuapi-iupdatesearcher-search).
+Reparo does not probe WSUS, edit policy, restart services, or retry the
+failed scan on a different source. Windows still enforces
+[source policies](https://learn.microsoft.com/en-us/windows/deployment/update/wufb-wsus)
+and [Internet restrictions](https://learn.microsoft.com/en-us/windows/deployment/update/waas-wu-settings).
+Check the Windows Update notes in results for an override or a blocked
+request. Other runs use the configured source. Native Linux has no WSUS
+client and retains its existing package sources.
 
 Settings → Updates has separate restart controls. Settings → Schedule offers
 30, 60, 90, 120 (default), 180, 240 or 360 minutes. The display shows the local
@@ -295,17 +324,17 @@ and an automatic restart cannot start late.
 
 ## Installer and rollback
 
-Run Reparo-2.0.0-preview.13-Setup-x64.exe on Windows x64. Close the preview and
+Run Reparo-2.0.0.14-Setup-x64.exe on Windows x64. Close the app and
 exit the seal first. The unsigned EXE requires administrator approval, carries
 a self-contained .NET desktop app and installs its embedded MSI. A recognized
 unmanaged Preview 2 is backed up before migration. Unknown contents block
 migration. A managed preview can upgrade in place. Open a new terminal for
-the separate reparo2 command, or launch Reparo Desktop Preview from Start.
+the separate reparo2 command, or launch Reparo Desktop from Start.
 The stable reparo command and its Tuesday self-update remain separate.
 
 Before uninstalling, turn off scheduled maintenance, cancel any Catch Up job,
 disable Start with Windows and the tray for each enrolled account, wait for
-workers and exit the preview. Remove Reparo Desktop Preview from Installed
+workers and exit the app. Remove Reparo Desktop from Installed
 Apps. Personal settings, logs and migration backups are retained. To return
 to an earlier managed preview, uninstall first and use its original installer.
 
@@ -331,12 +360,12 @@ path. The standalone native Linux client, its reporting and cron stay on their
 existing release. The production manifest stays unchanged. The candidate
 manifest pins the CLI source separately.
 
-## Package the preview
+## Package Reparo Desktop
 
 Use the WiX 5.0.2 CLI and an empty output path. Build.ps1 publishes a
 self-contained win-x64 application, packages the MSI and embeds it in the EXE.
-Use --verify to check the embedded payload without installing. The preview
-uses internal MSI version 1.99.13 so a future stable 2.0 upgrade remains possible.
+Use --verify to check the embedded payload without installing. This build
+uses internal MSI version 1.99.14 so a future stable 2.0 upgrade remains possible.
 
 ~~~powershell
 .\deploy\DesktopSetup\Build.ps1 -Output C:\Build\Reparo4 -Wix C:\Tools\wix.exe

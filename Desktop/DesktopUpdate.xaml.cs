@@ -16,7 +16,7 @@ public partial class DesktopUpdate : Window
         InitializeComponent();
         Resources.MergedDictionaries.Add(dashboard.Resources);
         TitleBar.StyleWindow(this);
-        Current.Text=DesktopOffer.Version;
+        Current.Text=DesktopOffer.DisplayVersion(DesktopOffer.Version);
         Closing+=(_,e)=>e.Cancel=installing;
         Install.Click+=async (_,_)=>await Apply();
     }
@@ -24,12 +24,12 @@ public partial class DesktopUpdate : Window
     internal void Display(DesktopOffer value)
     {
         offer=value;
-        Offered.Text=value.Available;
+        Offered.Text=DesktopOffer.DisplayVersion(value.Available);
         Install.Visibility=value.CanInstall?Visibility.Visible:Visibility.Collapsed;
         Details.Text=value.State switch {
             "Available"=>"Reparo will verify the installer and reopen this dashboard. Tray settings and schedules stay the same. Windows won’t restart.",
-            "Ahead"=>"You’re running a newer preview. Reparo will keep this version. Your scheduled updates stay the same.",
-            _=>"You’re up to date on this channel. Scheduled preview and Tuesday updates are managed separately."
+            "Ahead"=>"You’re running a newer build. Reparo will keep this version. Your scheduled updates stay the same.",
+            _=>"You’re up to date on this channel. Scheduled desktop and Tuesday updates are managed separately."
         };
     }
 
