@@ -8,9 +8,9 @@ $linuxInstaller = Get-Content -LiteralPath (Join-Path $repoRoot 'deploy\install-
 foreach ($required in @(
     'function Install-ReparoSelfUpdateTask',
     "`$taskName = 'Reparo-SelfUpdate-Tuesday-1000'",
-    "New-ScheduledTaskTrigger -Weekly -DaysOfWeek Tuesday -At '10:00AM'",
+    "New-ScheduledTaskTrigger -Weekly -DaysOfWeek Friday -At '11:00AM'",
     'schtasks.exe fallback',
-    '/SC WEEKLY /D TUE /ST 10:00 /RU SYSTEM /RL HIGHEST /F',
+    '/SC WEEKLY /D FRI /ST 11:00 /RU SYSTEM /RL HIGHEST /F',
     "& `$scriptPathLiteral -New",
     'if ($script:ReparoIsWindows -and $Install -and -not $Preview -and $isDefaultInstallRoot) {'
 )) {
@@ -21,10 +21,10 @@ foreach ($required in @(
 
 foreach ($required in @(
     "self_update_marker='# Reparo self-update task'",
-    '0 10 * * 2 $(quote_shell "$shim_path") --new $self_update_marker',
+    '0 11 * * 5 $(quote_shell "$shim_path") --new $self_update_marker',
     'read_crontab_state() {',
     'self_update_existing=$(read_crontab_state) || exit 1',
-    'Created/updated weekly self-update cron task: Tuesday 10:00 AM (reparo --new).'
+    'Created/updated weekly self-update cron task: Friday 11:00 AM (reparo --new).'
 )) {
     if (-not $linuxInstaller.Contains($required)) {
         throw "Linux install self-update schedule contract is absent: $required"
@@ -54,6 +54,10 @@ if (-not $selfUpdateFunction) {
     throw 'Could not extract Install-ReparoSelfUpdateTask for fallback testing.'
 }
 
+if ($PSVersionTable.PSEdition -eq 'Desktop') {
+    & (Join-Path $PSScriptRoot 'Test-ReparoWeeklyPlan.ps1')
+    & (Join-Path $PSScriptRoot 'Test-ReparoServiceStart.ps1')
+}
 Invoke-Expression $selfUpdateFunction.Extent.Text
 $script:ReparoIsWindows = $true
 $script:fallbackPreviewMessages = New-Object System.Collections.Generic.List[string]

@@ -318,13 +318,14 @@ if ($PSBoundParameters.ContainsKey('ReportDiagnostics') -and (-not $ReportDiagno
 }
 $script:ReparoUserRun = $false
 $script:ReparoDesktopSkipped = @()
+$script:ReparoLockedSelections = @()
 $script:ReparoConsumedRules = @()
 $script:ReparoDesktopSources = @()
 if ($script:ReparoDesktopPreview) {
     if ($Install -or $New -or $Latest -or $Ninja -or $Task -or $Time -or $Headless) {
         throw 'Use the stable reparo command for installation, self-update and scheduled jobs.'
     }
-    if ($Version) { Write-Host 'Reparo Desktop 2.0.0.14  |  CLI engine base follows'; Write-Host '  <--+-->  "Short cuts make long delays, but inns make longer ones."  - Frodo, J. R. R. Tolkien, The Fellowship of the Ring, I.4' }
+    if ($Version) { Write-Host 'Reparo Desktop 2.0.0.15  |  CLI engine base follows'; Write-Host '  /\__..--~~  "The Road goes ever on and on"  - Bilbo, J. R. R. Tolkien, The Fellowship of the Ring, I.1' }
 }
 
 if ($PSBoundParameters.ContainsKey('DesktopOwner')) {
@@ -2229,6 +2230,7 @@ function Install-ReparoSelfUpdateTask {
 
     if (-not $script:ReparoIsWindows) { return }
 
+    # Stable clients use this historical ID to find the weekly task. Never create a second one.
     $taskName = 'Reparo-SelfUpdate-Tuesday-1000'
     $installedScriptPath = Join-Path $TargetRoot 'Reparo.ps1'
     $scheduledTaskCommandNames = @('New-ScheduledTaskAction', 'New-ScheduledTaskTrigger', 'New-ScheduledTaskPrincipal', 'New-ScheduledTaskSettingsSet', 'Register-ScheduledTask')
@@ -2246,7 +2248,7 @@ function Install-ReparoSelfUpdateTask {
 
     if ($WhatIfOnly) {
         $backend = if ($useScheduledTaskCmdlets) { 'ScheduledTasks cmdlets' } else { 'schtasks.exe fallback' }
-        Write-Info "Would create/update self-update task '$taskName' for every Tuesday at 10:00 AM using ${backend}: Reparo -New"
+        Write-Info "Would create/update self-update task '$taskName' for every Friday at 11:00 AM using ${backend}: Reparo -New"
         return
     }
 
@@ -2258,15 +2260,15 @@ function Install-ReparoSelfUpdateTask {
         $workerScript = "`$ErrorActionPreference = 'Continue'; & $scriptPathLiteral -New; if (`$null -ne `$LASTEXITCODE) { exit [int]`$LASTEXITCODE }"
         $encodedWorker = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($workerScript))
         $action = New-ScheduledTaskAction -Execute $powershellPath -Argument ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {0}' -f $encodedWorker)
-        $trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Tuesday -At '10:00AM'
+        $trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Friday -At '11:00AM'
         $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
         $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew
-        Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description 'Updates Reparo from its reviewed pinned release every Tuesday at 10:00 AM.' -Force -ErrorAction Stop | Out-Null
+        Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description 'Updates Reparo from its reviewed pinned release every Friday at 11:00 AM.' -Force -ErrorAction Stop | Out-Null
         $backend = 'ScheduledTasks cmdlets'
     }
     else {
         $taskCommand = '"{0}" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{1}" -New' -f $powershellPath, $installedScriptPath
-        $schtasksOutput = @(& $schtasksPath /Create /TN $taskName /TR $taskCommand /SC WEEKLY /D TUE /ST 10:00 /RU SYSTEM /RL HIGHEST /F 2>&1)
+        $schtasksOutput = @(& $schtasksPath /Create /TN $taskName /TR $taskCommand /SC WEEKLY /D FRI /ST 11:00 /RU SYSTEM /RL HIGHEST /F 2>&1)
         $schtasksExitCode = $LASTEXITCODE
         if ($schtasksExitCode -ne 0) {
             throw "Unable to create Reparo self-update task with schtasks.exe (exit $schtasksExitCode): $($schtasksOutput -join ' ')"
@@ -2274,9 +2276,9 @@ function Install-ReparoSelfUpdateTask {
         $backend = 'schtasks.exe fallback'
     }
 
-    Write-Done "Created/updated self-update task '$taskName' (Tuesday 10:00 AM) using $backend."
+    Write-Done "Created/updated self-update task '$taskName' (Friday 11:00 AM) using $backend."
     Write-Info 'It runs as SYSTEM with highest privileges: Reparo -New'
-    Write-ReparoLog ("[TASK] Task={0}; Frequency=Weekly; Day=Tuesday; Time=10:00; Arguments=-New; Backend={1}" -f $taskName, $backend)
+    Write-ReparoLog ("[TASK] Task={0}; Frequency=Weekly; Day=Friday; Time=11:00; Arguments=-New; Backend={1}" -f $taskName, $backend)
 }
 
 function Copy-ReparoFileWithRetry {
@@ -2873,6 +2875,7 @@ function Get-ReparoDiagnosticSnapshot {
         if ($status -cnotin @('failed','blocked','pending','skipped','warning','unknown')) { continue }
         $manager = 'other'
         if ([string]$item.backend -match '^winget/msstore') { $manager = 'msstore' }
+        elseif ([string]$item.backend -eq 'PSWindowsUpdate') { $manager = 'windowsupdate' }
         elseif ([string]$item.backend -match '^(winget|msstore|choco|scoop|npm|pnpm|yarn|dotnet|pipx?|cargo|rust|gem|composer|conda|apt|dnf|pacman|zypper|flatpak|snap|fwupd|powershell|windowsfeatureupdate|windowsupdate|wsl|steam|opencode)') {
             $manager = $Matches[1].ToLowerInvariant()
         }
@@ -2880,14 +2883,21 @@ function Get-ReparoDiagnosticSnapshot {
         if ($phase -cnotin @('package','command','discovery','worker','reporting')) { $phase = 'other' }
         $code = $null
         if ($null -ne $item.code.unsigned) { $code = [long]$item.code.unsigned -band 4294967295L }
-        $reason = switch -Regex ([string]$item.reason) {
-            'timed? ?out|deadline' {'timeout'; break}
-            'denied|privilege|sudo|elevat|permission' {'permission'; break}
-            'in use|running|busy|process lock' {'busy'; break}
-            'excluded|locked|protected|not selected|ignore|opt.out' {'excluded'; break}
+        # Keep the diagnostic vocabulary stable. Extract only a labeled HRESULT
+        # from legacy messages, never app names, paths or arbitrary hex strings.
+        if ($null -eq $code -and [string]$item.reason -match '\b(?:HRESULT|exit code|error code)\s*[:=]?\s*0x([0-9a-f]{8})\b') {
+            $code = [Convert]::ToInt64($Matches[1],16)
+        }
+        $hex = if ($null -ne $code) { '{0:X8}' -f $code } else { '' }
+        $reason = switch -Regex ("$hex " + [string]$item.reason) {
+            '^(80072EE2|8024401C) |timed? ?out|deadline' {'timeout'; break}
+            '^(80070005|8024002E) |denied|privilege|sudo|elevat|permission|blocked by policy|policy blocks|read Windows Update policy' {'permission'; break}
+            '^(80072EE7|80072EFD|80072EFE|8024402C|80244022) |connection|DNS|network|syslog delivery' {'network'; break}
+            '^(80070020|80073D02|00000652) |in use|running|busy|process lock' {'busy'; break}
+            'excluded|\blocked\b|protected|not selected|ignore|opt.out|automatic updates disabled' {'excluded'; break}
             'missing|absent|not found|not installed' {'missing'; break}
             'reboot|restart required' {'reboot'; break}
-            'network|download|connection|DNS|syslog delivery' {'network'; break}
+            'download failed' {'network'; break}
             'cancel|declin' {'cancelled'; break}
             'verif|receipt|integrity|hash|compiler|local desktop' {'verification'; break}
             'unsupported|not applicable' {'unsupported'; break}
@@ -3990,6 +4000,7 @@ function Add-ReparoLegacyOutcome {
     # It establishes a reported command success, never an independently observed delta.
     $outcome = switch ($Bucket) { Updated { 'command-success' }; Failed { 'failed' }; Pending { 'pending' }; default { 'coverage' } }
     if ($Reason -match 'worker status:') { return }
+    elseif ($Bucket -eq 'Skipped' -and $Reason -like 'Version locked*') { $outcome = 'skipped' }
     elseif ($Bucket -eq 'Skipped' -and $Reason -match '(?i)denied|blocked|manual|in use|cannot|could not|privilege|sudo|elevat|lock|protected|unconfirmed') { $outcome = 'blocked' }
     Add-ReparoOutcome -Backend $Method -Package $Software -Identity $PackageId -Outcome $outcome -Reason $Reason
 }
@@ -7016,15 +7027,22 @@ function Select-ReparoDesktopRows {
     foreach ($row in $Rows) {
         $key = $Source + ':' + $row.Id
         $match = @($Rules | Where-Object { $_.Key -eq $key -and ($_.Mode -ne 'Version' -or $_.Version -eq $row.Version) })
-        if ($Explicit -or -not $match.Count) { $row; continue }
+        if (-not $match.Count -or ($Explicit -and $match[0].Mode -ne 'Lock')) { $row; continue }
+        if ($Explicit -and $script:ReparoTargets -and $key -notin $script:ReparoTargets) { continue }
         $why = switch ($match[0].Mode) {
             'Once'    { 'Skipped once by your Reparo preference.' }
             'Always'  { 'Automatic updates disabled for this app.' }
             'Version' { 'Ignored version ' + $row.Version + '.' }
+            'Lock' {
+                $wanted = $match[0].Version
+                if ($row.CurrentVersion -ne $wanted) { "Version locked to $wanted. Found $($row.CurrentVersion). Review the changed version before unlocking." }
+                else { "Version locked to $wanted. Unlock in Reparo Desktop to update." }
+            }
             default { throw 'Unknown exclusion. Review Reparo settings.' }
         }
         Add-ReparoSummaryRecord -Bucket Skipped -Software $row.Software -CurrentVersion $row.CurrentVersion -Version $row.Version -Method $row.Method -PackageId $row.Id -Reason $why
         if ($Source -eq 'winget') { $script:ReparoDesktopSkipped += $row.Id }
+        if ($Explicit) { $script:ReparoLockedSelections += @($key) }
         if ($match[0].Mode -eq 'Once' -and -not $Preview) { $script:ReparoConsumedRules += $key }
     }
 }
@@ -7036,7 +7054,9 @@ function Read-ReparoDesktopRules {
     try {
         $items = ConvertFrom-Json -InputObject $raw -ErrorAction Stop
         foreach ($item in $items) {
-            if ($item.Key -notmatch '^(winget|msstore):[a-z0-9][a-z0-9._+-]{0,159}$' -or $item.Mode -notin @('Once','Always','Version')) { throw 'Invalid rule.' }
+            if ($item.Key -notmatch '\A(winget|msstore|scoop):[a-z0-9][a-z0-9._+-]{0,159}\z' -or $item.Mode -notin @('Once','Always','Version','Lock') -or
+                ($item.Key -like 'scoop:*' -and $item.Mode -ne 'Lock') -or
+                ($item.Mode -eq 'Lock' -and ($item.Version -isnot [string] -or $item.Version -notmatch '\A[^\x00-\x1F]{1,100}\z'))) { throw 'Invalid rule.' }
             $item
         }
     } catch { throw 'Unreadable app exclusions. Review desktop settings before updating.' }
@@ -7083,6 +7103,7 @@ function Select-ReparoTargetUpdates {
         $pair = $target.Split(':',2)
         if ($pair[0] -ne $Source) { continue }
         $id = $pair[1]
+        if ($target -in (Get-Variable -Scope Script -Name ReparoLockedSelections -ValueOnly -ErrorAction SilentlyContinue)) { continue }
         $found = @($Rows | Where-Object { $_.Id -ieq $id -and (-not $_.Source -or $_.Source -eq $Source) })
         $reason = if ($found.Count -ne 1) { 'No unique matching update in this source. Check availability again.' }
                   elseif ($id -in $ExcludedIds) { 'Version locked.' }
@@ -7368,6 +7389,15 @@ function Get-ReparoProtectedPackageExclusion {
 function Get-ReparoLockedPackageIds {
     param([Parameter(Mandatory)][string]$Method)
 
+    # Include these IDs even if discovery omitted a row. The dedicated
+    # 7-Zip, PowerShell and Scoop paths must honor the same locks as WinGet.
+    if (Get-Variable -Name ReparoDesktopPreview -Scope Script -ValueOnly -ErrorAction SilentlyContinue) {
+        foreach ($rule in @(Read-ReparoDesktopRules)) {
+            if ($rule.Mode -eq 'Lock' -and $rule.Key.StartsWith($Method + ':', [StringComparison]::OrdinalIgnoreCase)) {
+                $rule.Key.Split(':',2)[1]
+            }
+        }
+    }
     @(Get-ReparoVersionLocks) |
         Where-Object { $_.Method -eq $Method.ToLowerInvariant() } |
         ForEach-Object { $_.Id } |
@@ -9107,6 +9137,20 @@ function Write-ReparoWUObject {
         Write-ReparoWUStatus ("[WU-{0}] {1} | KB={2} | backendSize(metadata)={3} | result={4} | HRESULT={5}" -f $Phase, $title, $Record.KB, $Record.Size, $Record.Result, $Record.HResult)
     }
 }
+function Write-ReparoWUFailure {
+    param($Failure, [string]$Stage)
+    $code = '-'
+    $errorObject = $Failure.Exception
+    while ($errorObject) {
+        if ($errorObject -is [Runtime.InteropServices.COMException]) {
+            $code = $errorObject.HResult.ToString('X8')
+            break
+        }
+        if ($errorObject.Message -match '(?i)\b0x([89A-F][0-9A-F]{7})\b') { $code = $matches[1].ToUpperInvariant(); break }
+        $errorObject = $errorObject.InnerException
+    }
+    Write-ReparoWUStatus "REPARO-WU-ISSUE $Stage $code"
+}
 function Write-ReparoWUReceipt {
     param([string]$Title, [string]$Outcome, [string]$Reason)
     $receipt = @{ Software = $Title; Outcome = $Outcome; Reason = $Reason; UpdateId = $id; NativeCode = $nativeCode } | ConvertTo-Json -Compress
@@ -9167,6 +9211,7 @@ try {
     })
 }
 catch {
+    Write-ReparoWUFailure $_ scan
     if ($sourceArgs.WindowsUpdate) {
         Write-ReparoWUStatus 'REPARO-WU-SOURCE Public Windows Update scan failed. Check Internet access and Windows Update source policies. No retry through WSUS.'
     }
@@ -9189,11 +9234,17 @@ foreach ($update in $updates) {
     $nativeCode = $null
     $downloadTerminal = $false
     $downloadFailed = $false
-    Get-WindowsUpdate @sourceArgs -UpdateID $id -AcceptAll -Download -IgnoreReboot -ErrorAction Stop -Verbose 4>&1 | ForEach-Object { Expand-ReparoWURecord $_ } | ForEach-Object {
-        Write-ReparoWUObject -Record $_ -Phase 'DOWNLOAD'
-        if ($_ -isnot [System.Management.Automation.VerboseRecord] -and [string]$_.Result -eq 'Downloaded') { $downloadTerminal = $true }
-        if ($_.PSObject.Properties['HResult']) { $nativeCode = $_.HResult }
-        if ($_ -isnot [System.Management.Automation.VerboseRecord] -and [string]$_.Result -match 'Failed|Aborted|Error') { $downloadFailed = $true }
+    try {
+        Get-WindowsUpdate @sourceArgs -UpdateID $id -AcceptAll -Download -IgnoreReboot -ErrorAction Stop -Verbose 4>&1 | ForEach-Object { Expand-ReparoWURecord $_ } | ForEach-Object {
+            Write-ReparoWUObject -Record $_ -Phase 'DOWNLOAD'
+            if ($_ -isnot [System.Management.Automation.VerboseRecord] -and [string]$_.Result -eq 'Downloaded') { $downloadTerminal = $true }
+            if ($_.PSObject.Properties['HResult']) { $nativeCode = $_.HResult }
+            if ($_ -isnot [System.Management.Automation.VerboseRecord] -and [string]$_.Result -match 'Failed|Aborted|Error') { $downloadFailed = $true }
+        }
+    } catch {
+        Write-ReparoWUFailure $_ download
+        Write-ReparoWUReceipt -Title $title -Outcome Failed -Reason 'Download interrupted. Check the Windows Update event log before retrying.'
+        throw
     }
     if ($downloadFailed) {
         Write-ReparoWUReceipt -Title $title -Outcome Failed -Reason 'download failed or aborted; no installation requested'
@@ -9207,11 +9258,17 @@ foreach ($update in $updates) {
     $installHadFailure = $false
     $installArguments = @{ UpdateID = $id; AcceptAll = $true; Install = $true; ErrorAction = 'Stop'; Verbose = $true }
     __REBOOT_ARGUMENT__
-    Get-WindowsUpdate @sourceArgs @installArguments 4>&1 | ForEach-Object { Expand-ReparoWURecord $_ } | ForEach-Object {
-        Write-ReparoWUObject -Record $_ -Phase 'INSTALL'
-        if ($_.PSObject.Properties['HResult']) { $nativeCode = $_.HResult }
-        if ($_ -isnot [System.Management.Automation.VerboseRecord] -and [string]$_.Result -match '^(Installed|Failed|Aborted|InstalledWithErrors)$') { $terminalResult = [string]$_.Result }
-        if ($_ -isnot [System.Management.Automation.VerboseRecord] -and [string]$_.Result -match 'Failed|Aborted|Error') { $installHadFailure = $true }
+    try {
+        Get-WindowsUpdate @sourceArgs @installArguments 4>&1 | ForEach-Object { Expand-ReparoWURecord $_ } | ForEach-Object {
+            Write-ReparoWUObject -Record $_ -Phase 'INSTALL'
+            if ($_.PSObject.Properties['HResult']) { $nativeCode = $_.HResult }
+            if ($_ -isnot [System.Management.Automation.VerboseRecord] -and [string]$_.Result -match '^(Installed|Failed|Aborted|InstalledWithErrors)$') { $terminalResult = [string]$_.Result }
+            if ($_ -isnot [System.Management.Automation.VerboseRecord] -and [string]$_.Result -match 'Failed|Aborted|Error') { $installHadFailure = $true }
+        }
+    } catch {
+        Write-ReparoWUFailure $_ install
+        Write-ReparoWUReceipt -Title $title -Outcome Failed -Reason 'Install interrupted. Check Windows Update history and pending reboot before retrying.'
+        throw
     }
     if ($terminalResult -eq 'Installed' -and -not $installHadFailure) {
         Write-ReparoWUReceipt -Title $title -Outcome Updated -Reason 'PSWindowsUpdate reported Installed'
@@ -9247,8 +9304,24 @@ function Add-ReparoWindowsUpdateReceipts {
             }
             catch { throw "Invalid Windows Update receipt: $($_.Exception.Message)" }
         }
+        elseif ($line -match '^REPARO-WU-ISSUE (scan|download|install) (-|[0-9a-f]{8})$') {
+            $step = $matches[1]
+            $native = if ($matches[2] -ne '-') { [Convert]::ToInt64($matches[2],16) } else { $null }
+            $reason = "Windows Update $step failed."
+            if ($null -ne $native) { $reason += ' HRESULT 0x{0:X8}.' -f $native }
+            $reason += ' Check Windows Update history and the WindowsUpdateClient Operational log for this run.'
+            Add-ReparoSummaryNote $reason
+            if (Get-Command Add-ReparoOutcome -ErrorAction SilentlyContinue) {
+                $phase = if ($step -eq 'scan') { 'discovery' } elseif ($step -eq 'download') { 'worker' } else { 'package' }
+                Add-ReparoOutcome -Backend WindowsUpdate -Package "Windows Update $step" -Phase $phase -Outcome failed -Reason $reason -ExitCode $native -CodeKind hresult
+            }
+        }
         elseif ($line -match '^REPARO-WU-(?:SOURCE|EMPTY) (.+)$') {
-            Add-ReparoSummaryNote $matches[1]
+            $note=$matches[1]
+            Add-ReparoSummaryNote $note
+            if ($note -match '^(Policy blocks|Could not read Windows Update policy)' -and (Get-Command Add-ReparoOutcome -ErrorAction SilentlyContinue)) {
+                Add-ReparoOutcome -Backend WindowsUpdate -Package 'Windows Update policy' -Phase discovery -Outcome blocked -Reason $note
+            }
         }
     }
 }
@@ -10777,6 +10850,9 @@ if ($MigrateChocoToWinget -and $FinalizeChocolateyRemoval) {
 elseif ($App -or $ThirdParty) {
     $mode = if ($App) { 'SELECTED APPS' } else { 'THIRD PARTY' }
     if ($Force) { $mode += ' + FORCE' }
+}
+elseif ($WindowsUpdate -and $Include.Count -eq 1 -and $Include[0] -eq 'WindowsUpdate') {
+    $mode = 'WINDOWSUPDATE'
 }
 elseif ($Force) {
     $mode = 'FORCE'

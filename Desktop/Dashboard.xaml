@@ -162,8 +162,21 @@
     </Grid>
     <Border Grid.Row="2" Margin="34,0" Background="#FFFCF3" CornerRadius="6" BorderBrush="#C6A670" BorderThickness="1">
       <Grid>
-        <Grid.RowDefinitions><RowDefinition Height="40"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-        <Border Background="#F0E2C5" BorderThickness="0,0,0,1" BorderBrush="#D9BC8B" CornerRadius="6,6,0,0">
+        <Grid.RowDefinitions><RowDefinition Height="46"/><RowDefinition Height="40"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+        <Grid Margin="14,0" VerticalAlignment="Center">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="164"/><ColumnDefinition Width="163"/><ColumnDefinition Width="86"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+          <TextBlock Text="Find" Foreground="{StaticResource Soft}" VerticalAlignment="Center" Margin="0,0,9,0"/>
+          <TextBox Grid.Column="1" x:Name="FilterText" AutomationProperties.Name="Find by app, ID, source or version" Padding="8,4" Background="#FFFFFA" BorderBrush="#C6A670" MaxLength="150"/>
+          <ComboBox Grid.Column="2" x:Name="FilterBy" SelectedIndex="0" Margin="10,0,0,0" Padding="7,4" AutomationProperties.Name="Filter by update status">
+            <ComboBoxItem Content="All"/><ComboBoxItem Content="Ready"/><ComboBoxItem Content="New"/><ComboBoxItem Content="Pending"/>
+            <ComboBoxItem Content="Needs attention"/><ComboBoxItem Content="Error"/><ComboBoxItem Content="Blocked"/><ComboBoxItem Content="Skipped"/>
+            <ComboBoxItem Content="Excluded"/><ComboBoxItem Content="Locked"/><ComboBoxItem Content="Check again"/>
+          </ComboBox>
+          <CheckBox Grid.Column="3" x:Name="HideExcluded" Content="Hide excluded" VerticalAlignment="Center" HorizontalAlignment="Center" ToolTip="Hide excluded and version-locked apps unless viewing those groups."/>
+          <TextBlock Grid.Column="4" x:Name="Showing" Foreground="{StaticResource Soft}" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+          <Button Grid.Column="5" x:Name="ClearView" Content="Clear" Padding="12,4" ToolTip="Clear search and filters"/>
+        </Grid>
+        <Border Grid.Row="1" Background="#F0E2C5" BorderThickness="0,0,0,1" BorderBrush="#D9BC8B" CornerRadius="6,6,0,0">
           <Grid Margin="15,0">
             <Grid.ColumnDefinitions>
               <ColumnDefinition Width="35"/><ColumnDefinition Width="*"/><ColumnDefinition Width="130"/>
@@ -177,27 +190,19 @@
             <TextBlock Grid.Column="5" Text="STATUS" Style="{StaticResource Label}"/>
           </Grid>
         </Border>
-        <ListView x:Name="Packages" Grid.Row="1" BorderThickness="0" Background="Transparent"
+        <ListView x:Name="Packages" Grid.Row="2" BorderThickness="0" Background="Transparent"
             ScrollViewer.HorizontalScrollBarVisibility="Disabled" Padding="0" ScrollViewer.CanContentScroll="True">
           <ListView.ItemTemplate>
             <DataTemplate>
               <Grid Background="Transparent" ToolTip="{Binding Hint}" ToolTipService.ShowDuration="30000">
-                <Grid.Style>
-                  <Style TargetType="Grid">
-                    <Style.Triggers>
-                      <DataTrigger Binding="{Binding Tracked}" Value="True">
-                        <Setter Property="ContextMenuService.IsEnabled" Value="False"/>
-                      </DataTrigger>
-                    </Style.Triggers>
-                  </Style>
-                </Grid.Style>
                 <Grid.ContextMenu>
-                  <ContextMenu>
-                    <MenuItem Header="Skip next update" Tag="Once" Click="RuleClick"/>
-                    <MenuItem Header="Ignore this version" Tag="Version" Click="RuleClick"/>
-                    <MenuItem Header="Never automatically update" Tag="Always" Click="RuleClick"/>
+                  <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+                    <MenuItem Header="Lock installed version" Tag="Lock" Click="RuleClick" IsEnabled="{Binding CanLock}"/>
+                    <MenuItem IsEnabled="{Binding CanExclude}" Header="Skip next update" Tag="Once" Click="RuleClick"/>
+                    <MenuItem IsEnabled="{Binding CanExclude}" Header="Ignore this version" Tag="Version" Click="RuleClick"/>
+                    <MenuItem IsEnabled="{Binding CanExclude}" Header="Never automatically update" Tag="Always" Click="RuleClick"/>
                     <Separator/>
-                    <MenuItem Header="Restore automatic updates" Tag="Restore" Click="RuleClick"/>
+                    <MenuItem IsEnabled="{Binding HasRule}" Header="Unlock or restore updates" Tag="Restore" Click="RuleClick"/>
                   </ContextMenu>
                 </Grid.ContextMenu>
                 <Grid.ColumnDefinitions>
@@ -232,7 +237,7 @@
             </DataTemplate>
           </ListView.ItemTemplate>
         </ListView>
-        <TextBlock Grid.Row="1" x:Name="Empty" Text="Looking for available updates…"
+        <TextBlock Grid.Row="2" x:Name="Empty" Text="Looking for available updates…"
                  VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="{StaticResource Soft}"/>
       </Grid>
     </Border>

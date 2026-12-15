@@ -8,7 +8,7 @@ namespace Reparo.Desktop;
 
 internal sealed record Preferences(bool Updates=false, bool Reboot=false, bool CloseToTray=true,
     bool AutoCheck=true, int Hours=6, bool Force=true, bool CatchUpRestart=false, bool ForceAllRestart=false, int Limit=5,
-    long SnoozedUntil=0, bool Welcomed=false, bool ShareDiagnostics=true)
+    long SnoozedUntil=0, bool Welcomed=false, bool ShareDiagnostics=true, bool HideExcluded=false)
 {
     internal const string Key=@"Software\Reparo\Desktop";
     internal static readonly int[] Frequencies=[1,3,6,12,24];
@@ -31,7 +31,7 @@ internal sealed record Preferences(bool Updates=false, bool Reboot=false, bool C
         return new(Number("NotifyUpdates",0)==1,Number("NotifyReboot",0)==1,Number("CloseToTray",1)==1,
             Number("AutoCheck",1)==1,Frequencies.Contains(hours)?hours:6,Number("Force",1)==1,
             Number("CatchUpRestart",0)==1,Number("ForceAllRestart",0)==1,Math.Clamp(Number("MaxReboots",5),1,10),
-            key?.GetValue("SnoozedUntil") as long? ?? 0,Number("Welcomed",0)==1,Number("ShareDiagnostics",1)==1);
+            key?.GetValue("SnoozedUntil") as long? ?? 0,Number("Welcomed",0)==1,Number("ShareDiagnostics",1)==1,Number("HideExcluded",0)==1);
     }
 
     internal void Save()
@@ -42,6 +42,7 @@ internal sealed record Preferences(bool Updates=false, bool Reboot=false, bool C
 
     internal void Save(RegistryKey key)
     {
+        key.SetValue("HideExcluded",HideExcluded ? 1 : 0);
         key.SetValue("NotifyUpdates",Updates ? 1 : 0);
         key.SetValue("NotifyReboot",Reboot ? 1 : 0);
         key.SetValue("CloseToTray",CloseToTray ? 1 : 0);
@@ -103,8 +104,13 @@ internal static class Startup
 internal sealed record Exclusion(string Key,string Name,string Mode,string Version)
 {
     internal bool Applies(Package p)=>string.Equals(Key,p.Key,StringComparison.OrdinalIgnoreCase) &&
-        (Mode is "Once" or "Always" || (Mode=="Version" && Version==p.Available));
-    internal string Reason=>Mode switch { "Once"=>"Skip next update", "Always"=>"Automatic updates off", _=>"Ignoring "+Version };
+        (Mode is "Lock" or "Once" or "Always" || (Mode=="Version" && Version==p.Available));
+    internal string Reason=>Mode switch { "Lock"=>"Locked to "+Version, "Once"=>"Skip next update", "Always"=>"Automatic updates off", _=>"Ignoring "+Version };
+    internal static Exclusion From(Package p,string mode)
+    {
+        if (mode=="Lock" && !p.CanLock) throw new InvalidOperationException("Check the installed version before locking.");
+        return new(p.Key,p.Name,mode,mode=="Lock"?p.Installed:p.Available);
+    }
     public override string ToString()=>$"{Name}  ·  {Reason}  ·  {Key}";
     internal static Exclusion[] Read()
     {

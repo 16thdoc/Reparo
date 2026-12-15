@@ -241,14 +241,14 @@ if command -v crontab >/dev/null 2>&1; then
     if [ -n "$self_update_existing" ]; then
         printf '%s\n' "$self_update_existing" | awk -v marker="$self_update_marker" 'substr($0,length($0)-length(marker)+1)!=marker' >"$self_update_crontab"
     else : >"$self_update_crontab"; fi
-    printf '%s\n' "0 10 * * 2 $(quote_shell "$shim_path") --new $self_update_marker" >>"$self_update_crontab"
+    printf '%s\n' "0 11 * * 5 $(quote_shell "$shim_path") --new $self_update_marker" >>"$self_update_crontab"
     current=$(read_crontab_state) || { rm -f "$self_update_crontab"; exit 1; }
     [ "$current" = "$self_update_existing" ] || { rm -f "$self_update_crontab"; printf '%s\n' 'ERROR: Crontab changed concurrently; runtime installed but self-update schedule not replaced.' >&2; exit 1; }
     if crontab "$self_update_crontab"; then
         registered=$(read_crontab_state) || { rm -f "$self_update_crontab"; exit 1; }
         expected_crontab=$(cat "$self_update_crontab")
         [ "$registered" = "$expected_crontab" ] || { rm -f "$self_update_crontab"; printf '%s\n' 'ERROR: Runtime installed, but self-update crontab verification failed.' >&2; exit 1; }
-        printf '%s\n' 'Created/updated weekly self-update cron task: Tuesday 10:00 AM (reparo --new).'
+        printf '%s\n' 'Created/updated weekly self-update cron task: Friday 11:00 AM (reparo --new).'
     else
         rm -f "$self_update_crontab"
         printf '%s\n' 'ERROR: Runtime installed, but weekly self-update registration failed; installation is incomplete.' >&2

@@ -12,10 +12,10 @@ internal record PatchState(string Label,string Reason="",int Attempts=0,string? 
     public string Badge=>Attempts>1 ? $"{Label}  ×{Attempts}" : Label;
     public string Ink=>Label switch {
         "Error" or "Blocked"=>"#822235", "Skipped" or "Check again"=>"#805011",
-        "Excluded"=>"#63585D", "New"=>"#325D32", "Updated"=>"#235845", _=>"#34556C" };
+        "Locked"=>"#644316", "Excluded"=>"#63585D", "New"=>"#325D32", "Updated"=>"#235845", _=>"#34556C" };
     public string Paper=>Label switch {
         "Error" or "Blocked"=>"#F7DDDA", "Skipped" or "Check again"=>"#F8EAC7",
-        "Excluded"=>"#EDE6E1", "New"=>"#E0EED3", "Updated"=>"#DBEBDC", _=>"#E1ECF0" };
+        "Locked"=>"#F4E4BC", "Excluded"=>"#EDE6E1", "New"=>"#E0EED3", "Updated"=>"#DBEBDC", _=>"#E1ECF0" };
 }
 
 internal record PatchRow(string Group,string Name,string Id,string Method,string Installed,string Available,string Reason)

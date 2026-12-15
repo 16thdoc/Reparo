@@ -12,10 +12,16 @@ internal record Package(string Name,string Id,string Source,string Installed,str
     public string Key => $"{Source}:{Id}";
     public bool ExplicitOnly { get; init; }
     public string? Rule {get; init;}
+    public string? LockedVersion {get;init;}
+    public bool CanLock=>LockedVersion==null && PatchRow.Known(Installed) && Installed.Length<=100 && !Installed.Any(char.IsControl);
+    public bool CanExclude=>LockedVersion==null && !Tracked;
+    public bool HasRule=>Rule!=null;
     public bool Tracked=>Source=="scoop";
     public bool Selectable=>Rule==null && !Tracked;
     internal PatchState? Previous {get;init;}
-    public PatchState Patch=>Rule!=null?new("Excluded",Rule):Previous??
+    public PatchState Patch=>LockedVersion is string v
+        ?new("Locked",v==Installed?$"Locked to {v}. Unlock before updating.":$"Locked to {v}. Found {Installed}. Review this change before unlocking.")
+        :Rule!=null?new("Excluded",Rule):Previous??
         (Key.Equals("winget:Microsoft.PowerShell",StringComparison.OrdinalIgnoreCase)
             ?new("Blocked","Reparo protects PowerShell during updates. Check its release channel separately.")
             :new("Pending",ExplicitOnly?"Requires explicit selection.":""));
@@ -62,6 +68,8 @@ internal record Request(Scope Target, bool Force=false, bool Reboot=false, strin
 public partial class Dashboard : Window
 {
     private Package[] apps = [];
+    private Package[] visible = [];
+    private string emptyText="Looking for available updates…";
     private bool busy;
     internal event Action<Request>? Requested;
     internal event Action? Check;
@@ -73,7 +81,9 @@ public partial class Dashboard : Window
     private void RuleClick(object sender,RoutedEventArgs args)
     {
         if (!busy && sender is System.Windows.Controls.MenuItem { Tag:string mode, Parent:System.Windows.Controls.ContextMenu menu } &&
-            menu.PlacementTarget is FrameworkElement {DataContext:Package {Tracked:false} package}) RuleChanged?.Invoke(package,mode);
+            menu.PlacementTarget is FrameworkElement {DataContext:Package package} &&
+            (mode=="Restore"?package.HasRule:mode=="Lock"?package.CanLock:package.CanExclude))
+            RuleChanged?.Invoke(package,mode);
     }
     private void PatchClick(object sender,RoutedEventArgs args)
     {
@@ -93,9 +103,15 @@ public partial class Dashboard : Window
             Events.ScrollToEnd();
         };
         DesktopVersion.Text="The update ledger   ·   "+DesktopOffer.DisplayVersion(DesktopOffer.Version);
+        FilterText.TextChanged+=(_,_)=>ApplyFilter();
+        FilterBy.SelectionChanged+=(_,_)=>ApplyFilter();
+        HideExcluded.Checked+=(_,_)=>ApplyFilter();
+        HideExcluded.Unchecked+=(_,_)=>ApplyFilter();
+        HideExcluded.Click+=(_,_)=>PreferencesChanged?.Invoke();
+        ClearView.Click+=(_,_)=>{FilterText.Clear(); FilterBy.SelectedIndex=0; HideExcluded.IsChecked=false; PreferencesChanged?.Invoke();};
         SelectAll.Click += (_,_) => {
             bool value=SelectAll.IsChecked==true;
-            foreach(var row in apps) row.Chosen=value && row.Selectable;
+            foreach(var row in visible) row.Chosen=value && row.Selectable;
         };
         Refresh.Click += (_,_)=>Check?.Invoke();
         Selected.Click += (_,_)=>Requested?.Invoke(new(Scope.Selected, Force.IsChecked==true, false, Keys()));
@@ -131,13 +147,39 @@ public partial class Dashboard : Window
         else Check?.Invoke();
     }
 
-    internal string[] Keys() => apps.Where(row=>row.Chosen && row.Selectable).Select(row=>row.Key).ToArray();
+    private void ApplyFilter()
+    {
+        string query=FilterText.Text.Trim();
+        string choice=(FilterBy.SelectedItem as System.Windows.Controls.ComboBoxItem)?.Content?.ToString()??"All";
+        bool hides=HideExcluded.IsChecked==true && choice is not ("Excluded" or "Locked");
+        HideExcluded.IsEnabled=choice is not ("Excluded" or "Locked");
+        bool Show(Package p)
+        {
+            if (hides && p.HasRule) return false;
+            if (query.Length!=0 && !new[]{p.Name,p.Key,p.Label,p.Installed,p.Available,p.Patch.Label}.Any(t=>t.Contains(query,StringComparison.OrdinalIgnoreCase))) return false;
+            return choice switch {
+                "Needs attention"=>p.Patch.Label is "Blocked" or "Error" or "Check again",
+                "Ready"=>p.Selectable && p.Patch.Label is "Pending" or "New",
+                "Excluded"=>p.HasRule, "Locked"=>p.LockedVersion!=null,
+                "All"=>true, _=>choice==p.Patch.Label
+            };
+        }
+        visible=apps.Where(Show).ToArray();
+        foreach(var p in apps) if (p.Chosen && !Show(p)) p.Chosen=false;
+        Packages.ItemsSource=visible;
+        Showing.Text=$"{visible.Length} of {apps.Length}";
+        Empty.Visibility=visible.Length==0 ? Visibility.Visible : Visibility.Collapsed;
+        Empty.Text=apps.Length==0?emptyText:"No matches. Clear filters to show all apps.";
+        SelectionChanged();
+    }
+
+    internal string[] Keys() => visible.Where(row=>row.Chosen && row.Selectable).Select(row=>row.Key).ToArray();
 
     private void SelectionChanged()
     {
         int n=Keys().Length;
-        SelectAll.IsEnabled=!busy && apps.Any(a=>a.Selectable);
-        SelectAll.IsChecked=n>0 && n==apps.Count(a=>a.Selectable);
+        SelectAll.IsEnabled=!busy && visible.Any(a=>a.Selectable);
+        SelectAll.IsChecked=n>0 && n==visible.Count(a=>a.Selectable);
         bool forced=Force.IsChecked==true;
         Policy.Text=forced ? "Save work. Apps may close." : "Reparo won’t force apps to close.";
         Selected.IsEnabled=!busy && !CatchUpActive && n>0;
@@ -188,9 +230,8 @@ public partial class Dashboard : Window
             row.Chosen=row.Selectable && selected.Contains(row.Key);
             row.PropertyChanged+=Choose;
         }
-        Packages.ItemsSource=apps;
-        Empty.Visibility=apps.Length>0 ? Visibility.Collapsed : Visibility.Visible;
-        Empty.Text=result.Issues.Length>0 ? "No selectable apps found. Some checks were incomplete." : "No app updates available.";
+        emptyText=result.Issues.Length>0 ? "No selectable apps found. Some checks were incomplete." : "No app updates available.";
+        ApplyFilter();
         int attention=apps.Count(p=>p.Patch.Label is "Blocked" or "Error" or "Check again");
         Count.Text=$"{apps.Length} app update{(apps.Length==1?"":"s")}"+
             (attention>0?$"  ·  {attention} need{(attention==1?"s":"")} attention":"")+
@@ -198,7 +239,7 @@ public partial class Dashboard : Window
         ScanTime.Text=$"{result.WindowsText} (cached)    ·    Last checked {result.Time:t}";
         Reboot.Text=result.RestartText;
         SetBusy(false, result.Issues.Length==0 ?
-            "Click a past result for details. Right-click an app for exclusions. Update all includes Windows." :
+            "Right-click to lock or exclude an app. Filters affect selection only. Update all includes Windows." :
             string.Join("  ",result.Issues));
     }
     private void Choose(object? sender,PropertyChangedEventArgs args) => SelectionChanged();

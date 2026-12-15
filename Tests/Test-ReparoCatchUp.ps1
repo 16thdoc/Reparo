@@ -179,6 +179,14 @@ try {
     $rule.Mode='Always'
     Assert-Case (@(Select-ReparoDesktopRows msstore $rows @($rule)).Count -eq 1) 'No cross-source matching'
     Assert-Case (@(Select-ReparoDesktopRows winget $rows @($rule)).Count -eq 0 -and $script:skips.Count -eq 4) 'Permanent exclusion and reasons'
+    $rule.Mode='Lock'; $rule.Version='1.1'
+    $script:ReparoTargets=@('winget:My.Browser')
+    $script:ReparoLockedSelections=@()
+    Assert-Case (@(Select-ReparoDesktopRows winget $rows @($rule) -Explicit).Count -eq 0 -and $script:skips[-1] -like 'Version locked to 1.1*' -and $script:ReparoLockedSelections -contains 'winget:My.Browser') 'Explicit request cannot defeat an installed-version lock'
+    $rule.Version='0.9'
+    Assert-Case (@(Select-ReparoDesktopRows winget $rows @($rule)).Count -eq 0 -and $script:skips[-1] -like '*Found 1.1*') 'External changes reported without automatic downgrade or update'
+    Assert-Case (@(Select-ReparoDesktopRows msstore $rows @($rule)).Count -eq 1) 'A hold is source-specific'
+    $script:ReparoTargets=@()
     Reset-Simulation
     $scheduleFile=$stateFile
     $now=Get-Date

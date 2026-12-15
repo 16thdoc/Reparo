@@ -29,7 +29,7 @@ public partial class DesktopUpdate : Window
         Details.Text=value.State switch {
             "Available"=>"Reparo will verify the installer and reopen this dashboard. Tray settings and schedules stay the same. Windows won’t restart.",
             "Ahead"=>"You’re running a newer build. Reparo will keep this version. Your scheduled updates stay the same.",
-            _=>"You’re up to date on this channel. Scheduled desktop and Tuesday updates are managed separately."
+            _=>"You’re up to date on this channel. Scheduled desktop and weekly updates are managed separately."
         };
     }
 

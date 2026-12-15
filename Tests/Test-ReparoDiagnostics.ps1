@@ -54,6 +54,16 @@ try {
     $last.state='private-state'
     Write-LocalJson $path $last
     Expect ($null -eq (Get-ReparoChannelDiagnostic $root $now)) 'Corrupt state ignored'
+    $records=@{
+        wua=@{backend='PSWindowsUpdate';phase='discovery';outcome='failed';reason='HRESULT 0x80244022 private-user';code=$null}
+        policy=@{backend='WindowsUpdate';phase='discovery';outcome='blocked';reason='Policy blocks private-url';code=$null}
+        lock=@{backend='winget';phase='package';outcome='skipped';reason='Version locked to private-version';code=$null}
+        misc=@{backend='winget';phase='command';outcome='blocked';reason='blocked by private-tool';code=$null}
+    }
+    $checks=Get-ReparoDiagnosticSnapshot (View) WINDOWSUPDATE $true
+    Expect ($checks.mode -eq 'windows' -and $checks.force -and $checks.issues[0].manager -eq 'windowsupdate' -and $checks.issues[0].reason -eq 'network' -and $checks.issues[0].code -eq 2149859362L) 'Windows scan source, HRESULT and category'
+    Expect (@($checks.issues|Where-Object reason -eq 'permission').Count -eq 1 -and @($checks.issues|Where-Object reason -eq 'excluded').Count -eq 1 -and @($checks.issues|Where-Object reason -eq 'unknown').Count -eq 1) 'Blocked and version-locked are distinct'
+    Expect (($checks | ConvertTo-Json -Depth 12) -notmatch 'private-') 'Raw diagnostic content stays local'
     $records=@{}
     $empty=Get-ReparoDiagnosticSnapshot (View) UPDATE $false
     Expect ($empty.records -eq 0 -and $empty.issues.Count -eq 0) 'Empty view'
