@@ -11,6 +11,14 @@ Local engine debug logging is on by default in Reparo Desktop.
 Set REPARO_LOCAL_DEBUG_DISABLE=1 to opt out. Sharing diagnostics remains a
 separate choice. The private registry receives bounded diagnostic fields,
 never the activity file, raw debug transcript or installer output.
+The optional Windows Reparo.Map module provides the private management
+console. Run `mmap -Help` for offline help or `lumos mmap` in CyberShell.
+Use `mmap -Blockers -Device Endor` for the latest full maintenance pass
+and subsequent scoped checks, then `mmap -Trace <guid>` for one report.
+A heartbeat is not a maintenance result. Linux can report to the same
+registry but does not install the Windows console. Package identities
+stay local. Fixed reason codes distinguish runtime and installer guards,
+npm script policy and active consumers.
 
 
 Reparo Desktop for Windows pairs an opt-in WPF application with its own copy of the

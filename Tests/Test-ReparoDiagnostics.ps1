@@ -64,6 +64,19 @@ try {
     Expect ($checks.mode -eq 'windows' -and $checks.force -and $checks.issues[0].manager -eq 'windowsupdate' -and $checks.issues[0].reason -eq 'network' -and $checks.issues[0].code -eq 2149859362L) 'Windows scan source, HRESULT and category'
     Expect (@($checks.issues|Where-Object reason -eq 'permission').Count -eq 1 -and @($checks.issues|Where-Object reason -eq 'excluded').Count -eq 1 -and @($checks.issues|Where-Object reason -eq 'unknown').Count -eq 1) 'Blocked and version-locked are distinct'
     Expect (($checks | ConvertTo-Json -Depth 12) -notmatch 'private-') 'Raw diagnostic content stays local'
+    $records=@{
+        channel=@{backend='winget';phase='worker';outcome='blocked';reason='PowerShell owner/channel/technology requires refreshed registration evidence; private-guid'}
+        selected=@{backend='winget';phase='package';outcome='blocked';reason='Runtime host protected during a selected run.'}
+        user=@{backend='winget';phase='package';outcome='skipped';reason='No verified prompt-free user installer. Review private-publisher.'}
+        scripts=@{backend='npm';phase='warning';outcome='warning';reason='npm warn install-scripts 4 packages had install scripts blocked because they are not covered by allowScripts:'}
+        active=@{backend='npm';phase='warning';outcome='blocked';reason='[SKIP] Npm: blocked active consumer for private-app'}
+        other=@{backend='choco';phase='package';outcome='blocked';reason='Runtime host protected during a selected run.'}
+    }
+    $guards=Get-ReparoDiagnosticSnapshot (View) UPDATE $false
+    foreach ($tag in 'runtime-channel','runtime-guard','user-installer','script-policy','active-consumer','excluded') {
+        Expect (@($guards.issues|Where-Object reason -eq $tag).Count -eq 1) "Specific diagnostic $tag"
+    }
+    Expect (($guards|ConvertTo-Json -Depth 10) -notmatch 'private-|PowerShell|allowScripts') 'Guard reports carry only bounded reason tags'
     $records=@{}
     $empty=Get-ReparoDiagnosticSnapshot (View) UPDATE $false
     Expect ($empty.records -eq 0 -and $empty.issues.Count -eq 0) 'Empty view'

@@ -15,7 +15,7 @@ if ($errors.Count) { throw ($errors | Out-String) }
 $target = $route.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-ReparoCommandTarget'}, $true)
 $testRoot=$PSScriptRoot
 Invoke-Expression $target.Extent.Text.Replace('$PSScriptRoot','$testRoot')
-foreach ($text in '-Force','-FORCE -WindowsUpdate','-WindowsUpdate -Force -Preview','-Force -AllowReboot') {
+foreach ($text in '-Help','-h','-Force','-FORCE -WindowsUpdate','-WindowsUpdate -Force -Preview','-Force -AllowReboot') {
     if ((Get-ReparoCommandTarget ($text.Split(' '))) -ne (Join-Path $PSScriptRoot 'Reparo.ps1')) { throw "$text missed the new engine" }
 }
 foreach ($text in '-Update','-New','-Latest','-Task -Force','-Force -Headless','-WindowsUpdate','-Time 3pm -Force') {

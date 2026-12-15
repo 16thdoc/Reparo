@@ -1258,6 +1258,23 @@ Logs:
 
     Write-Host $helpText
     if ($script:ReparoIsWindows) {
+        Write-Host ''
+        Write-Host "Marauder's Map (optional Reparo.Map for enrolled Windows owners)"
+        Write-Host '  mmap                            Open the private fleet dashboard in PowerShell'
+        Write-Host '  mmap -Help                      Show examples without contacting devices'
+        Write-Host '  mmap -Status                    Check builds, scan counts and queued reports'
+        Write-Host '  mmap -Reboots                   List confirmed pending restarts'
+        Write-Host '  mmap -Device Endor              Inspect the scan, activity and last full pass'
+        Write-Host '  mmap -Blockers -Device Endor    Explain recent blockers and next checks'
+        Write-Host '  mmap -Failures                  List failed and blocked runs with diagnostic IDs'
+        Write-Host '  mmap -Trace <guid>              Find a diagnostic ID copied from a run'
+        Write-Host '  mmap -Update Endor -WhatIf      Preview an update request'
+        Write-Host '  mmap -CatchUp Endor -WhatIf     Preview Catch Up without Force or automatic restarts'
+        Write-Host '  mmap -HoldPreview Endor -WhatIf or mmap -ResumePreview Endor -WhatIf'
+        Write-Host '  mmap -Deploy Preview -Pilot Endor -WhatIf   Preview an automatic channel check.'
+        Write-Host '  Keep -WhatIf to preview requests. Manual reparo -N is separate. See lumos mmap.'
+        Write-Host ''
+        Write-Host 'Desktop options'
         Write-Host '  -CatchUp [-Force] [-AllowReboot] [-MaxReboots 5]   Repeat Windows and app updates together (desktop)'
         Write-Host '  -CatchUpStatus | -CancelCatchUp           Check the job or stop at the next safe boundary'
         Write-Host '  -Gui                         Open the optional Windows desktop companion'
@@ -2890,6 +2907,13 @@ function Get-ReparoDiagnosticSnapshot {
         }
         $hex = if ($null -ne $code) { '{0:X8}' -f $code } else { '' }
         $reason = switch -Regex ("$hex " + [string]$item.reason) {
+            # Only fixed reason tags leave the machine. Do not send package
+            # identifiers, command output, user names, or installer paths.
+            '^\S* PowerShell (?:owner/channel/technology requires refreshed registration evidence|deferred upgrade blocked: owner/channel/technology)' {if ($manager -eq 'winget') {'runtime-channel'; break}}
+            '^\S* Runtime host protected\b' {if ($manager -in 'winget','msstore') {'runtime-guard'; break}}
+            '^\S* No verified prompt-free user installer\.' {if ($manager -in 'winget','msstore') {'user-installer'; break}}
+            'npm warn install-scripts .*blocked because they are not covered by allowScripts' {if ($manager -eq 'npm') {'script-policy'; break}}
+            'npm: blocked active consumer' {if ($manager -eq 'npm') {'active-consumer'; break}}
             '^(80072EE2|8024401C) |timed? ?out|deadline' {'timeout'; break}
             '^(80070005|8024002E) |denied|privilege|sudo|elevat|permission|blocked by policy|policy blocks|read Windows Update policy' {'permission'; break}
             '^(80072EE7|80072EFD|80072EFE|8024402C|80244022) |connection|DNS|network|syslog delivery' {'network'; break}
