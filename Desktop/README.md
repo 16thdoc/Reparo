@@ -121,14 +121,29 @@ from J. K. Rowling’s *Harry Potter and the Prisoner of Azkaban*.
 WinGet lists Parsec but [its manifest](https://github.com/microsoft/winget-pkgs/blob/master/manifests/p/Parsec/Parsec/150.104.1.0/Parsec.Parsec.installer.yaml)
 denies upgrades. Select **Parsec** individually or run
 `reparo2 -App winget:Parsec.Parsec`. Add `-Preview` to see the plan.
-Reparo checks the publisher's built-in update. Installer registration alone
-cannot prove that the selected runtime and any loaded client are current.
-Missing or unhealthy display or USB drivers, a version mismatch, or an
-unverified signature are reported with the next action. Bulk runs skip Parsec.
-Even Force leaves Parsec and its drivers alone. Automatic launch is disabled
-until a safe recovery procedure has been demonstrated. Open Parsec locally
-when convenient, let it update, then repeat the check. Reparo never silently
-reinstalls Parsec.
+Ordinary selection checks the signed runtime and virtual drivers. Ordinary
+bulk updates skip Parsec. In this development build, select **Force** or run
+`reparo2 -App winget:Parsec.Parsec -Force`. Forced app passes, including
+Force All, use the same Windows-only path when the package is offered.
+
+Close Parsec locally first. Any open client in any session blocks setup,
+even under Force. A local desktop, working maintenance privileges, healthy
+virtual display and USB devices, and a verified machine installation are
+required. Package locks and pins still apply. The reviewed transition covers
+the 150-103a client with the 104a loader and service to 150-105c. Unrecognized
+builds and ambiguous rows are skipped. This path is specific to the Windows
+desktop preview. The standalone script and native Linux runner have no
+equivalent Windows service, client or virtual driver installation.
+
+Reparo checks the installer hash and signature, locks the settings against
+writes, and requests only program files with driver installation disabled.
+It reopens Parsec as the desktop user. One startup retry is allowed after
+exit 2 with the expected signed client selected. Success requires a verified
+loaded client, matching settings, unchanged drivers and a running service.
+The temporary decoder capability cache is excluded from the final settings
+comparison. A failed verification may leave changed program files. Check
+the machine locally before retrying. Reparo never closes Parsec, deletes
+user data or initiates a second installation as a fallback.
 
 ## Read the seal
 

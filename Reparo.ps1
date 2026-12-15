@@ -194,7 +194,7 @@ $script:ReparoBoundParameters = $PSBoundParameters
 function Start-ReparoProcessWithExplorerToken {
     param(
         [Parameter(Mandatory)][string]$ApplicationPath,
-        [Parameter(Mandatory)][string]$Arguments
+        [Parameter(Mandatory)][string]$Arguments, [switch]$CheckOnly, [switch]$ObserveStartup
     )
 
     if (-not ('ReparoExplorerTokenLauncherV1448' -as [type])) {
@@ -244,13 +244,17 @@ public static class ReparoExplorerTokenLauncherV1448
     }
     [StructLayout(LayoutKind.Sequential)] struct FILETIME { public uint Low; public uint High; }
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetProcessTimes(IntPtr process, out FILETIME created, out FILETIME exited, out FILETIME kernel, out FILETIME user);
-    public sealed class LaunchReceipt { public int Id; public string CreatedUtc; }
+    [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
+    [DllImport("kernel32.dll")] static extern bool GetExitCodeProcess(IntPtr handle, out uint code);
+    public sealed class LaunchReceipt { public int Id; public string CreatedUtc; public uint? StartupExit; }
     public static bool CurrentIdentityMatches(string expectedSid, int expectedSession) {
         using (var identity = WindowsIdentity.GetCurrent()) { return identity.User != null && IdentityMatches(expectedSid, expectedSession, identity.User.Value, TokenInt(identity.Token, 12), TokenInt(identity.Token, 20), Integrity(identity.Token)); }
     }
-    public static LaunchReceipt Start(string applicationPath, string arguments, int sessionId)
+    public static LaunchReceipt Start(string applicationPath, string arguments, int sessionId, bool checkOnly = false, bool observeStartup = false)
     {
         if (sessionId <= 0) throw new InvalidOperationException("User workers require a verified same-user interactive session; SYSTEM/cross-session launch is unsupported.");
+        if ((checkOnly || observeStartup) && WTSGetActiveConsoleSessionId() != (uint)sessionId)
+            throw new InvalidOperationException("Local console session required.");
         string expectedSid = WindowsIdentity.GetCurrent().User.Value;
         Process explorer = null;
         foreach (var candidate in Process.GetProcessesByName("explorer")) {
@@ -270,6 +274,7 @@ public static class ReparoExplorerTokenLauncherV1448
                     throw new InvalidOperationException("Explorer SID/session/integrity/elevation mismatch; worker blocked.");
             }
             if (!DuplicateTokenEx(token, TOKEN_ALL_ACCESS, IntPtr.Zero, SecurityImpersonation, TokenPrimary, out primaryToken)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "Unable to duplicate the Explorer token.");
+            if (checkOnly) return new LaunchReceipt();
             var startupInfo = new STARTUPINFO(); startupInfo.cb = Marshal.SizeOf(startupInfo);
             PROCESS_INFORMATION processInformation;
             var commandLine = "\"" + applicationPath + "\" " + arguments;
@@ -278,6 +283,9 @@ public static class ReparoExplorerTokenLauncherV1448
             FILETIME created, exited, kernel, user;
             if (GetProcessTimes(processInformation.hProcess, out created, out exited, out kernel, out user))
                 launched.CreatedUtc = DateTime.FromFileTimeUtc(((long)created.High << 32) | created.Low).ToString("o");
+            uint code;
+            if (observeStartup && WaitForSingleObject(processInformation.hProcess, 5000) == 0 && GetExitCodeProcess(processInformation.hProcess, out code))
+                launched.StartupExit = code;
             CloseHandle(processInformation.hThread); CloseHandle(processInformation.hProcess);
             return launched;
         }
@@ -288,7 +296,7 @@ public static class ReparoExplorerTokenLauncherV1448
     }
 
     $sessionId = (Get-Process -Id $PID -ErrorAction Stop).SessionId
-    return [ReparoExplorerTokenLauncherV1448]::Start($ApplicationPath, $Arguments, $sessionId)
+    return [ReparoExplorerTokenLauncherV1448]::Start($ApplicationPath, $Arguments, $sessionId, [bool]$CheckOnly, [bool]$ObserveStartup)
 }
 
 # The side-by-side preview owns neither the production install nor its schedule.
@@ -7017,10 +7025,11 @@ function Read-ReparoDesktopDiscovery {
 }
 
 function Select-ReparoTargetUpdates {
-    param([ValidateSet('winget','msstore')][string]$Source, [object[]]$Rows, [string[]]$Targets, [string[]]$ExcludedIds)
+    param([ValidateSet('winget','msstore')][string]$Source, [object[]]$Rows, [string[]]$Targets, [string[]]$ExcludedIds, [switch]$ForcePublisher)
     if (-not $Targets) {
         foreach ($row in $Rows) {
             if ($Source -eq 'winget' -and $row.Id -eq 'Parsec.Parsec' -and (Get-Variable -Name ReparoDesktopPreview -Scope Script -ValueOnly -ErrorAction SilentlyContinue)) {
+                if ($ForcePublisher) { $row; continue }
                 Add-ReparoSummaryRecord -Bucket Skipped -Software 'Parsec' -Version $row.Version -Method 'publisher' -PackageId $row.Id -Reason 'Select Parsec individually to verify its built-in update. WinGet upgrades are disabled for this app.'
                 continue
             }
@@ -10810,17 +10819,17 @@ if ($runWingetSections) {
             $wingetStorePendingUpdates = @()
             if (Test-ReparoSectionSelected 'Winget') {
                 $filteredRows = @(Select-ReparoDesktopRows -Source winget -Rules $desktopRules -Explicit:([bool]$script:ReparoTargets) -Rows @(Get-ReparoPendingUpdates -Section 'Winget'))
-                $wingetPendingUpdates = @(Select-ReparoTargetUpdates -Source winget -Rows $filteredRows -Targets $script:ReparoTargets -ExcludedIds $lockedWingetIds)
+                $wingetPendingUpdates = @(Select-ReparoTargetUpdates -Source winget -Rows $filteredRows -Targets $script:ReparoTargets -ExcludedIds $lockedWingetIds -ForcePublisher:$Force)
             }
             if (Test-ReparoSectionSelected 'Winget(msstore)') {
                 $filteredRows = @(Select-ReparoDesktopRows -Source msstore -Rules $desktopRules -Explicit:([bool]$script:ReparoTargets) -Rows @(Get-ReparoPendingUpdates -Section 'Winget(msstore)'))
                 $wingetStorePendingUpdates = @(Select-ReparoTargetUpdates -Source msstore -Rows $filteredRows -Targets $script:ReparoTargets -ExcludedIds $lockedWingetIds)
             }
-            if ($script:ReparoDesktopPreview -and $script:ReparoTargets -and $wingetPendingUpdates.Count) {
+            if ($script:ReparoDesktopPreview -and ($script:ReparoTargets -or $Force) -and $wingetPendingUpdates.Count) {
                 $adapters=Join-Path $PSScriptRoot 'Publisher.ps1'
                 if (Test-Path -LiteralPath $adapters -PathType Leaf) {
                     . $adapters
-                    $wingetPendingUpdates=@(Select-ReparoPublisherUpdates -Rows $wingetPendingUpdates -Explicit -PreviewOnly:$Preview -ExcludedIds $lockedWingetIds)
+                    $wingetPendingUpdates=@(Select-ReparoPublisherUpdates -Rows $wingetPendingUpdates -Explicit:([bool]$script:ReparoTargets) -ForceUpdate:$Force -PreviewOnly:$Preview -ExcludedIds $lockedWingetIds)
                 } elseif ($wingetPendingUpdates.Id -contains 'Parsec.Parsec') {
                     throw 'Publisher adapter missing. Repair the desktop installation.'
                 }

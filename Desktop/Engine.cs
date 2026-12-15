@@ -56,7 +56,10 @@ internal static class Engine
             _=>"Check all selected sources for this account"
         };
         bool parsec=run.Apps?.Contains("winget:Parsec.Parsec",StringComparer.OrdinalIgnoreCase)==true;
-        if (parsec) scope+="\n\nParsec uses its own updater. Reparo checks its version and drivers without closing or reinstalling it.";
+        if (run.Force && (parsec || run.Target is Scope.All or Scope.ThirdParty or Scope.CatchUp))
+            scope+="\n\nIf Parsec is closed, Force can update its program files and reopen it without closing a remote session. Running clients are skipped.";
+        else if (parsec)
+            scope+="\n\nReparo will check Parsec's running version and drivers. Close Parsec and choose Force to update it.";
         return scope+(run.Force && (!parsec || run.Apps!.Length>1) ? "\n\nForce can close matching apps after five seconds. Unsaved changes may be lost." : "")+
             "\n\nReparo will use its maintenance service. Apps that need a standard session run separately."+
             (run.Reboot ? " You are allowing automatic restarts for this run." : "")+

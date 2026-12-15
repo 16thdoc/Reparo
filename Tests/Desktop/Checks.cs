@@ -64,7 +64,10 @@ internal static class Checks
             SelfUpdate.History(Receipt("Updated")).Contains("verified") &&
             SelfUpdate.History(Receipt("RestartPending")).Contains("Restart pending"),"handoff and completion are distinct in History");
         string guard=Engine.Describe(new(Scope.Selected,true,false,["winget:Parsec.Parsec"]));
-        Expect(guard.Contains("without closing") && !guard.Contains("Force can close"),"Parsec-only force preserves remote access");
+        Expect(guard.Contains("without closing") && guard.Contains("reopen") && !guard.Contains("Force can close"),"Parsec-only force preserves remote access");
+        Expect(Engine.Describe(new(Scope.All,true,false)).Contains("Running clients are skipped") &&
+            !Engine.Describe(new(Scope.Windows,false,false)).Contains("Parsec"),"Force All describes only relevant publisher work");
+        Expect(Engine.Describe(new(Scope.Selected,false,false,["winget:Parsec.Parsec"])).Contains("check Parsec"),"ordinary selection only verifies Parsec");
         var updateDialog=new DesktopUpdate(window);
         foreach (var offer in new[]{older,same,newer})
         {

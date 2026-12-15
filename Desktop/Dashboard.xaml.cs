@@ -13,7 +13,7 @@ internal record Package(string Name,string Id,string Source,string Installed,str
     public bool ExplicitOnly { get; init; }
     public string? Rule {get; init;}
     public bool Selectable=>Rule==null;
-    public string Detail => Rule!=null ? Rule+"   ·   "+Id : Key.Equals("winget:Parsec.Parsec",StringComparison.OrdinalIgnoreCase) ? "Built-in updater   ·   Select individually to verify Parsec" : ExplicitOnly ? $"{Id}   ·   Requires explicit selection" : Id;
+    public string Detail => Rule!=null ? Rule+"   ·   "+Id : Key.Equals("winget:Parsec.Parsec",StringComparison.OrdinalIgnoreCase) ? "Select individually to verify   ·   Force updates Parsec when closed" : ExplicitOnly ? $"{Id}   ·   Requires explicit selection" : Id;
     public event PropertyChangedEventHandler? PropertyChanged;
     private bool chosen;
     public bool Chosen
