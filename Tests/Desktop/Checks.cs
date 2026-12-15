@@ -22,6 +22,7 @@ internal static class Checks
     {
         AppContext.SetSwitch("Switch.System.Windows.Media.ShouldRenderEvenWhenNoDisplayDevicesAreAvailable",true);
         System.Windows.Media.RenderOptions.ProcessRenderMode=System.Windows.Interop.RenderMode.SoftwareOnly;
+        if(args is ["--inspect-pilot"]) { StatusChecks.Inspect(); return; }
         Expect(Engine.Receipt("RESULT 123 0")== (123,0),"service PID and success");
         Expect(Engine.Receipt("RESULT 42 -1")== (42,-1),"service negative exit preserved");
         foreach(var response in new[]{"BUSY","REJECTED","UNKNOWN","RESULT 0 0","RESULT 75 0 extra","RESULT 5 0\n"})
@@ -37,15 +38,15 @@ internal static class Checks
         var window = new Dashboard();
         string Offer(string state,string version)=>System.Text.Json.JsonSerializer.Serialize(new {
             channel="desktop-edge",installed=DesktopOffer.Version,available="2.0.0-preview."+version,state,approval=new string('A',64)});
-        string offered=Offer("Available","13");
+        string offered=Offer("Available","14");
         var newer=DesktopOffer.Parse(offered,DesktopOffer.Version);
-        var same=DesktopOffer.Parse(Offer("Current","12"),DesktopOffer.Version);
+        var same=DesktopOffer.Parse(Offer("Current","13"),DesktopOffer.Version);
         var older=DesktopOffer.Parse(Offer("Ahead","7"),DesktopOffer.Version);
         Expect(newer.CanInstall && !same.CanInstall && !older.CanInstall,"desktop offer uses numeric order and never downgrades");
         foreach(string invalidOffer in new[]{offered.Replace("desktop-edge","stable"),Offer("Available","7"),
-            Offer("Current","13"),Offer("Available","013"),Offer("Available","65536"),
+            Offer("Current","14"),Offer("Available","013"),Offer("Available","65536"),
             offered.Replace(new string('A',64),"file.exe"),offered.Replace("}",",\"path\":\"bad\"}"),
-            offered.Replace("preview.12","preview.11")})
+            offered.Replace("preview.13","preview.12")})
         {
             bool rejected=false;
             try { DesktopOffer.Parse(invalidOffer,DesktopOffer.Version); } catch(InvalidDataException) { rejected=true; }
@@ -218,7 +219,6 @@ internal static class Checks
         Expect(new Preferences(true,true,SnoozedUntil:long.MaxValue).Notification(null,scan)=="","snooze preserves hovering");
         Expect(new WindowPlan(true,120,60,true,false).Arguments() is ["-Mode","SetSchedule","-Minute","120","-Minutes","60","-Aggressive"],"schedule restart separate");
         Expect(new WindowPlan().Arguments() is ["-Mode","RemoveSchedule"],"schedule opt out");
-        Expect(Journal.Versions("""{"desktop_report":{"Updated":[{"Software":"Tool","Method":"winget","CurrentVersion":"1","Version":"2"}],"Failed":[{"Software":"Agent","Reason":"file in use"}]}}""").Contains("1 → 2"),"versioned history");
         var welcome=new Options(window,new(),false,false,new(),[],true);
         Expect(welcome.Manual.IsChecked==true && !welcome.SignIn && !welcome.ShowTray,"first run manual by default");
         welcome.Monitor.IsChecked=true;
@@ -324,10 +324,11 @@ internal static class Checks
             var pixel=new byte[4];
             live.CopyPixels(new Int32Rect(30,20,1,1),pixel,4,0);
             Expect(pixel[3]!=0,"off-screen dashboard capture is not blank");
-            using var retry=System.Text.Json.JsonDocument.Parse("""{"Failed":[{"Method":"winget","PackageId":"Mozilla.Firefox"},{"Method":"winget","PackageId":"missing"}]}""");
-            Expect(window.RetryTargets(retry.RootElement) is ["winget:Mozilla.Firefox"],"retry intersects exact IDs with current eligible offers");
+            PatchRow[] retry=[new("Failed","Firefox","Mozilla.Firefox","winget","146.0","146.0.1","network"),
+                new("Failed","Missing","missing","winget","1","2","network")];
+            Expect(window.RetryTargets(retry) is ["winget:Mozilla.Firefox"],"retry intersects exact IDs with current eligible offers");
             window.SetBusy(true,"Running");
-            Expect(window.RetryTargets(retry.RootElement).Length==0,"busy runs cannot retry");
+            Expect(window.RetryTargets(retry).Length==0,"busy runs cannot retry");
             window.SetBusy(false,"Done");
             var shot=new PngBitmapEncoder();
             shot.Frames.Add(BitmapFrame.Create(live));
@@ -365,6 +366,7 @@ internal static class Checks
             using var output=File.Create(Path.Combine(Path.GetDirectoryName(args[0])!,pair.Item2+".png"));
             format.Save(output);
         }
+        StatusChecks.Run(window,folder,Expect);
         welcome.Close();
         options.Close();
         window.Close();

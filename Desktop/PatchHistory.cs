@@ -1,0 +1,176 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace Reparo.Desktop;
+
+internal record PatchState(string Label,string Reason="",int Attempts=0,string? Report=null)
+{
+    public string Badge=>Attempts>1 ? $"{Label}  ×{Attempts}" : Label;
+    public string Ink=>Label switch {
+        "Error" or "Blocked"=>"#822235", "Skipped" or "Check again"=>"#805011",
+        "Excluded"=>"#63585D", "New"=>"#325D32", "Updated"=>"#235845", _=>"#34556C" };
+    public string Paper=>Label switch {
+        "Error" or "Blocked"=>"#F7DDDA", "Skipped" or "Check again"=>"#F8EAC7",
+        "Excluded"=>"#EDE6E1", "New"=>"#E0EED3", "Updated"=>"#DBEBDC", _=>"#E1ECF0" };
+}
+
+internal record PatchRow(string Group,string Name,string Id,string Method,string Installed,string Available,string Reason)
+{
+    internal string Source=>Method.ToLowerInvariant() switch {
+        "winget/msstore" or "msstore" or "microsoft store"=>"msstore", _=>Method.ToLowerInvariant() };
+    internal string Identity=>Source=="scoop" ? Name : Id;
+    internal string Key=>Source+":"+Identity;
+    internal static bool Known(string value)=>!string.IsNullOrWhiteSpace(value) && value!="-" && !value.Equals("unknown",StringComparison.OrdinalIgnoreCase);
+    public string Software=>!string.IsNullOrWhiteSpace(Name)?Name:Id.Length>0?Id:"Unspecified item";
+    public string Versions=>Known(Available)?(Known(Installed)?Installed+" → "+Available:"Offered "+Available):Known(Installed)?"Installed "+Installed:"";
+    public string Caption=>string.Join("    ·    ",new[]{State.Label!=Group && Group is "Failed" or "Skipped" ? Group : "", Source switch {
+        "winget"=>"WinGet","msstore"=>"Microsoft Store","scoop"=>"Scoop",_=>Method }, Versions}.Where(v=>v.Length>0));
+    private bool Has(string value)=>Reason.Contains(value,StringComparison.OrdinalIgnoreCase);
+    public PatchState State {
+        get {
+            if(Group=="Updated") return new("Updated");
+            if(Key.Equals("winget:Microsoft.PowerShell",StringComparison.OrdinalIgnoreCase) &&
+              (Has("Runtime host protected") || Has("PowerShell deferred upgrade blocked")))
+                return new("Blocked","Reparo protects its PowerShell runtime. Check the installer and channel before upgrading separately.");
+            if(Has("No verified prompt-free user installer"))
+                return new("Blocked","No verified unattended installer for this user. Review the publisher’s update options.");
+            if(Has("still running") || Has("files in use") || Has("file in use"))
+                return new("Blocked",Name.Equals("beszel-agent",StringComparison.OrdinalIgnoreCase)
+                    ?"The Beszel agent is running. Schedule service downtime before retrying."
+                    :"Files are in use. Save work and close the app before retrying.");
+            if(Has("Runtime host protected")) return new("Blocked","Reparo protects this runtime during selected updates.");
+            if(Has("version locked")) return new("Excluded",Reason);
+            if(Has("blocked") || Has("administrator privileges required") || Has("access denied")) return new("Blocked",Reason);
+            return new(Group switch {"Failed"=>"Error","Skipped"=>"Skipped",_=>"Pending"},Reason);
+        }
+    }
+    public string Explanation=>Group=="Updated" && Reason.Equals("updated",StringComparison.OrdinalIgnoreCase) ? "" : State.Reason.Length>0 ? State.Reason : Reason;
+}
+
+internal record RunDetails(PatchRow[] Rows,string[] Notes,string Restart)
+{
+    internal static readonly string[] Groups=["Failed","Pending","Skipped","Updated"];
+    internal static string Receipt(string log)=>log[..log.LastIndexOf('_')]+"_repair.json";
+    internal static RunDetails? Read(string log)
+    {
+        try {
+            var f=new FileInfo(Receipt(log));
+            if(!f.Exists || f.Length>8*1024*1024 || f.Attributes.HasFlag(FileAttributes.ReparsePoint)) return null;
+            using var doc=JsonDocument.Parse(File.ReadAllBytes(f.FullName));
+            var root=doc.RootElement;
+            if(!root.TryGetProperty("desktop_report",out var report) || report.ValueKind!=JsonValueKind.Object) return null;
+            var rows=new List<PatchRow>();
+            foreach(var group in Groups)
+            {
+                if(!report.TryGetProperty(group,out var arr) || arr.ValueKind!=JsonValueKind.Array) continue;
+                foreach(var row in arr.EnumerateArray())
+                {
+                    if(row.ValueKind!=JsonValueKind.Object) continue;
+                    string Field(string key)=>row.TryGetProperty(key,out var v) && v.ValueKind==JsonValueKind.String ? v.GetString()!.Trim() : "";
+                    rows.Add(new(group,Field("Software"),Field("PackageId"),Field("Method"),Field("CurrentVersion"),Field("Version"),Field("Reason")));
+                }
+            }
+            string[] notes=report.TryGetProperty("Notes",out var n) && n.ValueKind==JsonValueKind.Array
+                ?n.EnumerateArray().Where(s=>s.ValueKind==JsonValueKind.String).Select(s=>s.ToString()).ToArray():[];
+            string reboot=root.TryGetProperty("consequences",out var c) && c.ValueKind==JsonValueKind.Object &&
+                c.TryGetProperty("os_reboot",out var r)?r.ToString():"";
+            return new(rows.ToArray(),notes,reboot);
+        } catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or ArgumentException){return null;}
+    }
+}
+
+internal static class PatchHistory
+{
+    internal static IEnumerable<FileInfo> Logs()
+    {
+        var logs=new List<FileInfo>();
+        foreach(var dir in new[]{
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),"Reparo","Logs"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Reparo","Logs"),
+            Path.Combine(WindowPlan.Root,"Logs")})
+        {
+            try {
+                if(Directory.Exists(dir)) logs.AddRange(new DirectoryInfo(dir).EnumerateFiles("reparo_*.log")
+                    .Where(f=>!f.Attributes.HasFlag(FileAttributes.ReparsePoint) &&
+                        (f.Name.EndsWith("_COMPLETE.log") || f.Name.EndsWith("_FAILED.log") || f.Name.EndsWith("_STALE.log"))));
+            } catch(Exception e) when(e is IOException or UnauthorizedAccessException){ }
+        }
+        return logs.OrderByDescending(f=>f.LastWriteTimeUtc);
+    }
+    internal static Package[] Annotate(Package[] current,IEnumerable<FileInfo> history,string? scoop)
+    {
+        var byKey=new Dictionary<string,List<(PatchRow Row,string Log)>>(StringComparer.OrdinalIgnoreCase);
+        foreach(var file in history.Where(f=>!f.Name.EndsWith("_STALE.log")).Take(32))
+        {
+            var report=RunDetails.Read(file.FullName);
+            if(report==null) continue;
+            // Each source/package has at most one vote per run. Errors precede skips.
+            foreach(var row in report.Rows.Where(r=>r.Identity.Length>0 && r.Source is "winget" or "msstore" or "scoop")
+                .DistinctBy(r=>r.Key,StringComparer.OrdinalIgnoreCase))
+            {
+                // Selection can reject the runtime before it resolves either version.
+                // This policy message is neither a versioned attempt nor a new offer.
+                if(row.Group=="Skipped" && !PatchRow.Known(row.Installed) && !PatchRow.Known(row.Available) &&
+                    row.Reason.Contains("Runtime host protected",StringComparison.OrdinalIgnoreCase)) continue;
+                if(!byKey.TryGetValue(row.Key,out var found)) byKey[row.Key]=found=[];
+                found.Add((row,file.FullName));
+            }
+        }
+        var all=current.ToList();
+        if(!string.IsNullOrWhiteSpace(scoop))
+        {
+            foreach(var records in byKey.Values)
+            {
+                var row=records[0].Row;
+                if(row.Source=="scoop" && row.Group!="Updated" && ConfirmScoop(row,scoop))
+                    all.Add(new(row.Name,row.Name,"scoop",row.Installed,row.Available));
+            }
+        }
+        return all.Select(p=>{
+            PatchState? state=null;
+            if(byKey.TryGetValue(p.Key,out var records))
+            {
+                bool Match(PatchRow row)=>PatchRow.Known(row.Installed) && PatchRow.Known(row.Available) &&
+                    row.Installed==p.Installed && row.Available==p.Available;
+                var (last,file)=records[0];
+                if(Match(last))
+                {
+                    int attempts=records.TakeWhile(r=>Match(r.Row) && r.Row.Group!="Updated").Count();
+                    state=last.Group=="Updated"
+                        ?new("Check again","The same version is still offered after a reported update. Verify the installed version.",0,file)
+                        :last.State with {Attempts=attempts,Report=file};
+                }
+            }
+            return p with {Previous=state};
+        }).OrderBy(p=>p.Name,StringComparer.CurrentCultureIgnoreCase).ToArray();
+    }
+
+    // A Scoop report is never an executable target. Confirm the installed and
+    // cached offer versions in the user's own bucket before showing a tracked row.
+    private static bool ConfirmScoop(PatchRow row,string root)
+    {
+        static bool Safe(string value)=>Regex.IsMatch(value,@"\A[A-Za-z0-9][A-Za-z0-9_.+-]{0,126}\z") && !value.Contains("..");
+        static string Field(string path,string property)
+        {
+            var file=new FileInfo(path);
+            if(!file.Exists || file.Length>1024*1024 || file.Attributes.HasFlag(FileAttributes.ReparsePoint)) return "";
+            using var doc=JsonDocument.Parse(File.ReadAllBytes(path));
+            return doc.RootElement.TryGetProperty(property,out var v)?v.GetString()??"":"";
+        }
+        try {
+            if(!Safe(row.Name) || !Path.IsPathFullyQualified(root) || !PatchRow.Known(row.Installed) || !PatchRow.Known(row.Available) ||
+               row.Installed==row.Available) return false;
+            string dir=Path.Combine(root,"apps",row.Name,"current");
+            string bucket=Field(Path.Combine(dir,"install.json"),"bucket");
+            if(!Safe(bucket) || Field(Path.Combine(dir,"manifest.json"),"version")!=row.Installed) return false;
+            string folder=Path.Combine(root,"buckets",bucket);
+            string leaf=row.Name+".json";
+            return Field(Path.Combine(folder,"bucket",leaf),"version")==row.Available ||
+                Field(Path.Combine(folder,leaf),"version")==row.Available;
+        } catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException or ArgumentException or InvalidOperationException){return false;}
+    }
+}

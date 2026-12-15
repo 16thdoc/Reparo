@@ -1,10 +1,10 @@
-# Reparo Desktop 2.0.0-preview.12
+# Reparo Desktop 2.0.0-preview.13
 
 The activity strip follows a live process and its creation timestamp. Click the
 progress bar or Activity for recent steps and a diagnostic ID. The bar counts
 completed positions in a known package queue. Unmeasured phases have no
 percentage. History can retry failed apps only by matching the source and
-package ID against eligible offers. Retry asks again without force or reboot.
+package ID and both versions against eligible offers. Retry asks again without force or reboot.
 Recheck after interruption. Reparo never replays a saved command line.
 
 Local engine debug logging is on by default in the installed preview.
@@ -125,9 +125,9 @@ attempt. If setup fails, only a verified original or approved installation
 can reopen automatically. Use the retained installer for local repair if
 verification fails.
 
-Preview 12 pairs a road over the mountains with
-[“The Road goes ever on and on”](https://wist.info/tolkien-jrr/30495/)
-from J. R. R. Tolkien’s *The Fellowship of the Ring*, book 1, chapter 1.
+Preview 13 pairs a magnifying glass with
+[“There is nothing like looking, if you want to find something”](https://www.somersetcentral.org/ourpages/auto/2013/1/31/74549160/TheHobbit-J_R_R_%20TolkienEBook.pdf#page=44)
+from J. R. R. Tolkien’s *The Hobbit*, chapter 4.
 
 The Windows client compiles the user launcher outside the packaged .NET
 runtime directory. A running Parsec client can have two processes. The
@@ -193,6 +193,30 @@ Raw receipts keep command diagnostics. The short repair handoff remains availabl
 An inaccessible result requires inspecting the logs before retrying.
 
 ## History and exclusions
+
+The Status column shows pending offers and calls out new ones between two
+complete checks in the same session. Hover for the reason. Click a status
+with a matching result to open the run. An **Error**, **Skipped** or
+**Blocked** badge follows the exact source, package ID, installed version and
+offer. A multiplier counts consecutive matching reports among the 32 most
+recent finished runs. Other apps, interrupted runs and runtime protections
+without a version do not count. A changed
+version clears the earlier result. **Check again** means the manager reported
+an update and the same offer is still visible. An active exclusion takes priority.
+
+WinGet and Store provide the selectable list. An unresolved Scoop item appears
+as a read-only row when both the local install and cached bucket still match
+the report. Reparo does not refresh buckets to build this list. This can show
+why a service like Beszel blocked maintenance without stopping the service.
+PowerShell remains protected during selected and deferred upgrades.
+
+**View results** and **History** share a filterable report. Needs attention
+includes errors and known blockers. Technical details preserves the original
+reasons, notes, recommended actions and report path. Retry rechecks the
+eligible version pair and skips blocked items, exclusions and interrupted runs.
+If the structured report is missing or invalid, the saved text remains available.
+This is a Windows desktop view of existing local data. Native Linux and the
+stable CLI keep their text summaries and release identities.
 
 History reads final machine and per-user reports plus protected maintenance
 logs. New receipts include installed and offered versions where supplied by
@@ -271,7 +295,7 @@ and an automatic restart cannot start late.
 
 ## Installer and rollback
 
-Run Reparo-2.0.0-preview.12-Setup-x64.exe on Windows x64. Close the preview and
+Run Reparo-2.0.0-preview.13-Setup-x64.exe on Windows x64. Close the preview and
 exit the seal first. The unsigned EXE requires administrator approval, carries
 a self-contained .NET desktop app and installs its embedded MSI. A recognized
 unmanaged Preview 2 is backed up before migration. Unknown contents block
@@ -312,7 +336,7 @@ manifest pins the CLI source separately.
 Use the WiX 5.0.2 CLI and an empty output path. Build.ps1 publishes a
 self-contained win-x64 application, packages the MSI and embeds it in the EXE.
 Use --verify to check the embedded payload without installing. The preview
-uses internal MSI version 1.99.12 so a future stable 2.0 upgrade remains possible.
+uses internal MSI version 1.99.13 so a future stable 2.0 upgrade remains possible.
 
 ~~~powershell
 .\deploy\DesktopSetup\Build.ps1 -Output C:\Build\Reparo4 -Wix C:\Tools\wix.exe

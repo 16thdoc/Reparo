@@ -1,0 +1,165 @@
+<Window x:Class="Reparo.Desktop.ResultsWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="clr-namespace:Reparo.Desktop"
+    Title="Reparo   ·   Update results" Width="930" Height="635" MinWidth="780" MinHeight="455"
+    WindowStartupLocation="CenterOwner" Background="#FBF4E5" Foreground="#33251C"
+    FontFamily="Segoe UI" FontSize="14" UseLayoutRounding="True">
+  <Window.Resources>
+    <Style TargetType="Button">
+      <Setter Property="Padding" Value="12,7"/>
+      <Setter Property="Foreground" Value="#68222D"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Background" Value="#FFFBF0"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Box" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}"
+                    BorderThickness="1" BorderBrush="#C2A16C" CornerRadius="5">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Box" Property="Opacity" Value=".78"/></Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="#3B141A"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="RadioButton">
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Margin" Value="0,0,6,0"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="RadioButton">
+            <Border x:Name="Box" CornerRadius="5" Background="#FBF2DF" BorderBrush="#D1B789" BorderThickness="1" Padding="11,8">
+              <ContentPresenter x:Name="Label" TextElement.Foreground="#624127" TextElement.FontWeight="SemiBold"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Box" Property="Background" Value="#711F2F"/>
+                <Setter TargetName="Box" Property="BorderBrush" Value="#711F2F"/>
+                <Setter TargetName="Label" Property="TextElement.Foreground" Value="#FFF5DC"/>
+              </Trigger>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="#77321F"/></Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="#18100B"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+  </Window.Resources>
+  <Grid Background="#FBF4E5">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="96"/><RowDefinition/><RowDefinition Height="Auto"/>
+    </Grid.RowDefinitions>
+    <Border Background="#EDDBB3" BorderBrush="#AC8048" BorderThickness="0,0,0,1">
+      <Grid ClipToBounds="True">
+        <local:Chart Opacity=".52"/>
+        <DockPanel Margin="22,0">
+          <Image Width="67" Height="67" Margin="0,0,14,0" Source="Artwork/Reparo.png" RenderOptions.BitmapScalingMode="HighQuality"/>
+          <Border DockPanel.Dock="Right" VerticalAlignment="Center" Background="#FFF5DA" BorderBrush="#B78A52"
+                  BorderThickness="1" CornerRadius="15" Padding="13,6" Margin="10,0,0,0">
+            <TextBlock x:Name="Restart" Foreground="#653922" FontWeight="SemiBold" FontSize="13"/>
+          </Border>
+          <StackPanel VerticalAlignment="Center">
+            <TextBlock x:Name="Heading" FontFamily="Palatino Linotype" FontSize="29" Foreground="#67182A" TextTrimming="CharacterEllipsis"/>
+            <TextBlock x:Name="When" Foreground="#664426" TextTrimming="CharacterEllipsis"/>
+          </StackPanel>
+        </DockPanel>
+      </Grid>
+    </Border>
+    <DockPanel Grid.Row="1" Margin="20,14,20,12">
+      <DockPanel x:Name="Navigation" DockPanel.Dock="Left" Width="200" Margin="0,0,16,0">
+        <TextBlock DockPanel.Dock="Top" Text="RUN HISTORY" FontSize="12" Foreground="#795434" FontWeight="SemiBold" Margin="3,8,0,12"/>
+        <TextBlock x:Name="Self" DockPanel.Dock="Bottom" TextWrapping="Wrap" FontSize="12" Foreground="#653922" Margin="0,7,0,0"/>
+        <ListBox x:Name="Sessions" Background="Transparent" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                 AutomationProperties.Name="Maintenance runs">
+          <ListBox.ItemContainerStyle>
+            <Style TargetType="ListBoxItem">
+              <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+              <Setter Property="Template">
+                <Setter.Value>
+                  <ControlTemplate TargetType="ListBoxItem">
+                    <Border x:Name="Run" Padding="10,9" BorderBrush="#DCC9A5" Background="Transparent" BorderThickness="0,0,0,1">
+                      <ContentPresenter/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Run" Property="Background" Value="#F2E3C7"/></Trigger>
+                      <Trigger Property="IsSelected" Value="True">
+                        <Setter TargetName="Run" Property="Background" Value="#F1DBB3"/>
+                        <Setter TargetName="Run" Property="BorderBrush" Value="#792337"/>
+                        <Setter TargetName="Run" Property="BorderThickness" Value="3,0,0,0"/>
+                      </Trigger>
+                    </ControlTemplate.Triggers>
+                  </ControlTemplate>
+                </Setter.Value>
+              </Setter>
+            </Style>
+          </ListBox.ItemContainerStyle>
+        </ListBox>
+      </DockPanel>
+      <Grid>
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+        <WrapPanel x:Name="FilterBar" Margin="0,0,0,11">
+          <RadioButton x:Name="All" Tag="All" IsChecked="True"/>
+          <RadioButton x:Name="Issues" Tag="Issues"/>
+          <RadioButton x:Name="Updated" Tag="Updated"/>
+          <RadioButton x:Name="Skipped" Tag="Skipped"/>
+          <RadioButton x:Name="Pending" Tag="Pending"/>
+        </WrapPanel>
+        <Border Grid.Row="1" x:Name="Advice" Background="#F4E5C5" BorderBrush="#AF773E" BorderThickness="3,0,0,0"
+                Padding="12,9" Margin="0,0,0,10">
+          <TextBlock x:Name="ActionText" TextWrapping="Wrap" FontSize="13" Foreground="#5B3921" MaxHeight="72" TextTrimming="CharacterEllipsis"/>
+        </Border>
+        <Border Grid.Row="2" BorderThickness="1" CornerRadius="6" BorderBrush="#C8A875" Background="#FFFDF6">
+          <Grid>
+            <ListBox x:Name="Rows" AutomationProperties.Name="Update outcomes" HorizontalContentAlignment="Stretch"
+                     Background="Transparent" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                     VirtualizingPanel.ScrollUnit="Pixel" Padding="3,0">
+              <ListBox.ItemTemplate>
+                <DataTemplate>
+                  <Border BorderBrush="#E8D9B8" BorderThickness="0,0,0,1" Padding="10,10">
+                    <Grid>
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="108"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                      <Border VerticalAlignment="Top" HorizontalAlignment="Left" Background="{Binding State.Paper}" CornerRadius="4" Padding="10,4">
+                        <TextBlock Text="{Binding State.Label}" Foreground="{Binding State.Ink}" FontWeight="SemiBold" FontSize="12"/>
+                      </Border>
+                      <StackPanel Grid.Column="1">
+                        <TextBlock Text="{Binding Software}" FontSize="15" FontWeight="SemiBold" Foreground="#3F261B" TextWrapping="Wrap"/>
+                        <TextBlock Text="{Binding Caption}" Margin="0,2,0,0" Foreground="#806044" FontSize="13" TextWrapping="Wrap"/>
+                        <TextBlock Text="{Binding Explanation}" Foreground="#54392C" Margin="0,4,0,0" TextWrapping="Wrap">
+                          <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                              <Style.Triggers><Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers>
+                            </Style>
+                          </TextBlock.Style>
+                        </TextBlock>
+                      </StackPanel>
+                    </Grid>
+                  </Border>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+            <TextBox x:Name="Message" VerticalScrollBarVisibility="Auto" Padding="18" TextWrapping="Wrap" IsReadOnly="True"
+                     Background="#FFFDF6" BorderThickness="0" Foreground="#533624" FontSize="15"/>
+            <TextBox x:Name="Technical" Visibility="Collapsed" IsReadOnly="True" Background="#FFFDF6" Foreground="#3D271F"
+                     FontFamily="Consolas" FontSize="13" Padding="13" BorderThickness="0" VerticalScrollBarVisibility="Auto"
+                     HorizontalScrollBarVisibility="Auto" AutomationProperties.Name="Technical details"/>
+          </Grid>
+        </Border>
+      </Grid>
+    </DockPanel>
+    <Border Grid.Row="2" Background="#F1E1C1" BorderBrush="#C7A573" BorderThickness="0,1,0,0" Padding="20,11">
+      <DockPanel>
+        <Button DockPanel.Dock="Right" IsCancel="True" Content="Close" Background="#712236" Foreground="#FFF7E0" Padding="22,7"/>
+        <WrapPanel>
+          <Button x:Name="Details" Margin="0,0,8,0" Content="Technical details"/>
+          <Button x:Name="Copy" Margin="0,0,8,0" Content="Copy diagnostic ID"/>
+          <Button x:Name="Retry" Margin="0,0,8,0"/>
+        </WrapPanel>
+      </DockPanel>
+    </Border>
+  </Grid>
+</Window>

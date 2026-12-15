@@ -19,17 +19,17 @@ $Wix=(Resolve-Path -LiteralPath $Wix).Path
 $versionText=& $Wix --version
 if ($LASTEXITCODE -or $versionText -notlike '5.0.2+*') { throw 'Build with the pinned WiX CLI 5.0.2.' }
 $work=(New-Item -Path $Output -ItemType Directory -ErrorAction Stop).FullName
-$version='1.99.12'
+$version='1.99.13'
 $name='Reparo Desktop Preview'
 $cli='reparo2'
 $upgrade='{4E25FF81-5956-4243-910C-2B6EC3BC56C0}'
-$stem='Reparo-2.0.0-preview.12-Setup-x64'
+$stem='Reparo-2.0.0-preview.13-Setup-x64'
 if ($Validation) {
     $name='Reparo Validation 01a26ec3'
     $cli='reparo-validation-01a26ec3'
     $upgrade='{301608CB-C16E-48F3-80FE-E476BCF02F17}'
     $stem='ValidationOnly'
-    if ($PreviousValidation) { $version='1.99.11' }
+    if ($PreviousValidation) { $version='1.99.12' }
 }
 $product=([guid]::NewGuid().ToString('B')).ToUpperInvariant()
 if (-not $Published) {
@@ -59,7 +59,7 @@ if ((Get-FileHash "$source\Reparo.ps1").Hash -ne (Get-FileHash "$Published\Repar
 if ((Get-FileHash "$source\Desktop\CatchUp.ps1").Hash -ne (Get-FileHash "$Published\CatchUp.ps1").Hash) { throw 'Catch Up controller mismatch.' }
 if ((Get-FileHash "$source\deploy\DesktopPreview\Update-ReparoPreview.ps1").Hash -ne (Get-FileHash "$Published\Update-ReparoPreview.ps1").Hash) { throw 'Desktop updater mismatch.' }
 if ((Get-FileHash "$source\Desktop\Publisher.ps1").Hash -ne (Get-FileHash "$Published\Publisher.ps1").Hash) { throw 'Publisher adapter mismatch.' }
-if ((Get-Item -LiteralPath "$Published\Reparo.Desktop.exe").VersionInfo.FileVersion -ne '2.0.0.12') { throw 'Unexpected app version.' }
+if ((Get-Item -LiteralPath "$Published\Reparo.Desktop.exe").VersionInfo.FileVersion -ne '2.0.0.13') { throw 'Unexpected app version.' }
 if (Get-ChildItem -LiteralPath $Published -Directory) { throw 'Unexpected nested publish output. Review the package layout.' }
 $service='ReparoMaintenancePreview'
 if ($Validation) { $service='ReparoMaintenanceValidation01a26ec3' }
@@ -111,7 +111,7 @@ $options=@('/nologo','/target:winexe','/platform:x64','/optimize+','/warnaserror
 if ($Validation) { $options+='/define:VALIDATION' }
 & $csc @options
 if($LASTEXITCODE){ throw 'Setup compilation failed.' }
-$record=[ordered]@{name=$name;preview='2.0.0-preview.12';msiVersion=$version;product=$product;upgrade=$upgrade;validation=[bool]$Validation;
+$record=[ordered]@{name=$name;preview='2.0.0-preview.13';msiVersion=$version;product=$product;upgrade=$upgrade;validation=[bool]$Validation;
     msi=$msi;msiHash=$hash;setup=$exe;setupHash=(Get-FileHash $exe).Hash;fileCount=$files.Count;wix=$versionText;
     head=(git -C $source rev-parse HEAD);cliHash=(Get-FileHash "$Published\Reparo.ps1").Hash}
 $record|ConvertTo-Json|Set-Content -LiteralPath "$work\build.json" -Encoding UTF8

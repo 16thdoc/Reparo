@@ -166,21 +166,31 @@
         <Border Background="#F0E2C5" BorderThickness="0,0,0,1" BorderBrush="#D9BC8B" CornerRadius="6,6,0,0">
           <Grid Margin="15,0">
             <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="35"/><ColumnDefinition Width="*"/><ColumnDefinition Width="144"/>
-              <ColumnDefinition Width="155"/><ColumnDefinition Width="146"/>
+              <ColumnDefinition Width="35"/><ColumnDefinition Width="*"/><ColumnDefinition Width="130"/>
+              <ColumnDefinition Width="127"/><ColumnDefinition Width="117"/><ColumnDefinition Width="126"/>
             </Grid.ColumnDefinitions>
             <CheckBox x:Name="SelectAll" AutomationProperties.Name="Select all listed applications" ToolTip="Select all listed applications"/>
             <TextBlock Grid.Column="1" Text="APPLICATION" Style="{StaticResource Label}"/>
             <TextBlock Grid.Column="2" Text="SOURCE" Style="{StaticResource Label}"/>
             <TextBlock Grid.Column="3" Text="INSTALLED" Style="{StaticResource Label}"/>
             <TextBlock Grid.Column="4" Text="AVAILABLE" Style="{StaticResource Label}"/>
+            <TextBlock Grid.Column="5" Text="STATUS" Style="{StaticResource Label}"/>
           </Grid>
         </Border>
         <ListView x:Name="Packages" Grid.Row="1" BorderThickness="0" Background="Transparent"
             ScrollViewer.HorizontalScrollBarVisibility="Disabled" Padding="0" ScrollViewer.CanContentScroll="True">
           <ListView.ItemTemplate>
             <DataTemplate>
-              <Grid Background="Transparent">
+              <Grid Background="Transparent" ToolTip="{Binding Hint}" ToolTipService.ShowDuration="30000">
+                <Grid.Style>
+                  <Style TargetType="Grid">
+                    <Style.Triggers>
+                      <DataTrigger Binding="{Binding Tracked}" Value="True">
+                        <Setter Property="ContextMenuService.IsEnabled" Value="False"/>
+                      </DataTrigger>
+                    </Style.Triggers>
+                  </Style>
+                </Grid.Style>
                 <Grid.ContextMenu>
                   <ContextMenu>
                     <MenuItem Header="Skip next update" Tag="Once" Click="RuleClick"/>
@@ -191,11 +201,11 @@
                   </ContextMenu>
                 </Grid.ContextMenu>
                 <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="35"/><ColumnDefinition Width="*"/><ColumnDefinition Width="144"/>
-                  <ColumnDefinition Width="155"/><ColumnDefinition Width="146"/>
+                  <ColumnDefinition Width="35"/><ColumnDefinition Width="*"/><ColumnDefinition Width="130"/>
+                  <ColumnDefinition Width="127"/><ColumnDefinition Width="117"/><ColumnDefinition Width="126"/>
                 </Grid.ColumnDefinitions>
                 <CheckBox IsEnabled="{Binding Selectable}" IsChecked="{Binding Chosen, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="{Binding Name}"/>
-                <StackPanel Grid.Column="1" Margin="0,0,16,0" ToolTip="{Binding Id}">
+                <StackPanel Grid.Column="1" Margin="0,0,16,0">
                   <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="15" TextTrimming="CharacterEllipsis"/>
                   <TextBlock Text="{Binding Detail}" Foreground="{StaticResource Soft}" FontSize="12" TextTrimming="CharacterEllipsis"/>
                 </StackPanel>
@@ -203,6 +213,21 @@
                 <TextBlock Grid.Column="3" Text="{Binding Installed}" Style="{StaticResource Cell}" Foreground="{StaticResource Soft}"/>
                 <TextBlock Grid.Column="4" Text="{Binding Available}" Style="{StaticResource Cell}"
                            FontWeight="SemiBold" Foreground="{StaticResource Wine}"/>
+                <Button Grid.Column="5" Click="PatchClick" Content="{Binding Patch.Badge}"
+                        HorizontalAlignment="Left" VerticalAlignment="Center" Padding="10,4" FontSize="12"
+                        AutomationProperties.HelpText="{Binding Hint}" Background="{Binding Patch.Paper}"
+                        Foreground="{Binding Patch.Ink}" BorderBrush="{Binding Patch.Ink}">
+                  <Button.Style>
+                    <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                      <Style.Triggers>
+                        <DataTrigger Binding="{Binding Patch.Report}" Value="{x:Null}">
+                          <Setter Property="IsHitTestVisible" Value="False"/>
+                          <Setter Property="Focusable" Value="False"/>
+                        </DataTrigger>
+                      </Style.Triggers>
+                    </Style>
+                  </Button.Style>
+                </Button>
               </Grid>
             </DataTemplate>
           </ListView.ItemTemplate>

@@ -164,7 +164,9 @@ internal static class Engine
         if (store.Partial) issues.Add("Store check incomplete.");
         if (windows==null) issues.Add("Windows cache unavailable.");
         if (reboot==null) issues.Add("Restart status unknown.");
-        return new Scan(packages.Apps.Concat(store.Apps).OrderBy(p=>p.Name).ToArray(),windows,reboot,issues.ToArray(),DateTime.Now);
+        var scoop=Environment.GetEnvironmentVariable("SCOOP")??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),"scoop");
+        var apps=await Task.Run(()=>PatchHistory.Annotate([..packages.Apps,..store.Apps],PatchHistory.Logs(),scoop));
+        return new Scan(apps,windows,reboot,issues.ToArray(),DateTime.Now);
     }
 
     // Standard-only fallback after the service is unavailable. No automatic
@@ -256,7 +258,7 @@ internal static class Engine
         return start;
     }
 
-    internal static async Task<(bool Success,string Summary)> Run(Request run,Guid? trace=null,Func<bool>? offerOnce=null)
+    internal static async Task<(bool Success,string Summary,string? File)> Run(Request run,Guid? trace=null,Func<bool>? offerOnce=null)
     {
         var began=DateTime.UtcNow.AddSeconds(-2);
         bool elevated=true;
@@ -265,7 +267,7 @@ internal static class Engine
         if (reply=="UNAVAILABLE")
         {
             elevated=offerOnce?.Invoke()==true;
-            if (!elevated && AdminAction(run) is string reason) return (false,reason);
+            if (!elevated && AdminAction(run) is string reason) return (false,reason,null);
             var start=elevated?Once(run):Worker(run);
             if (!elevated) start.Environment["REPARO_USER_ONLY"]="1";
             try
@@ -275,7 +277,7 @@ internal static class Engine
                 pid=process.Id;code=process.ExitCode;
             }
             catch(System.ComponentModel.Win32Exception ex) when(ex.NativeErrorCode==1223)
-            { return (false,"Approval cancelled. No update started."); }
+            { return (false,"Approval cancelled. No update started.",null); }
         }
         else (pid,code)=Receipt(reply);
         DiagnosticLog.Current.Record(ActivityKind.Update,ActivityState.WorkerExited,request:run,trace:trace,exit:code,pid:pid);
@@ -285,7 +287,7 @@ internal static class Engine
             var description=job?.Summary??"No active Catch Up job.";
             if (run.Target==Scope.Cancel && code==0 && job?.Active==true)
                 description="Cancellation requested. The current pass can finish.\n"+description;
-            return (code==0 && (run.Target==Scope.Cancel || (job!=null && job.State!="Stopped")),description);
+            return (code==0 && (run.Target==Scope.Cancel || (job!=null && job.State!="Stopped")),description,null);
         }
         var root=Path.Combine(elevated?Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData):Local,"Reparo","Logs");
         try
@@ -302,10 +304,10 @@ internal static class Engine
                     report.Contains("Remote access protected",StringComparison.OrdinalIgnoreCase) ||
                     (run.Target==Scope.Selected && Regex.IsMatch(report,@"(?im)^Skipped\s*\r?\n[ \t]+(?!None\b|-{2,})\S"));
                 if (run.Reboot && !elevated) report+="\n\nSkipped automatic restart. Administrator privileges required.";
-                return (!needsReview && (!run.Reboot || elevated) && code==0 && files[0].Name.EndsWith("_COMPLETE.log",StringComparison.OrdinalIgnoreCase),Journal.WithTrace(files[0].FullName,report)+"\n\n"+files[0].FullName);
+                return (!needsReview && (!run.Reboot || elevated) && code==0 && files[0].Name.EndsWith("_COMPLETE.log",StringComparison.OrdinalIgnoreCase),Journal.WithTrace(files[0].FullName,report),files[0].FullName);
             }
         }
         catch(Exception) { /* Never repeat a run when its result is inaccessible. */ }
-        return (false,$"Worker {pid} exited with code {code}. Result unverified. Inspect {root} before retrying.");
+        return (false,$"Worker {pid} exited with code {code}. Result unverified. Inspect {root} before retrying.",null);
     }
 }

@@ -101,6 +101,7 @@ internal sealed class Host : IDisposable
     private bool checking,updating,failed,leaving,optionsOpen,exitWhenDone;
     private readonly DispatcherTimer progress=new() {Interval=TimeSpan.FromSeconds(2)};
     private string results="";
+    private string? resultFile;
     private static readonly string StatePath=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "Reparo","Desktop","status.json");
 
@@ -281,6 +282,7 @@ internal sealed class Host : IDisposable
                 {
                     var file=previous.Session+(File.Exists(previous.Session+"_FAILED.log")?"_FAILED.log":"_COMPLETE.log");
                     failed=previous.Failed>0 || !File.Exists(file) || file.EndsWith("_FAILED.log");
+                    resultFile=File.Exists(file)?file:null;
                     results="Diagnostic ID    "+previous.Trace+"\n\n"+previous.Counts;
                     try { results+="\n\n"+Journal.Report(file); }
                     catch(Exception) { results+="\n\nFinal report unavailable. Check History before retrying."; }
@@ -317,6 +319,7 @@ internal sealed class Host : IDisposable
             if (job?.State=="Stopped" && (window.CatchUpActive || results.Length==0))
             {
                 failed=true;
+                resultFile=null;
                 results=job.Summary;
                 window.Results.Visibility=Visibility.Visible;
             }
@@ -406,7 +409,7 @@ internal sealed class Host : IDisposable
         Draw();
         try
         {
-            var current=Filter(await Engine.Discover(),Exclusion.Read());
+            var current=Filter(await Engine.Discover(),Exclusion.Read()).MarkNew(last);
             DiagnosticLog.Current.Record(ActivityKind.Scan,current.Issues.Length==0? ActivityState.Finished:ActivityState.Partial,clock,current,trace:trace);
             if (leaving) return;
             var notice=settings.Notification(last,current);
@@ -456,6 +459,7 @@ internal sealed class Host : IDisposable
             if (MessageBox.Show(window,"Stop Catch Up after the active installer finishes?","Reparo · Catch Up",
                 MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes) return;
             cancelling=true;
+            resultFile=null;
             try { results=(await Engine.Run(request,Guid.NewGuid(),OfferOnce)).Summary; }
             catch(Exception ex) { results=ex.Message; }
             finally { cancelling=false; window.Results.Visibility=Visibility.Visible; PollJob(); }
@@ -480,11 +484,13 @@ internal sealed class Host : IDisposable
             failed=!outcome.Success;
             DiagnosticLog.Current.Record(ActivityKind.Update,failed?ActivityState.Failed:ActivityState.Finished,clock,request:request,trace:trace);
             window.Results.Content="View results";
+            resultFile=outcome.File;
             results=outcome.Summary;
         }
         catch(Exception error)
         {
             DiagnosticLog.Current.Record(ActivityKind.Update,ActivityState.Failed,clock,request:request,error:error,trace:trace);
+            resultFile=null;
             results=error.Message;
             failed=true;
         }
@@ -502,24 +508,7 @@ internal sealed class Host : IDisposable
         }
     }
 
-    private void ShowResults()
-    {
-        var text=new System.Windows.Controls.TextBox {
-            Text=results, IsReadOnly=true,TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=System.Windows.Controls.ScrollBarVisibility.Auto,
-            Padding=new Thickness(20), FontSize=14,Background=window.Background
-        };
-        var panel=new System.Windows.Controls.DockPanel();
-        if (results.StartsWith("Diagnostic ID    ") && Guid.TryParse(results.Split('\n')[0][17..],out var id))
-        {
-            var copy=new System.Windows.Controls.Button {Content="Copy diagnostic ID",Padding=new Thickness(10,6,10,6)};
-            copy.Click+=(_,_)=>Journal.CopyId(id);
-            System.Windows.Controls.DockPanel.SetDock(copy,System.Windows.Controls.Dock.Bottom);
-            panel.Children.Add(copy);
-        }
-        panel.Children.Add(text);
-        TitleBar.StyleWindow(new Window { Title="Reparo · Last update",Content=panel,Owner=window,Height=520,Width=740,
-            WindowStartupLocation=WindowStartupLocation.CenterOwner }).ShowDialog();
-    }
+    private void ShowResults()=>Journal.ShowResult(window,resultFile,results);
 
     private void Exit()
     {
