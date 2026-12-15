@@ -61,7 +61,7 @@ function Set-MaintenanceTask($Name,$At=$null) {
     if ($null -eq $At -and $old) { return }
     $trigger=if ($null -eq $At) { New-ScheduledTaskTrigger -AtLogOn -User $sid }
              else { New-ScheduledTaskTrigger -Daily -At ([datetime]::Today.AddMinutes($At)) }
-    $action=New-ScheduledTaskAction -Execute $shell -Argument (Get-MaintenanceArguments $Name) -WorkingDirectory $PSScriptRoot
+    $action=New-ScheduledTaskAction -Execute $shell -Argument (Get-MaintenanceArguments $Name) -WorkingDirectory ([Environment]::SystemDirectory)
     $principal=New-ScheduledTaskPrincipal -UserId $sid -LogonType Interactive -RunLevel Highest
     $settings=New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries
     Register-ScheduledTask -TaskName $Name -TaskPath '\' -Description "Reparo Desktop Preview / $Name / $sid" -Trigger $trigger -Action $action -Principal $principal -Settings $settings -Force:([bool]$old) -ErrorAction Stop | Out-Null
@@ -166,7 +166,7 @@ function Invoke-FullPass([bool]$ForcePass,$Hash) {
     $previousController=$env:REPARO_DIAGNOSTIC_CONTROLLER
     try {
         $env:REPARO_DIAGNOSTIC_CONTROLLER=if ($Mode -eq 'Scheduled') {'scheduled'} else {'catch-up'}
-        $worker=Start-Process -FilePath $shell -ArgumentList $argsText -WindowStyle Hidden -WorkingDirectory $PSScriptRoot -PassThru
+        $worker=Start-Process -FilePath $shell -ArgumentList $argsText -WindowStyle Hidden -WorkingDirectory ([Environment]::SystemDirectory) -PassThru
     } finally { $env:REPARO_DIAGNOSTIC_CONTROLLER=$previousController }
     try {
         $worker.WaitForExit()

@@ -16,7 +16,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Win32.SafeHandles;
 
-[assembly: System.Reflection.AssemblyFileVersion("2.0.0.8")]
+[assembly: System.Reflection.AssemblyFileVersion("2.0.0.13")]
 
 internal static class MaintenancePlan
 {
@@ -25,6 +25,7 @@ internal static class MaintenancePlan
     private const string App = @"(?:winget|msstore):[A-Za-z0-9][A-Za-z0-9._+-]{0,159}";
     private static readonly Regex Allowed = new Regex(
         @"\A(?:-Version|-Update|-WindowsUpdate|-Force(?: -AllowReboot)?|-ThirdParty(?: -Force)?"+
+        @"|-DesktopUpdate [0-9A-F]{64} [a-f0-9]{32}"+
         @"|-App "+App+@"(?:,"+App+@"){0,99}(?: -Force)?"+
         @"|-CatchUp(?: -Force)?(?: -AllowReboot -MaxReboots (?:[1-9]|10))?|-CancelCatchUp"+
         @"|-Mode RemoveSchedule|-Mode SetSchedule -Minute (?:0|[1-9][0-9]{0,3}) -Minutes (?:30|60|90|120|180|240|360)(?: -Aggressive)?(?: -AutoRestart)?)\z",
@@ -193,7 +194,16 @@ internal sealed class Maintenance : ServiceBase
             {
                 string action=request.Split(' ')[0];
                 Audit("Accepted "+action+" in session "+session);
-                string receipt=RunInSession(request,session);
+                string receipt;
+                // A Desktop worker takes the controller's exclusive update.lock
+                // before checking for active work. Other service jobs hold a
+                // shared handle through completion, including worker startup.
+                using (var lease=Lease(request))
+                {
+                    if (lease==null && !request.StartsWith("-DesktopUpdate ",StringComparison.Ordinal))
+                    { Send(p,"BUSY");return; }
+                    receipt=RunInSession(request,session);
+                }
                 Audit(action+" completed: "+receipt);
                 Send(p,receipt);
             }
@@ -205,6 +215,23 @@ internal sealed class Maintenance : ServiceBase
             try { Send(p,"UNKNOWN "+error.HResult.ToString("X8")); } catch { }
         }
         finally { Interlocked.Decrement(ref clients); }
+    }
+
+    static FileStream Lease(string request)
+    {
+        if (request.StartsWith("-DesktopUpdate ",StringComparison.Ordinal)) return null;
+        #if VALIDATION
+        string directory=Root;
+        #else
+        string directory=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"Reparo Preview Updates");
+        #endif
+        Directory.CreateDirectory(directory);
+        string file=Path.Combine(directory,"update.lock");
+        if ((File.GetAttributes(directory)&FileAttributes.ReparsePoint)!=0 ||
+            (File.Exists(file) && (File.GetAttributes(file)&FileAttributes.ReparsePoint)!=0)) throw new UnauthorizedAccessException();
+        try {
+            return new FileStream(file,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.ReadWrite);
+        } catch (IOException) { return null; }
     }
 
     // The service does not run package managers, scripts or installers as SYSTEM.
@@ -240,6 +267,11 @@ internal sealed class Maintenance : ServiceBase
                 if(Hello(job)!="WORKER" || Peer(job)!=session) throw new UnauthorizedAccessException();
                 Send(job,request);
                 string result=Receive(job);
+                if(request.StartsWith("-DesktopUpdate ",StringComparison.Ordinal))
+                {
+                    if(!Regex.IsMatch(result,@"\ASTARTED [1-9][0-9]{0,9}\z")) throw new InvalidDataException();
+                    return result;
+                }
                 if(!Regex.IsMatch(result,@"\ARESULT [1-9][0-9]{0,9} -?[0-9]{1,10}\z")) throw new InvalidDataException();
                 return result;
             }
@@ -258,10 +290,16 @@ internal sealed class Maintenance : ServiceBase
             string plan=Hello(p);
             if(!MaintenancePlan.Valid(plan)) return 13;
             bool schedule=plan.StartsWith("-Mode ",StringComparison.Ordinal);
-            string file=Path.Combine(Root,schedule?"CatchUp.ps1":"Reparo.ps1");
+            bool desktop=plan.StartsWith("-DesktopUpdate ",StringComparison.Ordinal);
+            if(desktop)
+            {
+                var parts=plan.Split(' ');
+                plan="-Mode Desktop -Approval "+parts[1]+" -Ticket "+parts[2]+" -Owner "+who.User.Value;
+            }
+            string file=Path.Combine(Root,desktop?"Update-ReparoPreview.ps1":schedule?"CatchUp.ps1":"Reparo.ps1");
             if((File.GetAttributes(file)&FileAttributes.ReparsePoint)!=0) return 14;
             var start=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe")) {
-                WorkingDirectory=Root, UseShellExecute=false, CreateNoWindow=true,
+                WorkingDirectory=Environment.SystemDirectory, UseShellExecute=false, CreateNoWindow=true,
                 Arguments="-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \""+file+"\" "+plan+
                     (schedule?" -Owner "+who.User.Value:"")
             };
@@ -271,6 +309,9 @@ internal sealed class Maintenance : ServiceBase
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),@"WindowsPowerShell\Modules");
             using(var child=Process.Start(start))
             {
+                // The MSI replaces this broker. Release the temporary task and
+                // the caller before the independent updater is allowed to install.
+                if(desktop) { Send(p,"STARTED "+child.Id); return 0; }
                 child.WaitForExit();
                 Send(p,"RESULT "+child.Id+" "+child.ExitCode);
             }
@@ -289,7 +330,7 @@ internal sealed class Maintenance : ServiceBase
                 Send(p,request);
                 string reply=request=="PING"?Hello(p):Receive(p);
                 Console.WriteLine(reply);
-                return reply=="READY" || Regex.IsMatch(reply,@"\ARESULT [0-9]+ 0\z")?0:21;
+                return reply=="READY" || (request.StartsWith("-DesktopUpdate ",StringComparison.Ordinal) && Regex.IsMatch(reply,@"\ASTARTED [1-9][0-9]{0,9}\z")) || Regex.IsMatch(reply,@"\ARESULT [0-9]+ 0\z")?0:21;
             }
         }
         catch(Exception) { Console.WriteLine(sent?"UNKNOWN":"UNAVAILABLE"); return sent?22:20; }

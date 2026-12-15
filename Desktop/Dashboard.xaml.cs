@@ -8,12 +8,24 @@ namespace Reparo.Desktop;
 
 internal record Package(string Name,string Id,string Source,string Installed,string Available) : INotifyPropertyChanged
 {
-    public string Label => Source == "winget" ? "WinGet" : "Microsoft Store";
+    public string Label => Source switch { "winget"=>"WinGet","scoop"=>"Scoop",_=>"Microsoft Store" };
     public string Key => $"{Source}:{Id}";
     public bool ExplicitOnly { get; init; }
     public string? Rule {get; init;}
-    public bool Selectable=>Rule==null;
-    public string Detail => Rule!=null ? Rule+"   ·   "+Id : Key.Equals("winget:Parsec.Parsec",StringComparison.OrdinalIgnoreCase) ? "Parsec installer   ·   Select individually when idle" : ExplicitOnly ? $"{Id}   ·   Requires explicit selection" : Id;
+    public bool Tracked=>Source=="scoop";
+    public bool Selectable=>Rule==null && !Tracked;
+    internal PatchState? Previous {get;init;}
+    public PatchState Patch=>Rule!=null?new("Excluded",Rule):Previous??
+        (Key.Equals("winget:Microsoft.PowerShell",StringComparison.OrdinalIgnoreCase)
+            ?new("Blocked","Reparo protects PowerShell during updates. Check its release channel separately.")
+            :new("Pending",ExplicitOnly?"Requires explicit selection.":""));
+    public string Detail=>Patch.Reason.Length>0 ? Patch.Reason.Split(". ",2)[0].TrimEnd('.')+"." :
+        Key.Equals("winget:Parsec.Parsec",StringComparison.OrdinalIgnoreCase) ? "Select individually to verify   ·   Force updates Parsec when closed" : Id;
+    public string Hint=>string.Join("\n",new[]{Id,Patch.Reason,
+        Patch.Label=="Pending" && Patch.Report==null?"No matching result in recent runs.":"",
+        Tracked?"Scoop · Verified against the local bucket. Individual selection is unavailable.":"",
+        Patch.Attempts>1?$"{Patch.Attempts} consecutive reports for this version pair.":"",
+        Patch.Report!=null?"Click the status to see the last matching run.":""}.Where(t=>t.Length>0));
     public event PropertyChangedEventHandler? PropertyChanged;
     private bool chosen;
     public bool Chosen
@@ -25,10 +37,21 @@ internal record Package(string Name,string Id,string Source,string Installed,str
 
 internal record Scan(Package[] Apps, int? Windows, bool? Reboot, string[] Issues, DateTime Time)
 {
+    internal Scan MarkNew(Scan? previous)
+    {
+        if (previous==null || previous.Issues.Length>0 || Issues.Length>0) return this;
+        return this with { Apps=Apps.Select(p=>p.Patch.Label=="Pending" && p.Previous==null &&
+            PatchRow.Known(p.Available) && !previous.Apps.Any(a=>a.Key.Equals(p.Key,StringComparison.OrdinalIgnoreCase)
+                && a.Available==p.Available)
+            ?p with {Previous=new("New",p.ExplicitOnly?"New offer. Requires explicit selection.":"First seen since the previous check.")}
+            :p).ToArray() };
+    }
     public string RestartText => Reboot switch {true=>"Reboot pending",false=>"No reboot pending",_=>"Reboot unknown"};
     public string WindowsText => Windows is int n ? $"{n} Windows update{(n==1?"":"s")}" : "Windows count unknown";
-    public int Eligible=>Apps.Count(a=>a.Rule==null);
-    public string AppText => $"{Eligible} app update{(Eligible==1?"":"s")}"+(Eligible<Apps.Length?$" · {Apps.Length-Eligible} excluded":"");
+    public int Eligible=>Apps.Count(a=>a.Selectable);
+    public int Tracked=>Apps.Count(a=>a.Tracked);
+    public int Excluded=>Apps.Count(a=>a.Rule!=null);
+    public string AppText => $"{Eligible} app update{(Eligible==1?"":"s")}"+(Excluded>0?$" · {Excluded} excluded":"")+(Tracked>0?$" · {Tracked} tracked":"");
     public string Tooltip => $"Reparo · {AppText} · {WindowsText} (cache)\n{RestartText} · {Time:t}" +
                     (Issues.Length>0 ? " · Partial check" : "");
 }
@@ -50,16 +73,29 @@ public partial class Dashboard : Window
     private void RuleClick(object sender,RoutedEventArgs args)
     {
         if (!busy && sender is System.Windows.Controls.MenuItem { Tag:string mode, Parent:System.Windows.Controls.ContextMenu menu } &&
-            menu.PlacementTarget is FrameworkElement {DataContext:Package package}) RuleChanged?.Invoke(package,mode);
+            menu.PlacementTarget is FrameworkElement {DataContext:Package {Tracked:false} package}) RuleChanged?.Invoke(package,mode);
+    }
+    private void PatchClick(object sender,RoutedEventArgs args)
+    {
+        if(sender is FrameworkElement {DataContext:Package p} && p.Patch.Report is string file)
+            Reparo.Desktop.Journal.ShowResult(this,file,"",p);
     }
 
     public Dashboard()
     {
         InitializeComponent();
         TitleBar.StyleWindow(this);
+        Meter.Cursor=System.Windows.Input.Cursors.Hand;
+        Meter.MouseLeftButtonUp+=(_,_)=>Steps.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+        Steps.Click+=(_,_)=>{
+            Ledger.Visibility=Ledger.Visibility==Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+            Steps.Content=Ledger.Visibility==Visibility.Visible ? "Hide activity" : "Activity";
+            Events.ScrollToEnd();
+        };
+        DesktopVersion.Text="The update ledger   ·   "+DesktopOffer.Version;
         SelectAll.Click += (_,_) => {
             bool value=SelectAll.IsChecked==true;
-            foreach(var row in apps) row.Chosen=value && row.Rule==null;
+            foreach(var row in apps) row.Chosen=value && row.Selectable;
         };
         Refresh.Click += (_,_)=>Check?.Invoke();
         Selected.Click += (_,_)=>Requested?.Invoke(new(Scope.Selected, Force.IsChecked==true, false, Keys()));
@@ -72,13 +108,36 @@ public partial class Dashboard : Window
         OnReboot.Click += (_,_)=>PreferencesChanged?.Invoke();
         SelectionChanged();
     }
-    internal string[] Keys() => apps.Where(row=>row.Chosen && row.Rule==null).Select(row=>row.Key).ToArray();
+    internal string[] RetryTargets(IEnumerable<PatchRow> rows)
+    {
+        if (busy || CatchUpActive) return [];
+        var keys=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach(var row in rows)
+        {
+            if(row.Group!="Failed" || row.State.Label!="Error" ||
+                !PatchRow.Known(row.Installed) || !PatchRow.Known(row.Available)) continue;
+            var matches=apps.Where(a=>a.Selectable && a.Patch.Label!="Blocked" &&
+                a.Key.Equals(row.Key,StringComparison.OrdinalIgnoreCase) &&
+                a.Installed==row.Installed && a.Available==row.Available).ToArray();
+            if(matches.Length==1) keys.Add(matches[0].Key);
+        }
+        return keys.ToArray();
+    }
+    internal void Retry(PatchRow[] rows,string[] keys)
+    {
+        if (busy || CatchUpActive || keys.Length==0) return;
+        var fresh=RetryTargets(rows);
+        if (keys.SequenceEqual(fresh,StringComparer.OrdinalIgnoreCase)) Requested?.Invoke(new(Scope.Selected,false,false,fresh));
+        else Check?.Invoke();
+    }
+
+    internal string[] Keys() => apps.Where(row=>row.Chosen && row.Selectable).Select(row=>row.Key).ToArray();
 
     private void SelectionChanged()
     {
         int n=Keys().Length;
-        SelectAll.IsEnabled=!busy && apps.Any(a=>a.Rule==null);
-        SelectAll.IsChecked=n>0 && n==apps.Count(a=>a.Rule==null);
+        SelectAll.IsEnabled=!busy && apps.Any(a=>a.Selectable);
+        SelectAll.IsChecked=n>0 && n==apps.Count(a=>a.Selectable);
         bool forced=Force.IsChecked==true;
         Policy.Text=forced ? "Save work. Apps may close." : "Reparo won’t force apps to close.";
         Selected.IsEnabled=!busy && !CatchUpActive && n>0;
@@ -86,12 +145,36 @@ public partial class Dashboard : Window
         All.Content=forced ? "Force all" : "Update all";
     }
 
+    private Guid? liveTrace;
+    private void CopyTrace(object sender,RoutedEventArgs args)
+    {
+        if (liveTrace is Guid trace) Reparo.Desktop.Journal.CopyId(trace);
+    }
+
+    internal void ShowActivity(LiveActivity? current)
+    {
+        liveTrace=current?.Trace;
+        Live.Visibility=current==null?Visibility.Collapsed:Visibility.Visible;
+        if (current==null) { Meter.IsIndeterminate=false; return; }
+        Operation.Text=current.Title;
+        Operation.ToolTip=current.Title;
+        var elapsed=DateTime.UtcNow-new DateTime(long.Parse(current.Start),DateTimeKind.Utc);
+        Elapsed.Text=$"{(int)elapsed.TotalHours:00}:{elapsed.Minutes:00}:{elapsed.Seconds:00}";
+        Identifier.Text="Diagnostic ID    "+current.Trace;
+        Meter.IsIndeterminate=current.Total==0;
+        Meter.Maximum=Math.Max(1,current.Total);
+        Meter.Value=Math.Max(0,current.Index-1);
+        string events=string.Join(Environment.NewLine,current.History);
+        if (Events.Text!=events) { Events.Text=events; Events.ScrollToEnd(); }
+        Status.Text=current.Counts;
+    }
+
     internal void SetBusy(bool value, string message)
     {
         Status.Text=message;
         busy=value;
         Refresh.IsEnabled=Force.IsEnabled=!busy;
-        CatchUp.IsEnabled=Windows.IsEnabled=All.IsEnabled=Packages.IsEnabled=!busy && !CatchUpActive;
+        DesktopUpdates.IsEnabled=CatchUp.IsEnabled=Windows.IsEnabled=All.IsEnabled=Packages.IsEnabled=!busy && !CatchUpActive;
         SelectionChanged();
     }
 
@@ -102,17 +185,20 @@ public partial class Dashboard : Window
         apps=result.Apps;
         foreach(var row in apps)
         {
-            row.Chosen=row.Rule==null && selected.Contains(row.Key);
+            row.Chosen=row.Selectable && selected.Contains(row.Key);
             row.PropertyChanged+=Choose;
         }
         Packages.ItemsSource=apps;
         Empty.Visibility=apps.Length>0 ? Visibility.Collapsed : Visibility.Visible;
         Empty.Text=result.Issues.Length>0 ? "No selectable apps found. Some checks were incomplete." : "No app updates available.";
-        Count.Text=result.AppText+(result.Issues.Length>0 ? " found  ·  partial check" : " available");
+        int attention=apps.Count(p=>p.Patch.Label is "Blocked" or "Error" or "Check again");
+        Count.Text=$"{apps.Length} app update{(apps.Length==1?"":"s")}"+
+            (attention>0?$"  ·  {attention} need{(attention==1?"s":"")} attention":"")+
+            (result.Issues.Length>0 ? "  ·  partial check" : "");
         ScanTime.Text=$"{result.WindowsText} (cached)    ·    Last checked {result.Time:t}";
         Reboot.Text=result.RestartText;
         SetBusy(false, result.Issues.Length==0 ?
-            "Right-click an app for exclusions. Update all includes Windows and other configured sources." :
+            "Click a past result for details. Right-click an app for exclusions. Update all includes Windows." :
             string.Join("  ",result.Issues));
     }
     private void Choose(object? sender,PropertyChangedEventArgs args) => SelectionChanged();

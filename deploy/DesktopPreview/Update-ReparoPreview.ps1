@@ -2,8 +2,11 @@
 # Standalone update client for the Windows x64 desktop preview only.
 [CmdletBinding()]
 param(
-    [ValidateSet('Enroll','Disable','Status','Check','VerifyPackage','Update','Automatic','Edge')]
-    [string]$Mode='Status'
+    [ValidateSet('Enroll','Disable','Status','Check','VerifyPackage','Update','Automatic','Edge','Inspect','Desktop')]
+    [string]$Mode='Status',
+    [ValidatePattern('\A[A-F0-9]{64}\z')][string]$Approval,
+    [ValidatePattern('\A[a-f0-9]{32}\z')][string]$Ticket,
+    [ValidatePattern('\AS-1-5-21-[0-9-]{7,80}\z')][string]$Owner
 )
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
@@ -24,6 +27,10 @@ $session=(Get-Process -Id $PID).SessionId
 $statePath=Join-Path $root 'last-check.json'
 $recovery=Join-Path $root 'resume-tray.json'
 $edgeAuthority='https://raw.githubusercontent.com/16thdoc/Reparo/refs/heads/desktop-edge/deploy/DesktopPreview/edge.json'
+$desktopResult=Join-Path $root 'desktop-action.json'
+$script:resumeDashboard=$false
+$script:priorPayload=$null
+$script:approvedPayload=$null
 $floor=4
 $script:phase='Preflight'
 
@@ -98,6 +105,49 @@ function Read-DevelopmentBuild {
     return Read-PreviewPin $raw (Get-ChannelText "$channel/$($candidate.commit)/edge.json")
 }
 
+# Only the signed-in GUI may request an install of the exact offer it showed.
+# The broker receives a digest and correlation ID, never a URI or a path.
+function Get-OfferDigest($Pin) {
+    $sha=[Security.Cryptography.SHA256]::Create()
+    try {return [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(($Pin|ConvertTo-Json -Compress)))).Replace('-','')}
+    finally {$sha.Dispose()}
+}
+
+function Get-DesktopOffer($Installed,$Pin) {
+    if (!$Installed) {throw 'The managed desktop is missing.'}
+    $state=if ($Installed.Number -gt (Get-PreviewNumber $Pin.version)) {'Ahead'}
+        elseif ((Get-UpdateDecision $Installed $Pin) -eq 'Upgrade') {'Available'} else {'Current'}
+    return [ordered]@{channel='desktop-edge';state=$state;installed=$Installed.Version;available=$Pin.version;approval=(Get-OfferDigest $Pin)}
+}
+
+function Confirm-DesktopOffer($Installed,$Pin,[string]$Digest) {
+    $offer=Get-DesktopOffer $Installed $Pin
+    if ($offer.state -ne 'Available' -or $offer.approval -cne $Digest) {
+        throw 'The approved offer changed. Check for updates again.'
+    }
+}
+
+function Write-DesktopState([string]$State) {
+    $record=[ordered]@{ticket=$Ticket;pid=$PID;state=$State;phase=$script:phase;checkedUtc=[datetime]::UtcNow.ToString('o')}
+    Write-LocalJson $desktopResult $record
+}
+
+function Wait-DesktopExit {
+    $items=@(Get-PreviewProcesses)
+    if ($items.Count -ne 1 -or $items[0].SessionId -ne $session -or $items[0].UserName -ne $identity.Name) {return $false}
+    # The original dashboard closes itself only after download and verification.
+    # All other processes, active jobs and accounts block the install.
+    # A disappearing process is not consent. Open the caller's unique local
+    # event before publishing Ready and require an explicit acknowledgement.
+    $release=[Threading.EventWaitHandle]::OpenExisting(('Local\ReparoDesktopRelease-'+$Ticket))
+    try {
+        Write-DesktopState 'Ready'
+        if (!$release.WaitOne(20000) -or !$items[0].WaitForExit(30000)) {return $false}
+    } finally { $release.Dispose() }
+    $script:resumeDashboard=$true
+    return (@(Get-PreviewProcesses).Count -eq 0)
+}
+
 function Get-PreviewNumber([string]$Version) {
     if ($Version -cnotmatch '\A2\.0\.0-preview\.([1-9][0-9]{0,4})\z') {throw 'Expected a numbered Reparo 2.0.0 preview.'}
     $n=[int]$Matches[1]
@@ -165,7 +215,7 @@ function Get-UpdateDecision($Installed,$Pin) {
     return 'Upgrade'
 }
 
-function Confirm-Payload($Pin) {
+function Get-PayloadDigest($Pin) {
     # Ordinal order is independent of PowerShell generation and Windows culture.
     [string[]]$payload=(Get-ChildItem -LiteralPath $app -File -Force).Name
     [array]::Sort($payload,[StringComparer]::Ordinal)
@@ -186,7 +236,40 @@ function Confirm-Payload($Pin) {
     $sha=[Security.Cryptography.SHA256]::Create()
     try {$digest=[BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(($lines -join [char]10)))).Replace('-','')}
     finally {$sha.Dispose()}
-    if ($digest -cne $Pin.payloadSha256) {throw 'Installed payload verification failed.'}
+    return $digest
+}
+
+function Confirm-Payload($Pin) {
+    if ((Get-PayloadDigest $Pin) -cne $Pin.payloadSha256) {throw 'Installed payload verification failed.'}
+}
+
+function Save-DesktopBaseline($Installed) {
+    # The installed machine MSI may predate enrollment. Record its protected
+    # files before closing, so failed setup can only reopen the original bytes.
+    $prior=[ordered]@{version=$Installed.Version;commit=$Installed.Commit;product=$Installed.Product;
+        files=@(Get-ChildItem -LiteralPath $app -File -Force).Count}
+    $prior.payloadSha256=Get-PayloadDigest $prior
+    $script:priorPayload=$prior
+}
+
+function Confirm-DesktopRelaunch {
+    $live=Get-InstalledPreview
+    if (!$live) {throw 'Desktop missing after update.'}
+    foreach ($known in @($script:approvedPayload,$script:priorPayload)) {
+        if (!$known -or $live.Version -cne $known.version) {continue}
+        if ((Get-UpdateDecision $live $known) -ne 'Current') {throw 'Unverified desktop identity.'}
+        Confirm-Payload $known
+        return
+    }
+    throw 'Unverified desktop after setup. Repair locally.'
+}
+
+function Lock-DesktopMaintenance {
+    $folder=Join-Path $programs 'Reparo Maintenance'
+    $path=Join-Path $folder 'controller.lock'
+    Assert-LocalPath $path
+    [void][IO.Directory]::CreateDirectory($folder)
+    return [IO.File]::Open($path,'OpenOrCreate','ReadWrite','None')
 }
 
 function Invoke-PreviewSetup([string]$File,[ValidateSet('--verify','--quiet')][string]$Option) {
@@ -327,7 +410,18 @@ function Test-PreviewTrayEnabled {
 function Install-PreviewUpgrade($File,$Pin) {
     $script:phase='Preflight'
     if ($session -le 0 -or (Test-InUse)) {return 'Deferred'}
+    if ($Mode -eq 'Desktop') {
+        $script:phase='Recheck approved offer'
+        $live=Get-InstalledPreview
+        Confirm-DesktopOffer $live (Read-DevelopmentBuild) $Approval
+        Confirm-DesktopOffer $live $Pin $Approval
+        Save-DesktopBaseline $live
+        $script:approvedPayload=$Pin
+        $script:phase='Close dashboard'
+        if (!(Wait-DesktopExit)) {return 'Deferred'}
+    }
     $processes=@(Get-PreviewProcesses)
+    if ($Mode -eq 'Desktop' -and $processes.Count) {return 'Deferred'}
     if ($processes.Count -gt 1) {return 'Deferred'}
     $running=$processes.Count -eq 1
     if ($running) {
@@ -377,7 +471,7 @@ function Invoke-PreviewCheck($Installed,$Pin,[string]$Action) {
             $script:phase='Verify installer'
             Confirm-PreviewDownload $file $Pin
             if ($Action -eq 'VerifyPackage') {return 'Verified'}
-            if ($Action -notin @('Update','Automatic','Edge')) {throw 'Unexpected operation.'}
+            if ($Action -notin @('Update','Automatic','Edge','Desktop')) {throw 'Unexpected operation.'}
             return Install-PreviewUpgrade $file $Pin
         } finally {$guard.Dispose()}
     } finally {
@@ -389,7 +483,17 @@ function Invoke-PreviewCheck($Installed,$Pin,[string]$Action) {
 # Dispatcher. The execution path, working directory, host and switches are
 # constants in a machine-protected folder outside the MSI-owned app directory.
 if (-not [Environment]::Is64BitProcess -or [Environment]::OSVersion.Platform -ne 'Win32NT') {throw 'Requires Windows x64.'}
-if ($Mode -eq 'Edge') {
+if ($Mode -in @('Inspect','Desktop')) {
+    if ($session -le 0 -or $PSCommandPath -ne (Join-Path $app 'Update-ReparoPreview.ps1')) {throw 'Use the installed desktop.'}
+    Assert-LocalPath $PSCommandPath
+    if ($Mode -eq 'Inspect') {
+        [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
+        Get-DesktopOffer (Get-InstalledPreview) (Read-DevelopmentBuild) | ConvertTo-Json -Compress
+        return
+    }
+    if ($Owner -cne $sid -or $Approval -cnotmatch '\A[A-F0-9]{64}\z' -or $Ticket -cnotmatch '\A[a-f0-9]{32}\z') {throw 'Missing desktop approval.'}
+    Assert-LocalPath $desktopResult
+} elseif ($Mode -eq 'Edge') {
     if ($PSCommandPath -notin @((Join-Path $app 'Update-ReparoPreview.ps1'),(Join-Path $root 'Manual.ps1'),$client)) {throw 'Use reparo -n from the managed installation.'}
     Assert-LocalPath $PSCommandPath
 } elseif ($PSCommandPath -ne $client) {throw 'Run the enrolled client from Program Files.'}
@@ -404,7 +508,7 @@ if ($Mode -eq 'Status') {
 if (-not ([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) -or $sid -eq 'S-1-5-18') {
     throw 'Use the signed-in administrator account.'
 }
-if ($Mode -eq 'Edge') {
+if ($Mode -in @('Edge','Desktop')) {
     if ($session -le 0) {throw 'Use reparo -n in an elevated interactive terminal.'}
     Assert-LocalPath $root
     [void][IO.Directory]::CreateDirectory($root)
@@ -412,8 +516,13 @@ if ($Mode -eq 'Edge') {
 $lockPath=Join-Path $root 'update.lock'
 Assert-LocalPath $lockPath
 $clock=[Diagnostics.Stopwatch]::StartNew()
+$maintenance=$null
 $lock=[IO.File]::Open($lockPath,'OpenOrCreate','ReadWrite','None')
 try {
+    if ($Mode -eq 'Desktop') {
+        $script:phase='Maintenance lock'
+        $maintenance=Lock-DesktopMaintenance
+    }
     if ($Mode -eq 'Disable') {
         if (Get-OwnedTask) {Unregister-ScheduledTask -TaskPath '\' -TaskName $taskName -Confirm:$false}
         if (Get-OwnedTask) {throw 'Preview check task is still registered.'}
@@ -431,8 +540,13 @@ try {
         }
     }
     [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
-    if ($Mode -eq 'Edge') {
+    if ($Mode -in @('Edge','Desktop')) {
         $pin=Read-DevelopmentBuild
+        if ($Mode -eq 'Desktop') {
+            $script:phase='Verify approval'
+            Confirm-DesktopOffer $installed $pin $Approval
+            if ([IO.File]::Exists($recovery)) {throw 'Tray recovery is pending.'}
+        }
     } else {
         $script:phase='Independent review pin'
         $trusted=Get-ChannelText $authority
@@ -457,7 +571,7 @@ try {
     }
     $script:phase='Version policy'
     $outcome=Invoke-PreviewCheck $installed $pin $Mode
-    if ($Mode -eq 'Edge' -and $outcome -in @('Current','Updated','RestartPending')) {
+    if ($Mode -in @('Edge','Desktop') -and $outcome -in @('Current','Updated','RestartPending')) {
         Write-LocalJson (Join-Path $root 'manual-build.json') $pin
     }
     $observed=Get-InstalledPreview
@@ -467,11 +581,31 @@ try {
         sha256=$pin.sha256;session=$session;mode=$Mode;phase=$script:phase;durationMs=$clock.ElapsedMilliseconds
     }
     if ($Mode -in @('Automatic','Update','Edge')) {Write-LocalJson $statePath $record}
+    if ($Mode -eq 'Desktop') {Write-DesktopState $outcome}
     Save-PreviewDiagnostic $record
     $record|ConvertTo-Json -Compress
 } catch {
     $failed=[ordered]@{checkedUtc=[DateTime]::UtcNow.ToString('o');state='Failed';phase=$script:phase;session=$session;mode=$Mode;durationMs=$clock.ElapsedMilliseconds}
+    if ($Mode -eq 'Desktop') {Write-DesktopState 'Failed'}
     Save-PreviewDiagnostic $failed
     if ($Mode -in @('Automatic','Update','Edge')) {Write-LocalJson $statePath $failed}
     throw
-} finally {$lock.Dispose()}
+} finally {
+    try {
+        if ($script:resumeDashboard) {
+            $script:phase='Verify desktop before relaunch'
+            try {
+                Confirm-DesktopRelaunch
+                $script:phase='Reopen dashboard'
+                # Reparo.ps1 -Gui relaunches at standard integrity in this session.
+                & (Join-Path $app 'Reparo.ps1') -Gui
+            } catch {
+                Write-DesktopState 'Failed'
+                throw
+            }
+        }
+    } finally {
+        if ($maintenance) { $maintenance.Dispose() }
+        $lock.Dispose()
+    }
+}

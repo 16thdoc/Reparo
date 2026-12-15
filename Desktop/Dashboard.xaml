@@ -126,6 +126,8 @@
       <Grid ClipToBounds="True">
         <local:Chart/>
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,34,0">
+          <Button x:Name="DesktopUpdates" Content="Check for Reparo updates" Padding="12,10" Margin="0,0,9,0"
+                  ToolTip="Check the manual desktop preview channel (reparo -n)"/>
           <Button x:Name="Journal" Content="History" Margin="0,0,9,0"/>
           <Button x:Name="SettingsButton" ToolTip="Preferences, exclusions and scheduled maintenance">
             <StackPanel Orientation="Horizontal">
@@ -135,12 +137,12 @@
             </StackPanel>
           </Button>
         </StackPanel>
-        <StackPanel Orientation="Horizontal" Margin="24,0">
+        <StackPanel Orientation="Horizontal" Margin="24,0" IsHitTestVisible="False">
           <Image Source="Artwork/Reparo.png" Width="119" Height="119" RenderOptions.BitmapScalingMode="HighQuality"/>
           <StackPanel VerticalAlignment="Center" Margin="12,0,0,0">
             <TextBlock FontFamily="Palatino Linotype" FontSize="49" Foreground="#641B25" Text="Reparo"/>
             <TextBlock FontFamily="Georgia" FontSize="13" FontStyle="Italic" Foreground="#69412B"
-                Margin="3,-3,0,7" Text="The update ledger   ·   2.0 preview"/>
+                Margin="3,-3,0,7" x:Name="DesktopVersion"/>
           </StackPanel>
         </StackPanel>
       </Grid>
@@ -164,21 +166,31 @@
         <Border Background="#F0E2C5" BorderThickness="0,0,0,1" BorderBrush="#D9BC8B" CornerRadius="6,6,0,0">
           <Grid Margin="15,0">
             <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="35"/><ColumnDefinition Width="*"/><ColumnDefinition Width="144"/>
-              <ColumnDefinition Width="155"/><ColumnDefinition Width="146"/>
+              <ColumnDefinition Width="35"/><ColumnDefinition Width="*"/><ColumnDefinition Width="130"/>
+              <ColumnDefinition Width="127"/><ColumnDefinition Width="117"/><ColumnDefinition Width="126"/>
             </Grid.ColumnDefinitions>
             <CheckBox x:Name="SelectAll" AutomationProperties.Name="Select all listed applications" ToolTip="Select all listed applications"/>
             <TextBlock Grid.Column="1" Text="APPLICATION" Style="{StaticResource Label}"/>
             <TextBlock Grid.Column="2" Text="SOURCE" Style="{StaticResource Label}"/>
             <TextBlock Grid.Column="3" Text="INSTALLED" Style="{StaticResource Label}"/>
             <TextBlock Grid.Column="4" Text="AVAILABLE" Style="{StaticResource Label}"/>
+            <TextBlock Grid.Column="5" Text="STATUS" Style="{StaticResource Label}"/>
           </Grid>
         </Border>
         <ListView x:Name="Packages" Grid.Row="1" BorderThickness="0" Background="Transparent"
             ScrollViewer.HorizontalScrollBarVisibility="Disabled" Padding="0" ScrollViewer.CanContentScroll="True">
           <ListView.ItemTemplate>
             <DataTemplate>
-              <Grid Background="Transparent">
+              <Grid Background="Transparent" ToolTip="{Binding Hint}" ToolTipService.ShowDuration="30000">
+                <Grid.Style>
+                  <Style TargetType="Grid">
+                    <Style.Triggers>
+                      <DataTrigger Binding="{Binding Tracked}" Value="True">
+                        <Setter Property="ContextMenuService.IsEnabled" Value="False"/>
+                      </DataTrigger>
+                    </Style.Triggers>
+                  </Style>
+                </Grid.Style>
                 <Grid.ContextMenu>
                   <ContextMenu>
                     <MenuItem Header="Skip next update" Tag="Once" Click="RuleClick"/>
@@ -189,11 +201,11 @@
                   </ContextMenu>
                 </Grid.ContextMenu>
                 <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="35"/><ColumnDefinition Width="*"/><ColumnDefinition Width="144"/>
-                  <ColumnDefinition Width="155"/><ColumnDefinition Width="146"/>
+                  <ColumnDefinition Width="35"/><ColumnDefinition Width="*"/><ColumnDefinition Width="130"/>
+                  <ColumnDefinition Width="127"/><ColumnDefinition Width="117"/><ColumnDefinition Width="126"/>
                 </Grid.ColumnDefinitions>
                 <CheckBox IsEnabled="{Binding Selectable}" IsChecked="{Binding Chosen, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="{Binding Name}"/>
-                <StackPanel Grid.Column="1" Margin="0,0,16,0" ToolTip="{Binding Id}">
+                <StackPanel Grid.Column="1" Margin="0,0,16,0">
                   <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="15" TextTrimming="CharacterEllipsis"/>
                   <TextBlock Text="{Binding Detail}" Foreground="{StaticResource Soft}" FontSize="12" TextTrimming="CharacterEllipsis"/>
                 </StackPanel>
@@ -201,6 +213,21 @@
                 <TextBlock Grid.Column="3" Text="{Binding Installed}" Style="{StaticResource Cell}" Foreground="{StaticResource Soft}"/>
                 <TextBlock Grid.Column="4" Text="{Binding Available}" Style="{StaticResource Cell}"
                            FontWeight="SemiBold" Foreground="{StaticResource Wine}"/>
+                <Button Grid.Column="5" Click="PatchClick" Content="{Binding Patch.Badge}"
+                        HorizontalAlignment="Left" VerticalAlignment="Center" Padding="10,4" FontSize="12"
+                        AutomationProperties.HelpText="{Binding Hint}" Background="{Binding Patch.Paper}"
+                        Foreground="{Binding Patch.Ink}" BorderBrush="{Binding Patch.Ink}">
+                  <Button.Style>
+                    <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                      <Style.Triggers>
+                        <DataTrigger Binding="{Binding Patch.Report}" Value="{x:Null}">
+                          <Setter Property="IsHitTestVisible" Value="False"/>
+                          <Setter Property="Focusable" Value="False"/>
+                        </DataTrigger>
+                      </Style.Triggers>
+                    </Style>
+                  </Button.Style>
+                </Button>
               </Grid>
             </DataTemplate>
           </ListView.ItemTemplate>
@@ -233,7 +260,24 @@
             Foreground="{StaticResource Soft}" Text="Tray off"/>
       </DockPanel>
     </Border>
-    <Border Grid.Row="5" Background="#4C2022" Padding="34,10">
+    <Border Grid.Row="5" Background="#4C2022" Padding="32,10">
+      <StackPanel>
+      <StackPanel x:Name="Live" Visibility="Collapsed">
+        <DockPanel Margin="0,0,0,6">
+          <Button x:Name="Steps" DockPanel.Dock="Right" Content="Activity" Padding="12,3" Margin="16,0,0,0" Background="#742D37" Foreground="#FFF0CC"/>
+          <TextBlock x:Name="Elapsed" DockPanel.Dock="Right" FontSize="14" Foreground="#EFD39B" VerticalAlignment="Center"/>
+          <TextBlock x:Name="Operation" FontSize="16" FontWeight="SemiBold" Foreground="#FFF0CC" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+        </DockPanel>
+        <ProgressBar x:Name="Meter" AutomationProperties.Name="Current update" Height="5" BorderThickness="0" Background="#81544C" Foreground="#EDC884"/>
+        <StackPanel x:Name="Ledger" Visibility="Collapsed" Margin="0,9,0,0">
+          <TextBox x:Name="Events" Background="#351A1D" Padding="8,5" BorderThickness="0" Foreground="#FFE5B8" IsReadOnly="True" VerticalScrollBarVisibility="Auto" Height="82"/>
+          <DockPanel Margin="0,4,0,0">
+            <Button DockPanel.Dock="Right" Content="Copy ID" Click="CopyTrace" Padding="9,3" Foreground="#FFF0CC" Background="#742D37"/>
+            <TextBlock x:Name="Identifier" Foreground="#EFD39B" VerticalAlignment="Center"/>
+          </DockPanel>
+        </StackPanel>
+        <Border Height="7"/>
+      </StackPanel>
       <DockPanel>
         <Button x:Name="CancelJob" DockPanel.Dock="Right" Content="Cancel Catch Up" Visibility="Collapsed" Padding="9,4"/>
         <Button x:Name="Results" DockPanel.Dock="Right" Content="View results" Margin="8,0,0,0" Padding="8,3"
@@ -241,6 +285,7 @@
         <TextBlock x:Name="Status" FontSize="13" Foreground="#FFF0CC" TextWrapping="Wrap" VerticalAlignment="Center"
                  Text="Checking for updates. No installations will start automatically."/>
       </DockPanel>
+      </StackPanel>
     </Border>
   </Grid>
 </Window>

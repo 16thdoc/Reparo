@@ -55,7 +55,12 @@ internal static class Engine
             Scope.ThirdParty=>"Check third-party apps for this account",
             _=>"Check all selected sources for this account"
         };
-        return scope+(run.Force ? "\n\nForce can close matching apps after five seconds. Unsaved changes may be lost." : "")+
+        bool parsec=run.Apps?.Contains("winget:Parsec.Parsec",StringComparer.OrdinalIgnoreCase)==true;
+        if (run.Force && (parsec || run.Target is Scope.All or Scope.ThirdParty or Scope.CatchUp))
+            scope+="\n\nIf Parsec is closed, Force can update its program files and reopen it without closing a remote session. Running clients are skipped.";
+        else if (parsec)
+            scope+="\n\nReparo will check Parsec's running version and drivers. Close Parsec and choose Force to update it.";
+        return scope+(run.Force && (!parsec || run.Apps!.Length>1) ? "\n\nForce can close matching apps after five seconds. Unsaved changes may be lost." : "")+
             "\n\nReparo will use its maintenance service. Apps that need a standard session run separately."+
             (run.Reboot ? " You are allowing automatic restarts for this run." : "")+
             "\n\nContinue?";
@@ -159,7 +164,9 @@ internal static class Engine
         if (store.Partial) issues.Add("Store check incomplete.");
         if (windows==null) issues.Add("Windows cache unavailable.");
         if (reboot==null) issues.Add("Restart status unknown.");
-        return new Scan(packages.Apps.Concat(store.Apps).OrderBy(p=>p.Name).ToArray(),windows,reboot,issues.ToArray(),DateTime.Now);
+        var scoop=Environment.GetEnvironmentVariable("SCOOP")??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),"scoop");
+        var apps=await Task.Run(()=>PatchHistory.Annotate([..packages.Apps,..store.Apps],PatchHistory.Logs(),scoop));
+        return new Scan(apps,windows,reboot,issues.ToArray(),DateTime.Now);
     }
 
     // Standard-only fallback after the service is unavailable. No automatic
@@ -193,7 +200,7 @@ internal static class Engine
         if (!File.Exists(script)) throw new FileNotFoundException("Reparo.ps1 is missing.");
         var start=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe")) {
             UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden,
-            WorkingDirectory=AppContext.BaseDirectory
+            WorkingDirectory=Environment.SystemDirectory
         };
         foreach(var arg in new[]{"-NoLogo","-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",script}.Concat(Arguments(request with { Reboot=false })))
             start.ArgumentList.Add(arg);
@@ -205,7 +212,7 @@ internal static class Engine
     {
         if (!File.Exists(Broker)) return "UNAVAILABLE";
         var start=new ProcessStartInfo(Broker) {
-            WorkingDirectory=AppContext.BaseDirectory,UseShellExecute=false,CreateNoWindow=true,
+            WorkingDirectory=Environment.SystemDirectory,UseShellExecute=false,CreateNoWindow=true,
             RedirectStandardOutput=true
         };
         start.ArgumentList.Add(args.Length==0?"--ping":"--request");
@@ -243,7 +250,7 @@ internal static class Engine
     {
         using var user=System.Security.Principal.WindowsIdentity.GetCurrent();
         var start=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe")) {
-            UseShellExecute=true,Verb="runas",WindowStyle=ProcessWindowStyle.Hidden,WorkingDirectory=AppContext.BaseDirectory
+            UseShellExecute=true,Verb="runas",WindowStyle=ProcessWindowStyle.Hidden,WorkingDirectory=Environment.SystemDirectory
         };
         foreach(string arg in new[]{"-NoLogo","-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",
             Path.Combine(AppContext.BaseDirectory,"Reparo.ps1"),"-DesktopOwner",user.User!.Value}.Concat(Arguments(request)))
@@ -251,7 +258,7 @@ internal static class Engine
         return start;
     }
 
-    internal static async Task<(bool Success,string Summary)> Run(Request run,Guid? trace=null,Func<bool>? offerOnce=null)
+    internal static async Task<(bool Success,string Summary,string? File)> Run(Request run,Guid? trace=null,Func<bool>? offerOnce=null)
     {
         var began=DateTime.UtcNow.AddSeconds(-2);
         bool elevated=true;
@@ -260,7 +267,7 @@ internal static class Engine
         if (reply=="UNAVAILABLE")
         {
             elevated=offerOnce?.Invoke()==true;
-            if (!elevated && AdminAction(run) is string reason) return (false,reason);
+            if (!elevated && AdminAction(run) is string reason) return (false,reason,null);
             var start=elevated?Once(run):Worker(run);
             if (!elevated) start.Environment["REPARO_USER_ONLY"]="1";
             try
@@ -270,7 +277,7 @@ internal static class Engine
                 pid=process.Id;code=process.ExitCode;
             }
             catch(System.ComponentModel.Win32Exception ex) when(ex.NativeErrorCode==1223)
-            { return (false,"Approval cancelled. No update started."); }
+            { return (false,"Approval cancelled. No update started.",null); }
         }
         else (pid,code)=Receipt(reply);
         DiagnosticLog.Current.Record(ActivityKind.Update,ActivityState.WorkerExited,request:run,trace:trace,exit:code,pid:pid);
@@ -280,7 +287,7 @@ internal static class Engine
             var description=job?.Summary??"No active Catch Up job.";
             if (run.Target==Scope.Cancel && code==0 && job?.Active==true)
                 description="Cancellation requested. The current pass can finish.\n"+description;
-            return (code==0 && (run.Target==Scope.Cancel || (job!=null && job.State!="Stopped")),description);
+            return (code==0 && (run.Target==Scope.Cancel || (job!=null && job.State!="Stopped")),description,null);
         }
         var root=Path.Combine(elevated?Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData):Local,"Reparo","Logs");
         try
@@ -297,10 +304,10 @@ internal static class Engine
                     report.Contains("Remote access protected",StringComparison.OrdinalIgnoreCase) ||
                     (run.Target==Scope.Selected && Regex.IsMatch(report,@"(?im)^Skipped\s*\r?\n[ \t]+(?!None\b|-{2,})\S"));
                 if (run.Reboot && !elevated) report+="\n\nSkipped automatic restart. Administrator privileges required.";
-                return (!needsReview && (!run.Reboot || elevated) && code==0 && files[0].Name.EndsWith("_COMPLETE.log",StringComparison.OrdinalIgnoreCase),report+"\n\n"+files[0].FullName);
+                return (!needsReview && (!run.Reboot || elevated) && code==0 && files[0].Name.EndsWith("_COMPLETE.log",StringComparison.OrdinalIgnoreCase),Journal.WithTrace(files[0].FullName,report),files[0].FullName);
             }
         }
         catch(Exception) { /* Never repeat a run when its result is inaccessible. */ }
-        return (false,$"Worker {pid} exited with code {code}. Result unverified. Inspect {root} before retrying.");
+        return (false,$"Worker {pid} exited with code {code}. Result unverified. Inspect {root} before retrying.",null);
     }
 }

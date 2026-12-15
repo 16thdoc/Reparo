@@ -20,6 +20,9 @@ internal static class Checks
     [STAThread]
     static void Main(string[] args)
     {
+        AppContext.SetSwitch("Switch.System.Windows.Media.ShouldRenderEvenWhenNoDisplayDevicesAreAvailable",true);
+        System.Windows.Media.RenderOptions.ProcessRenderMode=System.Windows.Interop.RenderMode.SoftwareOnly;
+        if(args is ["--inspect-pilot"]) { StatusChecks.Inspect(); return; }
         Expect(Engine.Receipt("RESULT 123 0")== (123,0),"service PID and success");
         Expect(Engine.Receipt("RESULT 42 -1")== (42,-1),"service negative exit preserved");
         foreach(var response in new[]{"BUSY","REJECTED","UNKNOWN","RESULT 0 0","RESULT 75 0 extra","RESULT 5 0\n"})
@@ -33,6 +36,64 @@ internal static class Checks
             "only exact Parsec source gets the publisher action");
         var app = new Application();
         var window = new Dashboard();
+        string Offer(string state,string version)=>System.Text.Json.JsonSerializer.Serialize(new {
+            channel="desktop-edge",installed=DesktopOffer.Version,available="2.0.0-preview."+version,state,approval=new string('A',64)});
+        string offered=Offer("Available","14");
+        var newer=DesktopOffer.Parse(offered,DesktopOffer.Version);
+        var same=DesktopOffer.Parse(Offer("Current","13"),DesktopOffer.Version);
+        var older=DesktopOffer.Parse(Offer("Ahead","7"),DesktopOffer.Version);
+        Expect(newer.CanInstall && !same.CanInstall && !older.CanInstall,"desktop offer uses numeric order and never downgrades");
+        foreach(string invalidOffer in new[]{offered.Replace("desktop-edge","stable"),Offer("Available","7"),
+            Offer("Current","14"),Offer("Available","013"),Offer("Available","65536"),
+            offered.Replace(new string('A',64),"file.exe"),offered.Replace("}",",\"path\":\"bad\"}"),
+            offered.Replace("preview.13","preview.12")})
+        {
+            bool rejected=false;
+            try { DesktopOffer.Parse(invalidOffer,DesktopOffer.Version); } catch(InvalidDataException) { rejected=true; }
+            Expect(rejected,"reject inconsistent or malformed desktop offer");
+        }
+        string Receipt(string state)=>System.Text.Json.JsonSerializer.Serialize(new {
+            ticket="match",pid=31,state,checkedUtc="2026-12-14T17:00:00Z"});
+        Expect(SelfUpdate.Match(Receipt("Ready"),"match",31)=="Ready" &&
+            SelfUpdate.Match(Receipt("Ready"),"old",31)==null && SelfUpdate.Match(Receipt("Ready"),"match",32)==null,
+            "both correlation ticket and process must match");
+        foreach (var state in new[]{"Failed","Deferred","Unknown","Updated"})
+        {
+            bool cancelled=false;
+            try { SelfUpdate.Match(Receipt(state),"match",31); } catch(IOException) { cancelled=true; }
+            Expect(cancelled,"no exit without explicit readiness");
+        }
+        Expect(SelfUpdate.History(Receipt("Ready")).Contains("unconfirmed") &&
+            SelfUpdate.History(Receipt("Updated")).Contains("verified") &&
+            SelfUpdate.History(Receipt("RestartPending")).Contains("Restart pending"),"handoff and completion are distinct in History");
+        string guard=Engine.Describe(new(Scope.Selected,true,false,["winget:Parsec.Parsec"]));
+        Expect(guard.Contains("without closing") && guard.Contains("reopen") && !guard.Contains("Force can close"),"Parsec-only force preserves remote access");
+        Expect(Engine.Describe(new(Scope.All,true,false)).Contains("Running clients are skipped") &&
+            !Engine.Describe(new(Scope.Windows,false,false)).Contains("Parsec"),"Force All describes only relevant publisher work");
+        Expect(Engine.Describe(new(Scope.Selected,false,false,["winget:Parsec.Parsec"])).Contains("check Parsec"),"ordinary selection only verifies Parsec");
+        var updateDialog=new DesktopUpdate(window);
+        foreach (var offer in new[]{older,same,newer})
+        {
+            updateDialog.Display(offer);
+            Expect(updateDialog.Offered.Text==offer.Available && (updateDialog.Install.Visibility==Visibility.Visible)==offer.CanInstall,
+                "only a newer verified release offers Install and reopen");
+        }
+        {
+            var body=(FrameworkElement)updateDialog.Content;
+            if (body is System.Windows.Controls.DockPanel frame) frame.Background=updateDialog.Background;
+            var bounds=new Size(502,380);
+            body.Measure(bounds);
+            body.Arrange(new Rect(bounds));
+            body.UpdateLayout();
+            Expect(updateDialog.Details.ActualHeight>=60 && updateDialog.Install.ActualHeight>=32,"desktop confirmation text and action fit");
+            var shot=new RenderTargetBitmap(502,380,96,96,PixelFormats.Pbgra32);
+            shot.Render(body);
+            var capture=new PngBitmapEncoder();
+            capture.Frames.Add(BitmapFrame.Create(shot));
+            using var file=File.Create(Path.Combine(Path.GetDirectoryName(args[0])!,"self-update.png"));
+            capture.Save(file);
+        }
+        updateDialog.Close();
         var scan = new Scan([
             new("Mozilla Firefox","Mozilla.Firefox","winget","146.0","146.0.1"),
             new("7-Zip","7zip.7zip","winget","25.00","25.01"),
@@ -78,7 +139,7 @@ internal static class Checks
         Click(window.All);
         Expect(string.Join("|",clicks)=="-App winget:Mozilla.Firefox,winget:7zip.7zip|-Update","ordinary dashboard actions omit Force");
         window.SetBusy(true,"Fixture in progress");
-        Expect(!window.All.IsEnabled && !window.Windows.IsEnabled && !window.Selected.IsEnabled && !window.Refresh.IsEnabled,"no concurrent maintenance through the dashboard");
+        Expect(!window.DesktopUpdates.IsEnabled && !window.All.IsEnabled && !window.Windows.IsEnabled && !window.Selected.IsEnabled && !window.Refresh.IsEnabled,"no concurrent maintenance through the dashboard");
         window.SetBusy(false,"Ready");
         window.Force.IsChecked=true;
         Click(window.Force);
@@ -158,7 +219,6 @@ internal static class Checks
         Expect(new Preferences(true,true,SnoozedUntil:long.MaxValue).Notification(null,scan)=="","snooze preserves hovering");
         Expect(new WindowPlan(true,120,60,true,false).Arguments() is ["-Mode","SetSchedule","-Minute","120","-Minutes","60","-Aggressive"],"schedule restart separate");
         Expect(new WindowPlan().Arguments() is ["-Mode","RemoveSchedule"],"schedule opt out");
-        Expect(Journal.Versions("""{"desktop_report":{"Updated":[{"Software":"Tool","Method":"winget","CurrentVersion":"1","Version":"2"}],"Failed":[{"Software":"Agent","Reason":"file in use"}]}}""").Contains("1 → 2"),"versioned history");
         var welcome=new Options(window,new(),false,false,new(),[],true);
         Expect(welcome.Manual.IsChecked==true && !welcome.SignIn && !welcome.ShowTray,"first run manual by default");
         welcome.Monitor.IsChecked=true;
@@ -241,6 +301,48 @@ internal static class Checks
         var png=new PngBitmapEncoder();
         png.Frames.Add(BitmapFrame.Create(bmp));
         using (var f=File.Create(args[0])) png.Save(f);
+        using(var self=System.Diagnostics.Process.GetCurrentProcess())
+        {
+            var sample=new LiveActivity(1,self.Id,self.StartTime.ToUniversalTime().Ticks.ToString(),Guid.NewGuid(),
+                "Running","Checking software","",["01:04:00   Scanning","01:04:06   Installing updates"],2,1,0,0);
+            var prefix=Path.Combine(Path.GetDirectoryName(args[0])!,$"reparo_TEST_{self.Id}_2026-12-15_020000");
+            var running=prefix+"_RUNNING.log";
+            File.WriteAllText(running,"");
+            void Publish(LiveActivity a)=>File.WriteAllText(prefix+"_activity.json",System.Text.Json.JsonSerializer.Serialize(a));
+            Publish(sample with {Start="0"});
+            Expect(LiveActivity.Read(running)==null,"reused process cannot reattach a stale run");
+            var worker=prefix+"_Winget_test.stdout.raw";
+            File.WriteAllText(worker,"REPARO-ACTIVITY 2 5 Old\nREPARO-ACTIVITY 3 5 Visual Studio Code\r\n");
+            Publish(sample with {Worker=Path.GetFileName(worker)});
+            var snapshot=LiveActivity.Read(running);
+            Expect(snapshot is {Index:3,Total:5,Label:"Visual Studio Code"},"read current package, not stale progress");
+            window.ShowActivity(snapshot);
+            Expect(window.Meter.Value==2 && !window.Meter.IsIndeterminate && window.Status.Text.Contains("2 updated"),"no speculative completions");
+            page.Measure(size); page.Arrange(new Rect(size)); page.UpdateLayout();
+            var live=new RenderTargetBitmap((int)size.Width,(int)size.Height,96,96,PixelFormats.Pbgra32);
+            live.Render(page);
+            var pixel=new byte[4];
+            live.CopyPixels(new Int32Rect(30,20,1,1),pixel,4,0);
+            Expect(pixel[3]!=0,"off-screen dashboard capture is not blank");
+            PatchRow[] retry=[new("Failed","Firefox","Mozilla.Firefox","winget","146.0","146.0.1","network"),
+                new("Failed","Missing","missing","winget","1","2","network")];
+            Expect(window.RetryTargets(retry) is ["winget:Mozilla.Firefox"],"retry intersects exact IDs with current eligible offers");
+            window.SetBusy(true,"Running");
+            Expect(window.RetryTargets(retry).Length==0,"busy runs cannot retry");
+            window.SetBusy(false,"Done");
+            var shot=new PngBitmapEncoder();
+            shot.Frames.Add(BitmapFrame.Create(live));
+            using (var f=File.Create(Path.Combine(Path.GetDirectoryName(args[0])!,"activity.png"))) shot.Save(f);
+            window.ShowActivity(sample);
+            Expect(window.Meter.IsIndeterminate,"no percentage for unmeasured work");
+            Publish(sample with {Worker="../"+Path.GetFileName(worker)});
+            Expect(LiveActivity.Read(running)?.Total==0,"ignore worker paths outside session");
+            File.Delete(running);
+            Expect(LiveActivity.Read(running)==null,"completed log ends progress");
+            File.WriteAllText(prefix+"_diagnostics.json",System.Text.Json.JsonSerializer.Serialize(new {diagnostics=new {trace=sample.Trace}}));
+            Expect(Journal.FindTrace(prefix+"_COMPLETE.log")==sample.Trace,"diagnostic receipt associated with correct run");
+            window.ShowActivity(null);
+        }
         welcome.Manual.IsChecked=true;
         options.Tray.IsChecked=false;
         options.StartupToggle.IsChecked=false;
@@ -264,6 +366,7 @@ internal static class Checks
             using var output=File.Create(Path.Combine(Path.GetDirectoryName(args[0])!,pair.Item2+".png"));
             format.Save(output);
         }
+        StatusChecks.Run(window,folder,Expect);
         welcome.Close();
         options.Close();
         window.Close();

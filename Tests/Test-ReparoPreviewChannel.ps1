@@ -127,4 +127,60 @@ if ($Installed) {
     Reject {Install-PreviewUpgrade fixture $release} 'Installer failure surfaced'
     Expect (($script:events -join '/') -eq 'checkpoint/Disable/--quiet/restore') 'Failure restores the tray'
 }
+& {
+    $Mode='Desktop'
+    $before=@{Number=8;Version='2.0.0-preview.8';Commit=('a'*40);Product='previous'}
+    $next=$text|ConvertFrom-Json
+    $next.version='2.0.0-preview.9'
+    $offer=Get-DesktopOffer $before $next
+    $Approval=$offer.approval
+    Expect ($offer.state -ceq 'Available' -and $Approval -cmatch '\A[A-F0-9]{64}\z') 'Newer desktop offer and digest'
+    Expect ((Get-DesktopOffer $current $release).state -ceq 'Current') 'Current desktop'
+    Expect ((Get-DesktopOffer $before $release).state -ceq 'Ahead') 'Local pilot cannot downgrade'
+    Reject {Confirm-DesktopOffer $before $release $Approval} 'Older desktop feed refused'
+    $drift=$next.PSObject.Copy()
+    $drift.payloadSha256='F'*64
+    Reject {Confirm-DesktopOffer $before $drift $Approval} 'Same version with changed payload refused'
+    $script:after=$false
+    $script:ack=$false
+    $script:verified=$false
+    $script:priorPayload=$before
+    $Ticket=[guid]::NewGuid().ToString('N')
+    $session=42
+    $process=[pscustomobject]@{SessionId=43;UserName=$identity.Name}
+    $process|Add-Member ScriptMethod WaitForExit {return $script:ack}
+    function Test-InUse {return $false}
+    function Get-InstalledPreview {
+        if ($script:after) {return @{Number=9;Version=$next.version;Product=$next.product;Commit=$next.commit}}
+        return $before
+    }
+    function Get-PreviewProcesses {if (!$script:ack) {return $process}}
+    function Read-DevelopmentBuild {return $next}
+    function Save-DesktopBaseline {}
+    function Confirm-Payload {param($pin) $script:verified=$pin.version}
+    function Invoke-PreviewSetup {param($file,$action)
+        if (!$script:ack -or $action -ne '--quiet') {throw 'Missing acknowledgement'}
+        $script:after=$true
+        return 0
+    }
+    function Write-DesktopState {param($value)
+        if ($value -ne 'Ready') {throw 'Unexpected state'}
+        $script:ack=$signal.Set()
+    }
+    Expect ((Install-PreviewUpgrade fixture $next) -eq 'Deferred' -and !$script:after) 'Other session defers without closing'
+    $process.SessionId=$session
+    Reject {Install-PreviewUpgrade fixture $next} 'Missing caller event cannot authorize closing'
+    Confirm-DesktopRelaunch
+    Expect ($script:verified -eq $before.Version -and !$script:after) 'Failed change permits only the verified original'
+    $signal=[Threading.EventWaitHandle]::new($false,'AutoReset',('Local\ReparoDesktopRelease-'+$Ticket))
+    try {
+        Expect ((Install-PreviewUpgrade fixture $next) -eq 'Updated' -and $script:ack -and
+            $script:resumeDashboard -and $script:verified -eq $next.version) 'Two-way desktop handoff before verified upgrade'
+        $script:verified=$false
+        Confirm-DesktopRelaunch
+        Expect ($script:verified -eq $next.version) 'Approved new payload verified again before reopen'
+        function Confirm-Payload {throw 'Damaged payload'}
+        Reject {Confirm-DesktopRelaunch} 'Damaged installation never reopened'
+    } finally {$signal.Dispose()}
+}
 "$script:passed preview channel checks passed"

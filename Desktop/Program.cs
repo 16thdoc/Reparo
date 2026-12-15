@@ -101,6 +101,7 @@ internal sealed class Host : IDisposable
     private bool checking,updating,failed,leaving,optionsOpen,exitWhenDone;
     private readonly DispatcherTimer progress=new() {Interval=TimeSpan.FromSeconds(2)};
     private string results="";
+    private string? resultFile;
     private static readonly string StatePath=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "Reparo","Desktop","status.json");
 
@@ -115,13 +116,14 @@ internal sealed class Host : IDisposable
         window.Requested+=run=>_=Update(run);
         window.PreferencesChanged+=Save;
         window.SettingsButton.Click+=(_,_)=>OptionsDialog();
+        window.DesktopUpdates.Click+=(_,_)=>CheckDesktop();
         window.Journal.Click+=(_,_)=>Journal.Show(window);
         window.TraySwitch.Click+=(_,_)=>Change(()=>Startup.SetTray(window.TraySwitch.IsChecked==true));
         window.RuleChanged+=(package,mode)=>{
             Change(()=>Exclusion.Change(package.Key,mode=="Restore"?null:new(package.Key,package.Name,mode,package.Available)));
             ApplyRules();
         };
-        progress.Tick+=(_,_)=>PollJob();
+        progress.Tick+=(_,_)=>{ PollJob(); _=Watch(); };
         window.Closing+=(_,e)=>{
             if (leaving) return;
             if ((tray.Visible && settings.CloseToTray) || updating) {
@@ -207,6 +209,25 @@ internal sealed class Host : IDisposable
         Sync();
     }
 
+    private void CheckDesktop()
+    {
+        if (optionsOpen || leaving || checking || updating || activity!=null || window.CatchUpActive) return;
+        optionsOpen=updating=true;
+        bool ready=false;
+        try
+        {
+            var dialog=new DesktopUpdate(window){Owner=window};
+            dialog.Loaded+=async (_,_)=>await dialog.Check();
+            ready=dialog.ShowDialog()==true;
+        }
+        finally
+        {
+            optionsOpen=updating=false;
+            if (ready || exitWhenDone) Exit();
+            else Draw();
+        }
+    }
+
     private void OptionsDialog(bool first=false)
     {
         if (optionsOpen) { Open(); return; }
@@ -237,6 +258,45 @@ internal sealed class Host : IDisposable
         Apps=Array.ConvertAll(scan.Apps,p=>p with {Rule=Array.Find(rules,r=>r.Applies(p))?.Reason})
     };
 
+    private LiveActivity? activity;
+    private bool watching;
+    private async Task Watch()
+    {
+        if (watching || leaving) return;
+        watching=true;
+        try
+        {
+            var next=await Task.Run(LiveActivity.Find);
+            if (leaving || (next==null && activity==null)) return;
+            var previous=activity;
+            activity=next;
+            if (next!=null)
+            {
+                window.SetBusy(true,next.Counts);
+                window.ShowActivity(next);
+            }
+            else
+            {
+                window.ShowActivity(null);
+                if (!updating && previous!=null && !window.CatchUpActive)
+                {
+                    var file=previous.Session+(File.Exists(previous.Session+"_FAILED.log")?"_FAILED.log":"_COMPLETE.log");
+                    failed=previous.Failed>0 || !File.Exists(file) || file.EndsWith("_FAILED.log");
+                    resultFile=File.Exists(file)?file:null;
+                    results="Diagnostic ID    "+previous.Trace+"\n\n"+previous.Counts;
+                    try { results+="\n\n"+Journal.Report(file); }
+                    catch(Exception) { results+="\n\nFinal report unavailable. Check History before retrying."; }
+                    window.Results.Visibility=Visibility.Visible;
+                    window.SetBusy(checking,"Run ended. View results for details.");
+                    _=Refresh();
+                }
+                else if (!updating && !checking) PollJob();
+            }
+            if (previous?.Trace!=next?.Trace) Draw();
+        }
+        finally { watching=false; }
+    }
+
     private void PollJob()
     {
         try
@@ -259,6 +319,7 @@ internal sealed class Host : IDisposable
             if (job?.State=="Stopped" && (window.CatchUpActive || results.Length==0))
             {
                 failed=true;
+                resultFile=null;
                 results=job.Summary;
                 window.Results.Visibility=Visibility.Visible;
             }
@@ -283,6 +344,7 @@ internal sealed class Host : IDisposable
         if (leaving) return;
         PollJob();
         progress.Start();
+        _=Watch();
         if (show && !settings.Welcomed && !Startup.Tray && !Startup.Enabled && !window.CatchUpActive) OptionsDialog(true);
         else if (!settings.Welcomed && (Startup.Tray || Startup.Enabled)) Change((settings with { Welcomed=true }).Save);
         if (!leaving && !window.CatchUpActive) _=Refresh();
@@ -325,20 +387,20 @@ internal sealed class Host : IDisposable
     private void Draw()
     {
         if (leaving) return;
-        var state=Seal.State(last,updating || window.CatchUpActive,checking,failed);
+        var state=Seal.State(last,updating || activity!=null || window.CatchUpActive,checking,failed);
         var next=Seal.Draw(state,frame++);
         tray.Icon=next;
         icon?.Dispose();
         icon=next;
-        string prefix=window.CatchUpActive?"Catch Up · ":updating?"Updating · ":checking?"Checking · ":failed?"Review results · ":"";
+        string prefix=window.CatchUpActive?"Catch Up · ":updating || activity!=null?"Updating · ":checking?"Checking · ":failed?"Review results · ":"";
         var text=prefix+(last?.Tooltip??"Reparo · Updates and reboot unknown");
         tray.Text=text[..Math.Min(127,text.Length)];
-        animation.IsEnabled=updating || checking;
+        animation.IsEnabled=updating || activity!=null || checking;
     }
 
     private async Task Refresh()
     {
-        if (leaving || checking || updating || window.CatchUpActive) return;
+        if (leaving || checking || updating || activity!=null || window.CatchUpActive) return;
         checking=true;
         var clock=Stopwatch.StartNew();
         var trace=Guid.NewGuid();
@@ -347,7 +409,7 @@ internal sealed class Host : IDisposable
         Draw();
         try
         {
-            var current=Filter(await Engine.Discover(),Exclusion.Read());
+            var current=Filter(await Engine.Discover(),Exclusion.Read()).MarkNew(last);
             DiagnosticLog.Current.Record(ActivityKind.Scan,current.Issues.Length==0? ActivityState.Finished:ActivityState.Partial,clock,current,trace:trace);
             if (leaving) return;
             var notice=settings.Notification(last,current);
@@ -376,7 +438,11 @@ internal sealed class Host : IDisposable
             last=null;
             window.Display(new Scan([],null,null,["Check failed. Update and restart status unknown."],DateTime.Now));
         }
-        finally { checking=false; Draw(); }
+        finally {
+            checking=false;
+            if (activity!=null) { window.SetBusy(true,activity.Counts); window.ShowActivity(activity); }
+            Draw();
+        }
     }
 
     private bool cancelling;
@@ -393,12 +459,13 @@ internal sealed class Host : IDisposable
             if (MessageBox.Show(window,"Stop Catch Up after the active installer finishes?","Reparo · Catch Up",
                 MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes) return;
             cancelling=true;
+            resultFile=null;
             try { results=(await Engine.Run(request,Guid.NewGuid(),OfferOnce)).Summary; }
             catch(Exception ex) { results=ex.Message; }
             finally { cancelling=false; window.Results.Visibility=Visibility.Visible; PollJob(); }
             return;
         }
-        if (updating || checking || leaving || window.CatchUpActive) { Open(); return; }
+        if (updating || checking || leaving || activity!=null || window.CatchUpActive) { Open(); return; }
         updating=true;
         bool started=false;
         var trace=Guid.NewGuid();
@@ -417,17 +484,21 @@ internal sealed class Host : IDisposable
             failed=!outcome.Success;
             DiagnosticLog.Current.Record(ActivityKind.Update,failed?ActivityState.Failed:ActivityState.Finished,clock,request:request,trace:trace);
             window.Results.Content="View results";
+            resultFile=outcome.File;
             results=outcome.Summary;
         }
         catch(Exception error)
         {
             DiagnosticLog.Current.Record(ActivityKind.Update,ActivityState.Failed,clock,request:request,error:error,trace:trace);
+            resultFile=null;
             results=error.Message;
             failed=true;
         }
         finally
         {
             updating=false;
+            activity=null;
+            window.ShowActivity(null);
             window.Results.Visibility=results.Length>0?Visibility.Visible:Visibility.Collapsed;
             window.SetBusy(false,failed ? "Review the last update results before retrying." : "Ready");
             Draw();
@@ -437,15 +508,7 @@ internal sealed class Host : IDisposable
         }
     }
 
-    private void ShowResults()
-    {
-        var text=new System.Windows.Controls.TextBox {
-            Text=results, IsReadOnly=true,TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=System.Windows.Controls.ScrollBarVisibility.Auto,
-            Padding=new Thickness(20), FontSize=14,Background=window.Background
-        };
-        TitleBar.StyleWindow(new Window { Title="Reparo · Last update",Content=text,Owner=window,Height=520,Width=740,
-            WindowStartupLocation=WindowStartupLocation.CenterOwner }).ShowDialog();
-    }
+    private void ShowResults()=>Journal.ShowResult(window,resultFile,results);
 
     private void Exit()
     {

@@ -1,4 +1,17 @@
-# Reparo Desktop 2.0.0-preview.8
+# Reparo Desktop 2.0.0-preview.13
+
+The activity strip follows a live process and its creation timestamp. Click the
+progress bar or Activity for recent steps and a diagnostic ID. The bar counts
+completed positions in a known package queue. Unmeasured phases have no
+percentage. History can retry failed apps only by matching the source and
+package ID and both versions against eligible offers. Retry asks again without force or reboot.
+Recheck after interruption. Reparo never replays a saved command line.
+
+Local engine debug logging is on by default in the installed preview.
+Set REPARO_LOCAL_DEBUG_DISABLE=1 to opt out. Sharing diagnostics remains a
+separate choice. The private registry receives bounded diagnostic fields,
+never the activity file, raw debug transcript or installer output.
+
 
 The Windows preview pairs an opt-in WPF application with its own copy of the
 CLI engine. The existing **reparo** command and its release channel keep their
@@ -92,24 +105,64 @@ on a standard-only run. Standalone scripts, the stable CLI and native Linux
 package managers retain their existing privilege models. Linux has no Windows
 service, WinGet catalog or corresponding Parsec Windows installer.
 
+### Check for Reparo updates
+
+**Check for Reparo updates** compares the installed Windows desktop with the
+manual development feed used by `reparo -n`. A check needs no elevation and
+changes nothing. The installed version stays put if the feed is older.
+**Install and reopen** appears only for a verified newer version. This is
+independent of application updates, scheduled preview checks and Tuesday's
+stable channel. The Windows CLI engine and Linux release keep their own version.
+
+The service accepts an offer digest and a one-time ticket. It accepts no
+download location or command line from the UI. If the service is unavailable,
+the owner can explicitly request one Windows approval or cancel. Active jobs
+and other desktop sessions block the upgrade. Reparo rechecks both sources
+and verifies the package before asking the original dashboard to exit.
+Closing the dashboard alone never authorizes installation. Setup preserves
+tray preferences and suppresses restarts. History shows the last desktop
+attempt. If setup fails, only a verified original or approved installation
+can reopen automatically. Use the retained installer for local repair if
+verification fails.
+
+Preview 13 pairs a magnifying glass with
+[“There is nothing like looking, if you want to find something”](https://www.somersetcentral.org/ourpages/auto/2013/1/31/74549160/TheHobbit-J_R_R_%20TolkienEBook.pdf#page=44)
+from J. R. R. Tolkien’s *The Hobbit*, chapter 4.
+
+The Windows client compiles the user launcher outside the packaged .NET
+runtime directory. A running Parsec client can have two processes. The
+reviewed 150-105c DLL in the program's verified directory is accepted only
+with the same hash, vendor signature and filename as the selected DLL.
+A verified live handoff does not trigger a second launch.
+
 ### Publisher updates
 
 WinGet lists Parsec but [its manifest](https://github.com/microsoft/winget-pkgs/blob/master/manifests/p/Parsec/Parsec/150.104.1.0/Parsec.Parsec.installer.yaml)
-denies upgrades. Select **Parsec** individually or use
-`reparo2 -App winget:Parsec.Parsec`. Add `-Preview` to see the plan without
-downloading or installing. Bulk runs leave it for explicit selection.
-This first adapter supports the per-computer 150-103a installation moving
-to 150-104a. Other versions need a separate review. Reparo checks its locks,
-WinGet pins, active processes across sessions and the installed service.
-Even Force defers when Parsec is running. It checks again after downloading.
+denies upgrades. Select **Parsec** individually or run
+`reparo2 -App winget:Parsec.Parsec`. Add `-Preview` to see the plan.
+Ordinary selection checks the signed runtime and virtual drivers. Ordinary
+bulk updates skip Parsec. In this development build, select **Force** or run
+`reparo2 -App winget:Parsec.Parsec -Force`. Forced app passes, including
+Force All, use the same Windows-only path when the package is offered.
 
-Reparo downloads from the [publisher](https://support.parsec.app/hc/en-us/articles/32381199341716-Parsec-App-for-Windows),
-checks size, SHA-256, publisher signature, certificate and file version, and
-runs the per-computer installer silently with profile cleanup disabled. A
-successful exit alone cannot mark the app updated. Reparo checks the registered
-version, installed files, selected runtime and service. If setup stages a new
-build and the runtime is still old, open Parsec locally and verify the build.
-Avoid changes to a remote access app when it is your only connection.
+Close Parsec locally first. Any open client in any session blocks setup,
+even under Force. A local desktop, working maintenance privileges, healthy
+virtual display and USB devices, and a verified machine installation are
+required. Package locks and pins still apply. The reviewed transition covers
+the 150-103a client with the 104a loader and service to 150-105c. Unrecognized
+builds and ambiguous rows are skipped. This path is specific to the Windows
+desktop preview. The standalone script and native Linux runner have no
+equivalent Windows service, client or virtual driver installation.
+
+Reparo checks the installer hash and signature, locks the settings against
+writes, and requests only program files with driver installation disabled.
+It reopens Parsec as the desktop user. One startup retry is allowed after
+exit 2 with the expected signed client selected. Success requires a verified
+loaded client, matching settings, unchanged drivers and a running service.
+The temporary decoder capability cache is excluded from the final settings
+comparison. A failed verification may leave changed program files. Check
+the machine locally before retrying. Reparo never closes Parsec, deletes
+user data or initiates a second installation as a fallback.
 
 ## Read the seal
 
@@ -140,6 +193,30 @@ Raw receipts keep command diagnostics. The short repair handoff remains availabl
 An inaccessible result requires inspecting the logs before retrying.
 
 ## History and exclusions
+
+The Status column shows pending offers and calls out new ones between two
+complete checks in the same session. Hover for the reason. Click a status
+with a matching result to open the run. An **Error**, **Skipped** or
+**Blocked** badge follows the exact source, package ID, installed version and
+offer. A multiplier counts consecutive matching reports among the 32 most
+recent finished runs. Other apps, interrupted runs and runtime protections
+without a version do not count. A changed
+version clears the earlier result. **Check again** means the manager reported
+an update and the same offer is still visible. An active exclusion takes priority.
+
+WinGet and Store provide the selectable list. An unresolved Scoop item appears
+as a read-only row when both the local install and cached bucket still match
+the report. Reparo does not refresh buckets to build this list. This can show
+why a service like Beszel blocked maintenance without stopping the service.
+PowerShell remains protected during selected and deferred upgrades.
+
+**View results** and **History** share a filterable report. Needs attention
+includes errors and known blockers. Technical details preserves the original
+reasons, notes, recommended actions and report path. Retry rechecks the
+eligible version pair and skips blocked items, exclusions and interrupted runs.
+If the structured report is missing or invalid, the saved text remains available.
+This is a Windows desktop view of existing local data. Native Linux and the
+stable CLI keep their text summaries and release identities.
 
 History reads final machine and per-user reports plus protected maintenance
 logs. New receipts include installed and offered versions where supplied by
@@ -218,7 +295,7 @@ and an automatic restart cannot start late.
 
 ## Installer and rollback
 
-Run Reparo-2.0.0-preview.8-Setup-x64.exe on Windows x64. Close the preview and
+Run Reparo-2.0.0-preview.13-Setup-x64.exe on Windows x64. Close the preview and
 exit the seal first. The unsigned EXE requires administrator approval, carries
 a self-contained .NET desktop app and installs its embedded MSI. A recognized
 unmanaged Preview 2 is backed up before migration. Unknown contents block
@@ -259,7 +336,7 @@ manifest pins the CLI source separately.
 Use the WiX 5.0.2 CLI and an empty output path. Build.ps1 publishes a
 self-contained win-x64 application, packages the MSI and embeds it in the EXE.
 Use --verify to check the embedded payload without installing. The preview
-uses internal MSI version 1.99.8 so a future stable 2.0 upgrade remains possible.
+uses internal MSI version 1.99.13 so a future stable 2.0 upgrade remains possible.
 
 ~~~powershell
 .\deploy\DesktopSetup\Build.ps1 -Output C:\Build\Reparo4 -Wix C:\Tools\wix.exe
