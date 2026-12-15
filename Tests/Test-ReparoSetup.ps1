@@ -94,8 +94,11 @@ function Test-ValidationClient([string]$options,[int]$expected) {
         Start-ScheduledTask $name
         do {
             Start-Sleep -Milliseconds 500
+            # The client can finish between two scheduler reads. A transient
+            # running result from the first read is not the client's exit code.
+            if ((Get-ScheduledTask $name).State -ne 'Ready') { continue }
             $info=Get-ScheduledTaskInfo $name
-            if ($info.LastRunTime -ge $begin -and (Get-ScheduledTask $name).State -eq 'Ready') {
+            if ($info.LastRunTime -ge $begin -and $info.LastTaskResult -notin 0x41301,0x41303) {
                 Assert-SetupResult ($info.LastTaskResult -eq $expected) "Standard client $options exit $($info.LastTaskResult) expected $expected"
                 return
             }
