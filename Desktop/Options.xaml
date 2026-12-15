@@ -109,7 +109,7 @@
     </TabItem>
     <TabItem Header="Exclusions">
      <DockPanel Margin="14,7,14,5">
-      <TextBlock DockPanel.Dock="Top" Text="Right-click an app in the ledger to skip it once, ignore a version or exclude it from automatic updates. Rules apply to the listed WinGet or Store ID." TextWrapping="Wrap" Margin="0,4,0,13"/>
+      <TextBlock DockPanel.Dock="Top" Text="Right-click a listed app to lock its installed version. Reparo Desktop skips locked IDs even with Force. Unlock here to allow updates. Other updaters can still change the app." TextWrapping="Wrap" Margin="0,4,0,13"/>
       <Button x:Name="Restore" DockPanel.Dock="Bottom" Content="Restore selected on save" HorizontalAlignment="Right" Margin="0,10,0,0"/>
       <ListBox x:Name="Rules" Background="#FFFDF5" BorderBrush="#DDC9A0" Padding="5"/>
      </DockPanel>

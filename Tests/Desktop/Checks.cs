@@ -38,15 +38,15 @@ internal static class Checks
         var window = new Dashboard();
         string Offer(string state,string version)=>System.Text.Json.JsonSerializer.Serialize(new {
             channel="desktop-edge",installed=DesktopOffer.Version,available="2.0.0-preview."+version,state,approval=new string('A',64)});
-        string offered=Offer("Available","15");
+        string offered=Offer("Available","16");
         var newer=DesktopOffer.Parse(offered,DesktopOffer.Version);
-        var same=DesktopOffer.Parse(Offer("Current","14"),DesktopOffer.Version);
+        var same=DesktopOffer.Parse(Offer("Current","15"),DesktopOffer.Version);
         var older=DesktopOffer.Parse(Offer("Ahead","7"),DesktopOffer.Version);
         Expect(newer.CanInstall && !same.CanInstall && !older.CanInstall,"desktop offer uses numeric order and never downgrades");
         foreach(string invalidOffer in new[]{offered.Replace("desktop-edge","stable"),Offer("Available","7"),
-            Offer("Current","15"),Offer("Available","014"),Offer("Available","65536"),
+            Offer("Current","16"),Offer("Available","015"),Offer("Available","65536"),
             offered.Replace(new string('A',64),"file.exe"),offered.Replace("}",",\"path\":\"bad\"}"),
-            offered.Replace("preview.14","preview.13")})
+            offered.Replace("preview.15","preview.14")})
         {
             bool rejected=false;
             try { DesktopOffer.Parse(invalidOffer,DesktopOffer.Version); } catch(InvalidDataException) { rejected=true; }
@@ -72,7 +72,7 @@ internal static class Checks
             !Engine.Describe(new(Scope.Windows,false,false)).Contains("Parsec"),"Force All describes only relevant publisher work");
         Expect(Engine.Describe(new(Scope.Selected,false,false,["winget:Parsec.Parsec"])).Contains("check Parsec"),"ordinary selection only verifies Parsec");
         var updateDialog=new DesktopUpdate(window);
-        Expect(window.Title=="Reparo Desktop" && updateDialog.Current.Text=="2.0.0.14" &&
+        Expect(window.Title=="Reparo Desktop" && updateDialog.Current.Text=="2.0.0.15" &&
             !window.DesktopVersion.Text.Contains("preview"),"public name and build use the file version");
         foreach (var offer in new[]{older,same,newer})
         {
@@ -220,6 +220,27 @@ internal static class Checks
             Expect(Startup.ResolveTray(1,startup) && !Startup.ResolveTray(0,startup),"independent tray choice");
         }
         var rules=new Exclusion[]{new("winget:Mozilla.Firefox","Mozilla Firefox","Version","146.0.1")};
+        var held=Exclusion.From(scan.Apps[0],"Lock");
+        var locked=Host.Filter(scan,[held]);
+        Expect(held.Version=="146.0" && locked.Apps[0].Patch.Label=="Locked" && !locked.Apps[0].Selectable &&
+            held.Applies(scan.Apps[0] with {Available="150"}) && !held.Applies(scan.Apps[0] with {Source="msstore"}),"hold installed build by source across future offers");
+        Expect((locked.Apps[0] with {Installed="147"}).Detail.Contains("146.0") &&
+            !(scan.Apps[0] with {Installed="Unknown"}).CanLock,"hold survives drift and unknown versions cannot be locked");
+        window.Display(locked);
+        window.HideExcluded.IsChecked=true;
+        Expect(window.Packages.Items.Count==4,"hide excludes locked entries");
+        window.FilterBy.SelectedIndex=9;
+        Expect(window.Packages.Items.Count==1 && !window.SelectAll.IsEnabled,"lock filter reveals holds with selection disabled");
+        Click(window.ClearView);
+        window.SelectAll.IsChecked=true;
+        Click(window.SelectAll);
+        window.FilterText.Text="7zip.";
+        Expect(window.Keys() is ["winget:7zip.7zip"],"query scopes selection and deselects hidden entries");
+        window.FilterText.Text="no such item";
+        Expect(window.Keys().Length==0 && !window.Selected.IsEnabled && window.Empty.Visibility==Visibility.Visible,"empty filter is not an empty scan");
+        Click(window.ClearView);
+        window.Display(scan);
+        Expect(window.Packages.Items.Count==5 && window.Keys().Length==0,"clear and unlock do not reselect hidden entries");
         var filtered=Host.Filter(scan,rules);
         Expect(filtered.Eligible==4 && !filtered.Apps[0].Selectable && filtered.Apps[1].Selectable,"only matching version excluded");
         Expect(!rules[0].Applies(scan.Apps[0] with { Available="147" }) && !rules[0].Applies(scan.Apps[0] with {Source="msstore"}),"version and source identity");

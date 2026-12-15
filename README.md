@@ -4,7 +4,9 @@
 updates. In build 2.0.0.14, `reparo -WindowsUpdate -Force` requests public
 Windows Update directly on WSUS clients without including app updates.
 `reparo -Force` runs full maintenance. Windows policy still applies.
-Tuesday’s stable channel and native Linux package sources are unchanged.
+Build 2.0.0.15 adds version locks and filters to the app list. Its EXE moves the
+recognized weekly stable self-update to Friday at 11 AM local time. The stable
+release pin and native Linux package sources are unchanged.
 
 Release **1.4.4.14** suppresses a stray .NET task result in Windows reporting.
 See [the release notes](docs/release-1.4.4.14.md).
@@ -534,7 +536,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Reparo.ps1 -Install
 C:\ProgramData\Reparo\bin\reparo.cmd
 ```
 
-On Windows, a normal ProgramData `-Install` also creates or updates the `Reparo-SelfUpdate-Tuesday-1000` SYSTEM task. It uses the `ScheduledTasks` module when available and falls back to native `schtasks.exe` on legacy Windows hosts. The task runs `reparo -New` every Tuesday at 10:00 AM, fetching only the reviewed release pinned in the release manifest. On native Linux, the installer creates the equivalent current-user cron entry when `crontab` is available. Custom install roots and preview installs do not create this schedule.
+On Windows, a normal ProgramData `-Install` also creates or updates the `Reparo-SelfUpdate-Tuesday-1000` SYSTEM task. It uses the `ScheduledTasks` module when available and falls back to native `schtasks.exe` on legacy Windows hosts. The task keeps its historical ID for older agents and runs `reparo -New` every Friday at 11:00 AM local time, fetching only the reviewed release pinned in the release manifest. On native Linux, the installer creates the equivalent current-user cron entry when `crontab` is available. Custom install roots and preview installs do not create this schedule.
 
 Reparo tries to add that folder to machine `PATH`, falling back to user `PATH` if machine `PATH` cannot be changed. New PowerShell sessions can then run:
 

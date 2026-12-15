@@ -89,7 +89,7 @@ function Get-WindowsUpdate {
     "$phase | $UpdateID | ignore=$IgnoreReboot auto=$AutoReboot public=$WindowsUpdate criteria=$Criteria" | Add-Content (Join-Path $env:REPARO_WU_FIXTURE 'calls')
     Write-Verbose "backend phase: $phase"
     if($case -eq 'scan-error'){throw 'synthetic scan failure'}
-    if($case -eq 'force-offline'){throw 'Direct connection failed'}
+    if($case -eq 'force-offline'){throw 'Direct connection failed 0x80244022'}
     if($case -eq 'force-warning'){Write-Warning 'Scan unavailable';return}
     if($case -in 'empty','force-empty'){return}
     if($case -in 'batched-array','batched-properties' -and $phase -eq 'scan'){
@@ -150,6 +150,7 @@ function Get-WindowsUpdate {
             if ($calls.Count -ne $count -or @($calls -notmatch 'public=True').Count -or $notes -notmatch 'public Windows Update') { throw "$case wrong source or extra attempt $calls $notes" }
             if ($calls[0] -notmatch "^scan .*Type='Software'.*IsAssigned=1.*BrowseOnly=0" -or @($calls | Select-Object -Skip 1 | Where-Object { $_ -notmatch '11111111-1111-1111-1111-111111111111 .*criteria=$' }).Count) { throw "$case unscoped update $calls" }
             if ($case -in 'force-offline','force-warning' -and ($notes -notmatch 'scan failed' -or $notes -match 'No applicable')) { throw "Failed scan reported empty" }
+            if ($case -eq 'force-offline' -and $notes -notmatch 'scan failed. HRESULT 0x80244022') {throw 'Scan HRESULT lost'}
             if ($case -eq 'force-empty' -and $notes -notmatch 'No applicable.*public Windows Update') {throw 'Missing empty public result'}
             if ($case -eq 'force-wsus-auto' -and $calls[-1] -notmatch 'ignore=False auto=True') {throw 'Lost explicit reboot'}
             if ($case -eq 'force-wsus' -and $calls[-1] -notmatch 'ignore=True auto=False') {throw 'Unexpected reboot'}

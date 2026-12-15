@@ -14,8 +14,8 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Reparo Desktop Setup")]
 [assembly: AssemblyProduct("Reparo Desktop")]
-[assembly: AssemblyFileVersion("2.0.0.14")]
-[assembly: AssemblyInformationalVersion("2.0.0.14")]
+[assembly: AssemblyFileVersion("2.0.0.15")]
+[assembly: AssemblyInformationalVersion("2.0.0.15")]
 
 internal static class Setup
 {
@@ -39,6 +39,7 @@ internal static class Setup
     [DllImport("msi.dll",CharSet=CharSet.Unicode)]
     private static extern int MsiQueryProductState(string product);
     internal static string Receipt="";
+    internal static string Schedule="";
     internal static string Problem="";
     internal static bool Repair { get { return MsiQueryProductState(Config.Product)==5; } }
 
@@ -192,7 +193,10 @@ internal static class Setup
                 !File.Exists(Path.Combine(Target,"Reparo.ps1")) ||
                 !File.Exists(Path.Combine(Target,"bin",Config.Command+".cmd")))
                 throw new IOException("Windows Installer finished, but installed files could not be verified. Run Repair.");
-            File.WriteAllText(Path.Combine(work,"verified.txt"),Config.Product+Environment.NewLine+Config.Hash+Environment.NewLine+Target);
+#if !VALIDATION
+            Schedule=ReparoWeekly.Migrate();
+#endif
+            File.WriteAllText(Path.Combine(work,"verified.txt"),Config.Product+Environment.NewLine+Config.Hash+Environment.NewLine+Target+Environment.NewLine+Schedule);
             return result;
         }
         catch(Exception e) { Problem=e.Message; return 1603; }
@@ -261,10 +265,10 @@ internal sealed class Wizard : Form
         heading.ForeColor=Color.FromArgb(106,28,39);
         heading.Text="Reparo Desktop";
         Controls.Add(heading);
-        Controls.Add(new Label {Text="2.0.0.14   ·   Windows x64",Bounds=new Rectangle(145,76,440,24)});
+        Controls.Add(new Label {Text="2.0.0.15   ·   Windows x64",Bounds=new Rectangle(145,76,440,24)});
         Controls.Add(new Panel {BackColor=Color.FromArgb(190,150,85),Bounds=new Rectangle(26,120,560,1)});
         description.SetBounds(30,137,553,143);
-        description.Text="Includes the desktop app, Start menu shortcut, reparo2 command and .NET runtime. Use reparo -N for manual upgrades. Force on WSUS clients requests public Windows Update. Scheduled self-updates stay on stable.\n\n"+
+        description.Text="Includes the desktop app, Start menu shortcut, reparo2 command and .NET runtime. Use reparo -N for manual upgrades. Force on WSUS clients requests public Windows Update. The weekly stable self-update moves to Friday at 11 AM.\n\n"+
             (Directory.Exists(Setup.Target) ? "Let any update finish, close the window and choose “Exit until next sign-in” from the tray menu. Setup backs up a recognized legacy installation." :
              "The tray and both notification settings start off. You can enable the tray later with reparo2 -Tray Enable.");
         Controls.Add(description);
@@ -293,7 +297,7 @@ internal sealed class Wizard : Form
         {
             done=true;
             heading.Text="Reparo is installed";
-            description.Text="Open Reparo Desktop from Start or use reparo2 -Gui in a new terminal.\n\nUse reparo2 -Tray Enable to start the seal now and at sign-in. Existing tray settings are preserved."+
+            description.Text="Open Reparo Desktop from Start or use reparo2 -Gui in a new terminal.\n\nExisting tray settings are preserved.\n\n"+Setup.Schedule+
                 (Result==3010 ? "\nA restart is pending. Setup will not restart Windows." : "");
             cancel.Visible=false;
             go.Text="Finish";

@@ -117,7 +117,8 @@ public partial class ResultsWindow : Window
             .ThenBy(r=>Category(r) switch {"Issues"=>0,"Pending"=>1,"Skipped"=>2,_=>3}).ToArray();
         string? advice=interrupted?"Interrupted run. Check availability again before retrying.":
             report.Contains("Skipped automatic restart.",StringComparison.Ordinal)?"Automatic restart skipped. Administrator privileges required.":
-            focus?.Patch.Reason??actions.FirstOrDefault()??notes.FirstOrDefault();
+            focus?.Patch.Reason??notes.FirstOrDefault(n=>n.StartsWith("Policy blocks") || n.StartsWith("Could not read Windows Update policy") ||
+                n.StartsWith("Windows Update ") && n.Contains(" failed."))??actions.FirstOrDefault()??notes.FirstOrDefault();
         ActionText.Text=advice;
         ActionText.ToolTip=advice;
         Advice.Visibility=string.IsNullOrWhiteSpace(advice)?Visibility.Collapsed:Visibility.Visible;

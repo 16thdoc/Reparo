@@ -120,7 +120,7 @@ internal sealed class Host : IDisposable
         window.Journal.Click+=(_,_)=>Journal.Show(window);
         window.TraySwitch.Click+=(_,_)=>Change(()=>Startup.SetTray(window.TraySwitch.IsChecked==true));
         window.RuleChanged+=(package,mode)=>{
-            Change(()=>Exclusion.Change(package.Key,mode=="Restore"?null:new(package.Key,package.Name,mode,package.Available)));
+            Change(()=>Exclusion.Change(package.Key,mode=="Restore"?null:Exclusion.From(package,mode)));
             ApplyRules();
         };
         progress.Tick+=(_,_)=>{ PollJob(); _=Watch(); };
@@ -256,7 +256,10 @@ internal sealed class Host : IDisposable
         Draw();
     }
     internal static Scan Filter(Scan scan,Exclusion[] rules)=>scan with {
-        Apps=Array.ConvertAll(scan.Apps,p=>p with {Rule=Array.Find(rules,r=>r.Applies(p))?.Reason})
+        Apps=Array.ConvertAll(scan.Apps,p=>{
+            var rule=Array.Find(rules,r=>r.Applies(p));
+            return p with {Rule=rule?.Reason,LockedVersion=rule?.Mode=="Lock"?rule.Version:null};
+        })
     };
 
     private LiveActivity? activity;
@@ -369,6 +372,7 @@ internal sealed class Host : IDisposable
         window.OnReboot.IsChecked=settings.Reboot;
         window.OnUpdates.IsChecked=settings.Updates;
         window.Force.IsChecked=settings.Force;
+        window.HideExcluded.IsChecked=settings.HideExcluded;
         window.RestartSettings=settings;
         window.RefreshSelection();
         timer.Interval=TimeSpan.FromHours(settings.Hours);
@@ -381,7 +385,7 @@ internal sealed class Host : IDisposable
 
     private void Save()
     {
-        var updated=settings with { Updates=window.OnUpdates.IsChecked==true,Reboot=window.OnReboot.IsChecked==true,Force=window.Force.IsChecked==true };
+        var updated=settings with { Updates=window.OnUpdates.IsChecked==true,Reboot=window.OnReboot.IsChecked==true,Force=window.Force.IsChecked==true,HideExcluded=window.HideExcluded.IsChecked==true };
         Change(updated.Save);
     }
 
