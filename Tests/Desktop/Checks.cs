@@ -38,15 +38,15 @@ internal static class Checks
         var window = new Dashboard();
         string Offer(string state,string version)=>System.Text.Json.JsonSerializer.Serialize(new {
             channel="desktop-edge",installed=DesktopOffer.Version,available="2.0.0-preview."+version,state,approval=new string('A',64)});
-        string offered=Offer("Available","14");
+        string offered=Offer("Available","15");
         var newer=DesktopOffer.Parse(offered,DesktopOffer.Version);
-        var same=DesktopOffer.Parse(Offer("Current","13"),DesktopOffer.Version);
+        var same=DesktopOffer.Parse(Offer("Current","14"),DesktopOffer.Version);
         var older=DesktopOffer.Parse(Offer("Ahead","7"),DesktopOffer.Version);
         Expect(newer.CanInstall && !same.CanInstall && !older.CanInstall,"desktop offer uses numeric order and never downgrades");
         foreach(string invalidOffer in new[]{offered.Replace("desktop-edge","stable"),Offer("Available","7"),
-            Offer("Current","14"),Offer("Available","013"),Offer("Available","65536"),
+            Offer("Current","15"),Offer("Available","014"),Offer("Available","65536"),
             offered.Replace(new string('A',64),"file.exe"),offered.Replace("}",",\"path\":\"bad\"}"),
-            offered.Replace("preview.13","preview.12")})
+            offered.Replace("preview.14","preview.13")})
         {
             bool rejected=false;
             try { DesktopOffer.Parse(invalidOffer,DesktopOffer.Version); } catch(InvalidDataException) { rejected=true; }
@@ -72,10 +72,12 @@ internal static class Checks
             !Engine.Describe(new(Scope.Windows,false,false)).Contains("Parsec"),"Force All describes only relevant publisher work");
         Expect(Engine.Describe(new(Scope.Selected,false,false,["winget:Parsec.Parsec"])).Contains("check Parsec"),"ordinary selection only verifies Parsec");
         var updateDialog=new DesktopUpdate(window);
+        Expect(window.Title=="Reparo Desktop" && updateDialog.Current.Text=="2.0.0.14" &&
+            !window.DesktopVersion.Text.Contains("preview"),"public name and build use the file version");
         foreach (var offer in new[]{older,same,newer})
         {
             updateDialog.Display(offer);
-            Expect(updateDialog.Offered.Text==offer.Available && (updateDialog.Install.Visibility==Visibility.Visible)==offer.CanInstall,
+            Expect(updateDialog.Offered.Text==DesktopOffer.DisplayVersion(offer.Available) && (updateDialog.Install.Visibility==Visibility.Visible)==offer.CanInstall,
                 "only a newer verified release offers Install and reopen");
         }
         {
@@ -121,7 +123,7 @@ internal static class Checks
                     foreach(System.Windows.Forms.ToolStripItem child in entry.DropDownItems) child.PerformClick();
                 }
             Expect(startup,"tray startup toggle");
-            Expect(string.Join("|",clicks)=="open|scan|-Update|-Force|-Force -AllowReboot|-CatchUp|-WindowsUpdate|-ThirdParty|quiet1|quiet4|quiet24|quiet-1|quiet0|history|settings|exit|disable","actual tray menu click routing");
+            Expect(string.Join("|",clicks)=="open|scan|-Update|-Force|-Force -AllowReboot|-CatchUp|-WindowsUpdate|-WindowsUpdate -Force|-ThirdParty|quiet1|quiet4|quiet24|quiet-1|quiet0|history|settings|exit|disable","actual tray menu click routing");
         }
         clicks.Clear();
         window.Requested+=Record;
@@ -131,13 +133,14 @@ internal static class Checks
         Click(window.Windows);
         Click(window.All);
         Click(window.Refresh);
-        Expect(string.Join("|",clicks)=="-App winget:Mozilla.Firefox,winget:7zip.7zip -Force|-WindowsUpdate|-Force|scan","forced dashboard actions keep exact targets and reboot disabled");
+        Expect(string.Join("|",clicks)=="-App winget:Mozilla.Firefox,winget:7zip.7zip -Force|-WindowsUpdate -Force|-Force|scan","forced dashboard actions keep exact targets and reboot disabled");
         clicks.Clear();
         window.Force.IsChecked=false;
         Click(window.Force);
         Click(window.Selected);
+        Click(window.Windows);
         Click(window.All);
-        Expect(string.Join("|",clicks)=="-App winget:Mozilla.Firefox,winget:7zip.7zip|-Update","ordinary dashboard actions omit Force");
+        Expect(string.Join("|",clicks)=="-App winget:Mozilla.Firefox,winget:7zip.7zip|-WindowsUpdate|-Update","ordinary dashboard actions omit Force");
         window.SetBusy(true,"Fixture in progress");
         Expect(!window.DesktopUpdates.IsEnabled && !window.All.IsEnabled && !window.Windows.IsEnabled && !window.Selected.IsEnabled && !window.Refresh.IsEnabled,"no concurrent maintenance through the dashboard");
         window.SetBusy(false,"Ready");
@@ -153,8 +156,12 @@ internal static class Checks
         Expect(Engine.Arguments(new(Scope.All)) is ["-Update"],"normal tray action");
         Expect(Engine.Arguments(new(Scope.All,true)) is ["-Force"],"force alone never grants reboot consent");
         Expect(Engine.Arguments(new(Scope.All,true,true)) is ["-Force","-AllowReboot"],"explicit reboot consent");
+        Expect(Engine.Arguments(new(Scope.Windows,true)) is ["-WindowsUpdate","-Force"] &&
+            Engine.Describe(new(Scope.Windows,true)).Contains("public Windows Update") &&
+            !Engine.Describe(new(Scope.Windows,true)).Contains("close matching") &&
+            !Engine.Describe(new(Scope.ThirdParty,true)).Contains("WSUS"),"forced Windows stays scoped, with an explicit source");
         Expect(Engine.Arguments(new(Scope.Windows)) is ["-WindowsUpdate"],"Windows only");
-        foreach(var request in new Request[]{new(Scope.Windows),new(Scope.CatchUp,true,true,Limit:2),new(Scope.Cancel)})
+        foreach(var request in new Request[]{new(Scope.Windows),new(Scope.Windows,true),new(Scope.CatchUp,true,true,Limit:2),new(Scope.Cancel)})
         {
             var outcome=Engine.Run(request).GetAwaiter().GetResult();
             Expect(!outcome.Success && outcome.Summary.Contains("Skipped") &&
@@ -176,7 +183,7 @@ internal static class Checks
             Engine.ScheduleCommand(new()).Contains("-Mode RemoveSchedule -Owner "),"schedule instructions require separate administrator action");
         Expect(Engine.Arguments(new(Scope.ThirdParty)) is ["-ThirdParty"],"third-party only");
         Expect(Engine.Arguments(new(Scope.Selected,true,false,window.Keys())) is ["-App","winget:Mozilla.Firefox,winget:7zip.7zip","-Force"],"exact selection across the desktop boundary");
-        foreach(var invalid in new Request[]{new(Scope.Selected),new(Scope.Selected,true,true,window.Keys()),new(Scope.Selected,false,false,["winget:foo -Force"]),new(Scope.Windows,true)})
+        foreach(var invalid in new Request[]{new(Scope.Selected),new(Scope.Selected,true,true,window.Keys()),new(Scope.Selected,false,false,["winget:foo -Force"]),new(Scope.Windows,true,true)})
         {
             bool rejected=false;
             try { Engine.Arguments(invalid); } catch(ArgumentException) { rejected=true; }
@@ -289,7 +296,7 @@ internal static class Checks
         options.Limit.SelectedItem=5;
         window.RestartSettings=new();
         window.OnUpdates.IsEnabled=window.OnReboot.IsEnabled=false;
-        window.Status.Text="Preview data    ·    Select individual apps above. Update all includes Windows and other configured sources.";
+        window.Status.Text="Sample data     ·    Select individual apps above. Update all includes Windows and other configured sources.";
         // Measure and render the real WPF content without showing a window or starting a tray.
         var size=new Size(990,786);
         var page=(FrameworkElement)window.Content;

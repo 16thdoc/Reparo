@@ -1,7 +1,10 @@
 # Reparo
 
-The [Windows desktop preview](Desktop/README.md) uses a separate `reparo2`
-command and an optional per-user tray. The stable Tuesday channel is unchanged.
+[Reparo Desktop for Windows](Desktop/README.md) supports manual `reparo -N`
+updates. In build 2.0.0.14, `reparo -WindowsUpdate -Force` requests public
+Windows Update directly on WSUS clients without including app updates.
+`reparo -Force` runs full maintenance. Windows policy still applies.
+Tuesday’s stable channel and native Linux package sources are unchanged.
 
 Release **1.4.4.14** suppresses a stray .NET task result in Windows reporting.
 See [the release notes](docs/release-1.4.4.14.md).

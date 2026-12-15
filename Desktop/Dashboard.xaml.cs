@@ -92,7 +92,7 @@ public partial class Dashboard : Window
             Steps.Content=Ledger.Visibility==Visibility.Visible ? "Hide activity" : "Activity";
             Events.ScrollToEnd();
         };
-        DesktopVersion.Text="The update ledger   ·   "+DesktopOffer.Version;
+        DesktopVersion.Text="The update ledger   ·   "+DesktopOffer.DisplayVersion(DesktopOffer.Version);
         SelectAll.Click += (_,_) => {
             bool value=SelectAll.IsChecked==true;
             foreach(var row in apps) row.Chosen=value && row.Selectable;
@@ -102,7 +102,7 @@ public partial class Dashboard : Window
         All.Click += (_,_)=>Requested?.Invoke(new(Scope.All,Force.IsChecked==true,RestartSettings.ForceAllRestart && Force.IsChecked==true));
         CatchUp.Click += (_,_)=>Requested?.Invoke((RestartSettings with { Force=Force.IsChecked==true }).CatchUpRequest());
         CancelJob.Click += (_,_)=>Requested?.Invoke(new(Scope.Cancel));
-        Windows.Click += (_,_)=>Requested?.Invoke(new(Scope.Windows));
+        Windows.Click += (_,_)=>Requested?.Invoke(new(Scope.Windows,Force.IsChecked==true));
         Force.Click += (_,_)=>{ SelectionChanged(); PreferencesChanged?.Invoke(); };
         OnUpdates.Click += (_,_)=>PreferencesChanged?.Invoke();
         OnReboot.Click += (_,_)=>PreferencesChanged?.Invoke();

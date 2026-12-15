@@ -158,6 +158,7 @@ internal sealed class Host : IDisposable
         var run=menu.Items.Add("Catch Up…",null,(_,_)=>requestUpdate(active()?new(Scope.Cancel):catchUp()));
         menu.Items.Add(new Forms.ToolStripSeparator());
         Action("Windows only…",new(Scope.Windows));
+        Action("Force Windows only…",new(Scope.Windows,true));
         Action("Third-party only…",new(Scope.ThirdParty));
         menu.Items.Add(new Forms.ToolStripSeparator());
         var quiet=new Forms.ToolStripMenuItem("Snooze notifications");

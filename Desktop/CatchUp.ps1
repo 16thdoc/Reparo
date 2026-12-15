@@ -317,7 +317,7 @@ $sid=$identity.User.Value
 if (-not [Environment]::Is64BitProcess -or $PSScriptRoot -ne (Join-Path $programs 'Reparo Desktop Preview') -or
     -not (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'Reparo.Desktop.exe') -PathType Leaf) -or
     ((Get-Item -LiteralPath $PSScriptRoot).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-    throw 'Use the installed x64 Reparo Desktop preview.'
+    throw 'Use the installed x64 Reparo Desktop app.'
 }
 if ((Get-Process -Id $PID).SessionId -eq 0 -or -not ([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     throw 'Run reparo2 in an administrator terminal in your signed-in Windows session.'

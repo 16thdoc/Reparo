@@ -13,7 +13,7 @@
       <Image Source="Artwork/Reparo.png" Width="76" Height="76" Margin="-6,0,11,0"/>
       <StackPanel VerticalAlignment="Center">
         <TextBlock Text="Reparo Desktop" FontFamily="Palatino Linotype" FontSize="29" Foreground="#641B25"/>
-        <TextBlock Text="Manual preview channel   ·   reparo -n" Foreground="#725D46"/>
+        <TextBlock Text="Manual updates   ·   reparo -N" Foreground="#725D46"/>
       </StackPanel>
     </DockPanel>
     <Border Grid.Row="1" Margin="0,15,0,12" Padding="0,10" BorderBrush="#B69257" BorderThickness="0,1">

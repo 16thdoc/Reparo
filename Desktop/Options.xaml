@@ -109,7 +109,7 @@
     </TabItem>
     <TabItem Header="Exclusions">
      <DockPanel Margin="14,7,14,5">
-      <TextBlock DockPanel.Dock="Top" Text="Right-click an app in the ledger to skip it once, ignore a version or exclude it from automatic updates. Rules apply to the listed WinGet or Store ID in this preview." TextWrapping="Wrap" Margin="0,4,0,13"/>
+      <TextBlock DockPanel.Dock="Top" Text="Right-click an app in the ledger to skip it once, ignore a version or exclude it from automatic updates. Rules apply to the listed WinGet or Store ID." TextWrapping="Wrap" Margin="0,4,0,13"/>
       <Button x:Name="Restore" DockPanel.Dock="Bottom" Content="Restore selected on save" HorizontalAlignment="Right" Margin="0,10,0,0"/>
       <ListBox x:Name="Rules" Background="#FFFDF5" BorderBrush="#DDC9A0" Padding="5"/>
      </DockPanel>
@@ -140,7 +140,7 @@
       <StackPanel>
        <TextBlock Text="Troubleshooting" FontFamily="Georgia" FontSize="19" Margin="0,3,0,6"/>
        <CheckBox x:Name="ShareDiagnostics" Content="Share extra maintenance diagnostics"/>
-       <TextBlock TextWrapping="Wrap" Margin="0,5,0,12" Text="After maintenance, include device type, preview status, error categories and codes, counts and a random trace ID in the existing report to file.thetechnologist.io. Detailed logs, app names and paths stay on this PC."/>
+       <TextBlock TextWrapping="Wrap" Margin="0,5,0,12" Text="After maintenance, include device type, build channel, error categories and codes, counts and a random trace ID in the existing report to file.thetechnologist.io. Detailed logs, app names and paths stay on this PC."/>
        <TextBlock TextWrapping="Wrap" Foreground="#72533A" Text="This choice applies to future desktop reports for this account. Basic device reporting is separate and can include this PC’s name. Set REPARO_REGISTRY_DISABLE=1 to disable the entire device registry."/>
        <Separator Background="#D4B580" Margin="0,14"/>
        <TextBlock Text="Local logs" FontFamily="Georgia" FontSize="18"/>

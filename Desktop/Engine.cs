@@ -33,7 +33,7 @@ internal static class Engine
                 args.Add("-App");
                 args.Add(targets);
                 break;
-            case Scope.Windows when !run.Force: args.Add("-WindowsUpdate"); break;
+            case Scope.Windows: args.Add("-WindowsUpdate"); break;
             case Scope.ThirdParty: args.Add("-ThirdParty"); break;
             case Scope.All: if (!run.Force) args.Add("-Update"); break;
             default: throw new ArgumentException("Invalid scope.");
@@ -55,6 +55,10 @@ internal static class Engine
             Scope.ThirdParty=>"Check third-party apps for this account",
             _=>"Check all selected sources for this account"
         };
+        if (run.Force && run.Target is Scope.All or Scope.Windows or Scope.CatchUp)
+            scope+="\n\nOn WSUS clients, Force goes directly to public Windows Update for this pass. Windows policy still applies.";
+        if (run.Target==Scope.Windows)
+            return scope+"\n\nNo app updates or automatic restarts.\n\nContinue?";
         bool parsec=run.Apps?.Contains("winget:Parsec.Parsec",StringComparer.OrdinalIgnoreCase)==true;
         if (run.Force && (parsec || run.Target is Scope.All or Scope.ThirdParty or Scope.CatchUp))
             scope+="\n\nIf Parsec is closed, Force can update its program files and reopen it without closing a remote session. Running clients are skipped.";
@@ -179,7 +183,7 @@ internal static class Engine
         return $"Skipped {name}. Administrator approval is required. No UAC prompt was opened.\n\n"+
             (request.Target==Scope.Cancel ? "The existing job is still active.\n\n" : "")+
             "Run this in an administrator terminal for your signed-in account.\n\nreparo2 "+string.Join(" ",args)+
-            (request.Force ? "\n\nForce can close apps with unsaved work." : "")+
+            (request.Force && request.Target!=Scope.Windows ? "\n\nForce can close apps with unsaved work." : "")+
             (request.Reboot ? $"\n\nThis allows up to {request.Limit} automatic restarts." : "");
     }
 

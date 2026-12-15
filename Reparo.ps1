@@ -308,13 +308,13 @@ if ($script:ReparoDesktopPreview -and [Environment]::CurrentDirectory.TrimEnd('\
 }
 if ($PSBoundParameters.ContainsKey('N')) {
     if (-not $N -or $PSBoundParameters.Count -ne 1 -or -not $script:ReparoDesktopPreview) {
-        throw 'Run reparo -n on the installed Windows CLI, or reparo2 -n with the desktop preview.'
+        throw 'Run reparo -n on the installed Windows CLI, or reparo2 -n with Reparo Desktop.'
     }
     & (Join-Path $PSScriptRoot 'Update-ReparoPreview.ps1') -Mode Edge
     return
 }
 if ($PSBoundParameters.ContainsKey('ReportDiagnostics') -and (-not $ReportDiagnostics -or $PSBoundParameters.Count -ne 1 -or -not $script:ReparoDesktopPreview)) {
-    throw 'Use reparo2 -ReportDiagnostics alone in the Windows desktop preview.'
+    throw 'Use reparo2 -ReportDiagnostics alone in Reparo Desktop.'
 }
 $script:ReparoUserRun = $false
 $script:ReparoDesktopSkipped = @()
@@ -324,7 +324,7 @@ if ($script:ReparoDesktopPreview) {
     if ($Install -or $New -or $Latest -or $Ninja -or $Task -or $Time -or $Headless) {
         throw 'Use the stable reparo command for installation, self-update and scheduled jobs.'
     }
-    if ($Version) { Write-Host 'Reparo Desktop 2.0.0-preview.13  |  CLI engine base follows'; Write-Host '  (o)--.   "There is nothing like looking, if you want to find something"  - J. R. R. Tolkien, The Hobbit, ch. 4' }
+    if ($Version) { Write-Host 'Reparo Desktop 2.0.0.14  |  CLI engine base follows'; Write-Host '  <--+-->  "Short cuts make long delays, but inns make longer ones."  - Frodo, J. R. R. Tolkien, The Fellowship of the Ring, I.4' }
 }
 
 if ($PSBoundParameters.ContainsKey('DesktopOwner')) {
@@ -407,7 +407,7 @@ if (@('CatchUp','CatchUpStatus','CancelCatchUp','ResumeCatchUp','MaxReboots' | W
     foreach ($key in $PSBoundParameters.Keys) { if ($allowed -notcontains $key) { throw "CatchUp does not accept -$key." } }
     if ($PSBoundParameters.ContainsKey('MaxReboots') -and -not $AllowReboot) { throw '-MaxReboots requires -AllowReboot.' }
     $runner = Join-Path $PSScriptRoot 'CatchUp.ps1'
-    if (-not (Test-Path -LiteralPath $runner -PathType Leaf)) { throw 'Install the Windows Reparo Desktop preview to use CatchUp.' }
+    if (-not (Test-Path -LiteralPath $runner -PathType Leaf)) { throw 'Install Reparo Desktop on Windows to use CatchUp.' }
     & $runner -Mode $controls[0] -AutoRestart:$AllowReboot -Limit $MaxReboots -RunId $ResumeCatchUp -Plan:$Preview -Aggressive:$Force
     return
 }
@@ -1231,6 +1231,8 @@ Timeouts:
 Windows Update:
   Reparo will try to install PSWindowsUpdate from PSGallery if the module is missing
   and the session has the rights and network access to do so.
+  -WindowsUpdate -Force selects only Windows updates. Forced Windows passes request
+  public Windows Update directly on WSUS clients. Local policy still applies.
 
 Install/update:
   powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Reparo.ps1 -Install
@@ -1255,7 +1257,7 @@ Logs:
 
     Write-Host $helpText
     if ($script:ReparoIsWindows) {
-        Write-Host '  -CatchUp [-Force] [-AllowReboot] [-MaxReboots 5]   Repeat Windows and app updates together (desktop preview)'
+        Write-Host '  -CatchUp [-Force] [-AllowReboot] [-MaxReboots 5]   Repeat Windows and app updates together (desktop)'
         Write-Host '  -CatchUpStatus | -CancelCatchUp           Check the job or stop at the next safe boundary'
         Write-Host '  -Gui                         Open the optional Windows desktop companion'
         Write-Host '  -Tray Enable|Disable|Status  Per-user tray control, disabled by default'
@@ -1409,6 +1411,10 @@ elseif ($SevenZip) {
     }
 
     $Include = @('7Zip')
+}
+elseif ($script:ReparoIsWindows -and $WindowsUpdate -and $Force -and -not ($Update -or $Task -or $WindowsFeatureUpdate -or ($Include -contains 'WindowsFeatureUpdate'))) {
+    # An explicit Windows-only request must never expand to app maintenance.
+    $Include = @('WindowsUpdate')
 }
 elseif ($Force -and -not $Task -and -not ($WindowsFeatureUpdate -or ($Include -contains 'WindowsFeatureUpdate'))) {
     if ($script:ReparoIsWindows) {
@@ -9080,7 +9086,7 @@ function Read-ReparoSkipKey {
 }
 
 function New-ReparoWindowsUpdateCommand {
-    param([switch]$AutoReboot)
+    param([switch]$AutoReboot, [switch]$DirectOnWsus)
     $template = @'
 $ErrorActionPreference = 'Stop'
 Import-Module PSWindowsUpdate -ErrorAction Stop
@@ -9108,7 +9114,34 @@ function Write-ReparoWUReceipt {
 }
 
 Stop-ReparoAtSafeBoundary 'before Windows Update scan'
-Write-ReparoWUStatus '[WU-PHASE] Scanning configured update service; percentage unavailable. No installation has started.'
+# A per-operation source selection. Never edit policy, change the default
+# update service or call WSUS to determine whether it is healthy.
+$sourceArgs = @{}
+$scanArgs = @{}
+$sourceLabel = 'configured service'
+if (__DIRECT_ON_WSUS__) {
+    $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate'
+    try {
+        $wu = if (Test-Path -LiteralPath $policy -ErrorAction Stop) { Get-ItemProperty -LiteralPath $policy -ErrorAction Stop }
+        $au = if (Test-Path -LiteralPath "$policy\AU" -ErrorAction Stop) { Get-ItemProperty -LiteralPath "$policy\AU" -ErrorAction Stop }
+    }
+    catch {
+        Write-ReparoWUStatus 'REPARO-WU-SOURCE Could not read Windows Update policy. No scan attempted.'
+        throw
+    }
+    if ($au.UseWUServer -eq 1 -or $wu.WUServer -or $wu.SetPolicyDrivenUpdateSourceForQualityUpdates -eq 1) {
+        if ($wu.DoNotConnectToWindowsUpdateInternetLocations -eq 1 -or $wu.DisableWindowsUpdateAccess -eq 1) {
+            Write-ReparoWUStatus 'REPARO-WU-SOURCE Policy blocks a direct Windows Update scan. Ask the administrator to allow public Windows Update. WSUS was not contacted.'
+            throw 'Windows Update source override blocked by policy.'
+        }
+        $sourceArgs = @{ WindowsUpdate = $true; WarningAction = 'Stop' }
+        # Limit the public catalog to assigned software, excluding optional offers.
+        $scanArgs = @{ Criteria = "IsInstalled=0 and IsHidden=0 and Type='Software' and IsAssigned=1 and BrowseOnly=0" }
+        $sourceLabel = 'public Windows Update'
+        Write-ReparoWUStatus 'REPARO-WU-SOURCE Force requested public Windows Update directly for this pass. No WSUS scan or policy changes.'
+    }
+}
+Write-ReparoWUStatus "[WU-PHASE] Scanning $sourceLabel; percentage unavailable. No installation has started."
 function Expand-ReparoWURecord {
     param($Record)
     if ($Record -is [array]) { foreach ($item in $Record) { Expand-ReparoWURecord $item }; return }
@@ -9127,14 +9160,22 @@ function Expand-ReparoWURecord {
     }
     $Record
 }
-$updates = @(Get-WindowsUpdate -ErrorAction Stop -Verbose 4>&1 | ForEach-Object { Expand-ReparoWURecord $_ } | ForEach-Object {
-    Write-ReparoWUObject -Record $_ -Phase 'FOUND'
-    if ($_ -isnot [System.Management.Automation.VerboseRecord] -and $_.Title) { $_ }
-})
+try {
+    $updates = @(Get-WindowsUpdate @sourceArgs @scanArgs -ErrorAction Stop -Verbose 4>&1 | ForEach-Object { Expand-ReparoWURecord $_ } | ForEach-Object {
+        Write-ReparoWUObject -Record $_ -Phase 'FOUND'
+        if ($_ -isnot [System.Management.Automation.VerboseRecord] -and $_.Title) { $_ }
+    })
+}
+catch {
+    if ($sourceArgs.WindowsUpdate) {
+        Write-ReparoWUStatus 'REPARO-WU-SOURCE Public Windows Update scan failed. Check Internet access and Windows Update source policies. No retry through WSUS.'
+    }
+    throw
+}
 Write-ReparoWUStatus ("[WU-SCAN] Applicable updates: {0}" -f $updates.Count)
 Stop-ReparoAtSafeBoundary 'after scan, before download/install'
 if ($updates.Count -eq 0) {
-    Write-ReparoWUStatus 'REPARO-WU-EMPTY No applicable Windows updates were returned by the configured service.'
+    Write-ReparoWUStatus "REPARO-WU-EMPTY No applicable Windows updates were returned by the $sourceLabel."
 }
 $failed = $false
 $index = 0
@@ -9148,7 +9189,7 @@ foreach ($update in $updates) {
     $nativeCode = $null
     $downloadTerminal = $false
     $downloadFailed = $false
-    Get-WindowsUpdate -UpdateID $id -AcceptAll -Download -IgnoreReboot -ErrorAction Stop -Verbose 4>&1 | ForEach-Object { Expand-ReparoWURecord $_ } | ForEach-Object {
+    Get-WindowsUpdate @sourceArgs -UpdateID $id -AcceptAll -Download -IgnoreReboot -ErrorAction Stop -Verbose 4>&1 | ForEach-Object { Expand-ReparoWURecord $_ } | ForEach-Object {
         Write-ReparoWUObject -Record $_ -Phase 'DOWNLOAD'
         if ($_ -isnot [System.Management.Automation.VerboseRecord] -and [string]$_.Result -eq 'Downloaded') { $downloadTerminal = $true }
         if ($_.PSObject.Properties['HResult']) { $nativeCode = $_.HResult }
@@ -9166,7 +9207,7 @@ foreach ($update in $updates) {
     $installHadFailure = $false
     $installArguments = @{ UpdateID = $id; AcceptAll = $true; Install = $true; ErrorAction = 'Stop'; Verbose = $true }
     __REBOOT_ARGUMENT__
-    Get-WindowsUpdate @installArguments 4>&1 | ForEach-Object { Expand-ReparoWURecord $_ } | ForEach-Object {
+    Get-WindowsUpdate @sourceArgs @installArguments 4>&1 | ForEach-Object { Expand-ReparoWURecord $_ } | ForEach-Object {
         Write-ReparoWUObject -Record $_ -Phase 'INSTALL'
         if ($_.PSObject.Properties['HResult']) { $nativeCode = $_.HResult }
         if ($_ -isnot [System.Management.Automation.VerboseRecord] -and [string]$_.Result -match '^(Installed|Failed|Aborted|InstalledWithErrors)$') { $terminalResult = [string]$_.Result }
@@ -9187,7 +9228,7 @@ if ($failed) { exit 1 }
 $global:LASTEXITCODE = 0
 '@
     $rebootArgument = if ($AutoReboot) { '$installArguments.AutoReboot = $true' } else { '$installArguments.IgnoreReboot = $true' }
-    $template.Replace('__REBOOT_ARGUMENT__', $rebootArgument)
+    $template.Replace('__REBOOT_ARGUMENT__', $rebootArgument).Replace('__DIRECT_ON_WSUS__', ('$' + [bool]$DirectOnWsus))
 }
 
 function Add-ReparoWindowsUpdateReceipts {
@@ -9206,8 +9247,8 @@ function Add-ReparoWindowsUpdateReceipts {
             }
             catch { throw "Invalid Windows Update receipt: $($_.Exception.Message)" }
         }
-        elseif ($line -match '^REPARO-WU-EMPTY ') {
-            Add-ReparoSummaryNote ($line -replace '^REPARO-WU-EMPTY ', '')
+        elseif ($line -match '^REPARO-WU-(?:SOURCE|EMPTY) (.+)$') {
+            Add-ReparoSummaryNote $matches[1]
         }
     }
 }
@@ -11797,11 +11838,11 @@ if (Test-ReparoSectionSelected 'WindowsUpdate') {
             Write-ReparoLog '[INFO] WindowsUpdate started; console heartbeat enabled every 60 seconds while active.'
             if ($AllowReboot) {
                 Write-ReparoLog '[INFO] WindowsUpdate reboot handling: AllowReboot requested; passing -AutoReboot.'
-                $windowsUpdateCommand = New-ReparoWindowsUpdateCommand -AutoReboot
+                $windowsUpdateCommand = New-ReparoWindowsUpdateCommand -AutoReboot -DirectOnWsus:$Force
             }
             else {
                 Write-ReparoLog '[INFO] WindowsUpdate reboot handling: defaulting to -IgnoreReboot.'
-                $windowsUpdateCommand = New-ReparoWindowsUpdateCommand
+                $windowsUpdateCommand = New-ReparoWindowsUpdateCommand -DirectOnWsus:$Force
             }
 
             Invoke-ReparoCommandStep -Section 'WindowsUpdate' -PresenceCmd '' -Command $windowsUpdateCommand -TimeoutSeconds $WindowsUpdateTimeoutSeconds
