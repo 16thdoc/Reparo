@@ -39,8 +39,8 @@ function Read-TestPackage([string]$Path,[string]$Version) {
     $manifest.setup=(Resolve-Path -LiteralPath $file).Path
     return $manifest
 }
-$first=Read-TestPackage $Previous '1.99.9'
-$last=Read-TestPackage $Current '1.99.10'
+$first=Read-TestPackage $Previous '1.99.10'
+$last=Read-TestPackage $Current '1.99.11'
 function Invoke-SetupProcess($File,$Arguments,$Label,$Expected=0) {
     $process=Start-Process -FilePath $File -ArgumentList $Arguments -WindowStyle Hidden -PassThru
     if(-not $process.WaitForExit(120000)){throw 'Installer still active. Review before proceeding.'}
@@ -120,7 +120,26 @@ Remove-Item -LiteralPath $leasePath
 Test-ValidationClient '--request -WindowsUpdate' 21
 Assert-SetupResult (-not (Get-ScheduledTask -TaskName "$service-*" -ErrorAction SilentlyContinue)) 'One-time worker removed'
 $version=@(& $shim -Version)
-Assert-SetupResult ($LASTEXITCODE -eq 0 -and $version[0] -like '*2.0.0-preview.10*') 'Installed CLI version'
+Assert-SetupResult ($LASTEXITCODE -eq 0 -and $version[0] -like '*2.0.0-preview.11*') 'Installed CLI version'
+# Run from the actual self-contained payload. The old launch directory caused
+# Add-Type to resolve a CoreLib facade instead of the Framework System.dll.
+$checkFile=Join-Path $Current 'CompilerProbe.ps1'
+$probe=@'
+$ErrorActionPreference='Stop'
+$p=Join-Path $args[0] 'Reparo.ps1'
+$tree=[Management.Automation.Language.Parser]::ParseFile($p,[ref]$null,[ref]$null)
+$f=$tree.Find({param($x) $x -is [Management.Automation.Language.FunctionDefinitionAst] -and $x.Name -eq 'Start-ReparoProcessWithExplorerToken'},$true)
+$definition=$f.Find({param($x) $x -is [Management.Automation.Language.StringConstantExpressionAst] -and $x.Value -like '*public static class ReparoExplorerTokenLauncherV1448*'},$true)
+$code=[IO.File]::ReadAllText($p)
+$begin=$code.IndexOf('$script:ReparoDesktopPreview = $PSScriptRoot')
+$end=$code.IndexOf("if ("+'$PSBoundParameters.ContainsKey(''N'')) {',$begin)
+if(!$definition -or $begin -lt 0 -or $end -le $begin){throw 'Launcher source missing'}
+& ([scriptblock]::Create('param($PSScriptRoot)'+[Environment]::NewLine+$code.Substring($begin,$end-$begin))) $args[0]
+Add-Type -TypeDefinition $definition.Value
+'@
+[IO.File]::WriteAllText($checkFile,$probe)
+$compiler=Start-Process -FilePath $shell -ArgumentList ('-NoProfile -NonInteractive -File "'+$checkFile+'" "'+$dir+'"') -WorkingDirectory $dir -WindowStyle Hidden -PassThru -Wait
+Assert-SetupResult ($compiler.ExitCode -eq 0) 'Framework launcher compiles from desktop program directory'
 $plan=@(& $shim -CatchUp -Force -AllowReboot -MaxReboots 3 -Preview)
 Assert-SetupResult ($LASTEXITCODE -eq 0 -and $plan[0] -like 'Preview only*Force=True*restarts=True*' -and $plan[1] -like '*Limit 3*') 'Installed CLI previews repeated full passes without maintenance'
 $testFile=Join-Path $dir 'Reparo.ps1'

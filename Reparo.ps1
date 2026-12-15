@@ -301,6 +301,11 @@ public static class ReparoExplorerTokenLauncherV1448
 
 # The side-by-side preview owns neither the production install nor its schedule.
 $script:ReparoDesktopPreview = $PSScriptRoot -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'Reparo.Desktop.exe') -PathType Leaf)
+# The self-contained GUI ships .NET assemblies sharing names with Framework references.
+# Windows PowerShell's C# compiler searches the process working directory first.
+if ($script:ReparoDesktopPreview -and [Environment]::CurrentDirectory.TrimEnd('\') -eq $PSScriptRoot.TrimEnd('\')) {
+    [Environment]::CurrentDirectory=[Environment]::SystemDirectory
+}
 if ($PSBoundParameters.ContainsKey('N')) {
     if (-not $N -or $PSBoundParameters.Count -ne 1 -or -not $script:ReparoDesktopPreview) {
         throw 'Run reparo -n on the installed Windows CLI, or reparo2 -n with the desktop preview.'
@@ -319,7 +324,7 @@ if ($script:ReparoDesktopPreview) {
     if ($Install -or $New -or $Latest -or $Ninja -or $Task -or $Time -or $Headless) {
         throw 'Use the stable reparo command for installation, self-update and scheduled jobs.'
     }
-    if ($Version) { Write-Host 'Reparo Desktop 2.0.0-preview.10  |  CLI engine base follows'; Write-Host '  /|..|\   /|..|\    "I solemnly swear that I am up to no good."  - J. K. Rowling, Harry Potter and the Prisoner of Azkaban' }
+    if ($Version) { Write-Host 'Reparo Desktop 2.0.0-preview.11  |  CLI engine base follows'; Write-Host '  /|..|\  ->  [||]    "Mischief managed."  - J. K. Rowling, Harry Potter and the Prisoner of Azkaban' }
 }
 
 if ($PSBoundParameters.ContainsKey('DesktopOwner')) {
@@ -2876,9 +2881,9 @@ function Get-ReparoDiagnosticSnapshot {
             'excluded|locked|protected|not selected|ignore|opt.out' {'excluded'; break}
             'missing|absent|not found|not installed' {'missing'; break}
             'reboot|restart required' {'reboot'; break}
-            'network|download|connection|DNS' {'network'; break}
+            'network|download|connection|DNS|syslog delivery' {'network'; break}
             'cancel|declin' {'cancelled'; break}
-            'verif|receipt|integrity|hash' {'verification'; break}
+            'verif|receipt|integrity|hash|compiler|local desktop' {'verification'; break}
             'unsupported|not applicable' {'unsupported'; break}
             default { if ($code) {'exit-code'} else {'unknown'} }
         }
@@ -4227,7 +4232,7 @@ function Write-ReparoRepairSummary {
     # failure must never alter the repair receipt or trigger a second update.
     try {
         $desktopPath = if ($script:ReparoDesktopPreview) { $PSScriptRoot } else { $null }
-        $snapshot = Get-ReparoDiagnosticSnapshot -View $view -RunMode $mode -ForceEnabled ([bool]$Force) -Controller $env:REPARO_DIAGNOSTIC_CONTROLLER -DesktopPath $desktopPath
+        $snapshot = Get-ReparoDiagnosticSnapshot -View $view -RunMode $(if ($App) {'SELECTED APPS'} else {$mode}) -ForceEnabled ([bool]$Force) -Controller $env:REPARO_DIAGNOSTIC_CONTROLLER -DesktopPath $desktopPath
         if ($script:ReparoActivity) {
             $snapshot.trace=$script:ReparoActivity.trace
             Write-ReparoActivity 'Finishing' 'Verifying results and recording the summary'

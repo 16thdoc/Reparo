@@ -198,7 +198,7 @@ internal static class Engine
         if (!File.Exists(script)) throw new FileNotFoundException("Reparo.ps1 is missing.");
         var start=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe")) {
             UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden,
-            WorkingDirectory=AppContext.BaseDirectory
+            WorkingDirectory=Environment.SystemDirectory
         };
         foreach(var arg in new[]{"-NoLogo","-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",script}.Concat(Arguments(request with { Reboot=false })))
             start.ArgumentList.Add(arg);
@@ -210,7 +210,7 @@ internal static class Engine
     {
         if (!File.Exists(Broker)) return "UNAVAILABLE";
         var start=new ProcessStartInfo(Broker) {
-            WorkingDirectory=AppContext.BaseDirectory,UseShellExecute=false,CreateNoWindow=true,
+            WorkingDirectory=Environment.SystemDirectory,UseShellExecute=false,CreateNoWindow=true,
             RedirectStandardOutput=true
         };
         start.ArgumentList.Add(args.Length==0?"--ping":"--request");
@@ -248,7 +248,7 @@ internal static class Engine
     {
         using var user=System.Security.Principal.WindowsIdentity.GetCurrent();
         var start=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe")) {
-            UseShellExecute=true,Verb="runas",WindowStyle=ProcessWindowStyle.Hidden,WorkingDirectory=AppContext.BaseDirectory
+            UseShellExecute=true,Verb="runas",WindowStyle=ProcessWindowStyle.Hidden,WorkingDirectory=Environment.SystemDirectory
         };
         foreach(string arg in new[]{"-NoLogo","-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",
             Path.Combine(AppContext.BaseDirectory,"Reparo.ps1"),"-DesktopOwner",user.User!.Value}.Concat(Arguments(request)))

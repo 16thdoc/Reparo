@@ -310,6 +310,14 @@ function Invoke-ReparoParsecUpdate {
         return Get-ReparoParsecOutcome $Plan $before $after
     } catch {
         Write-ReparoLog ("[PUBLISHER] Parsec stopped while {0}. {1} {2:X8}" -f $phase,$_.Exception.GetType().Name,$_.Exception.HResult)
+        if (!$setupPhase -and $phase -eq 'checking the local desktop') {
+            if ($_.Exception.GetBaseException().Message -eq 'Local console session required.') {
+                return @('Skipped','Remote access protected. Use the local desktop for Parsec Force. No update started.')
+            }
+            if ($_.FullyQualifiedErrorId -match 'COMPILER_ERRORS|SOURCE_CODE_ERROR') {
+                return @('Failed','The local desktop launcher compiler could not resolve its references. Repair Reparo before retrying. No update started.')
+            }
+        }
         if ($setupPhase) {return @('Failed',"Parsec failed while $phase. Program files may have changed. Check access and open Parsec locally before retrying.")}
         return @('Failed',"Parsec stopped while $phase. Review the local log before retrying.")
     } finally {

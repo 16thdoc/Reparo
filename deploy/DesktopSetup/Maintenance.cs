@@ -16,7 +16,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Win32.SafeHandles;
 
-[assembly: System.Reflection.AssemblyFileVersion("2.0.0.10")]
+[assembly: System.Reflection.AssemblyFileVersion("2.0.0.11")]
 
 internal static class MaintenancePlan
 {
@@ -299,7 +299,7 @@ internal sealed class Maintenance : ServiceBase
             string file=Path.Combine(Root,desktop?"Update-ReparoPreview.ps1":schedule?"CatchUp.ps1":"Reparo.ps1");
             if((File.GetAttributes(file)&FileAttributes.ReparsePoint)!=0) return 14;
             var start=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe")) {
-                WorkingDirectory=desktop?Environment.SystemDirectory:Root, UseShellExecute=false, CreateNoWindow=true,
+                WorkingDirectory=Environment.SystemDirectory, UseShellExecute=false, CreateNoWindow=true,
                 Arguments="-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \""+file+"\" "+plan+
                     (schedule?" -Owner "+who.User.Value:"")
             };
