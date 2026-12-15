@@ -100,6 +100,10 @@ internal static class StatusChecks
             App(firefox) with {Id="Another.Firefox"},App(zip)],[latest],null);
         expect(changed.Count(p=>p.Patch.Label=="Pending")==4 && changed.Single(p=>p.Id=="7zip.7zip").Patch.Label=="Check again","source, ID and both versions are required, still offered success is flagged");
         var endor=agent with {Method="winget",Id="henrygd.beszel-agent",Installed="0.21.0",Reason="No verified prompt-free user installer. Review the package with its publisher."};
+        var archive=endor with {Reason="No verified prompt-free user installer. Portable ZIP requires separate validation."};
+        expect(archive.State.Label=="Blocked" && archive.Explanation.Contains("ZIP archive"),"user archive guard is distinct in results");
+        expect((endor with {Reason="No verified prompt-free user installer. User inventory did not return exactly one matching upgrade."}).Explanation.Contains("inventory"),"inventory issue shown in results");
+        expect((endor with {Reason="No verified prompt-free user installer. User manifest did not return a single readable installer type."}).Explanation.Contains("manifest"),"manifest issue shown in results");
         var later=Log("another",[endor]);
         expect(PatchHistory.Annotate([App(endor),App(firefox)],[later,latest],null).All(p=>p.Patch.Label is "Blocked" or "Error"),"unrelated package results survive a selected run");
         File.WriteAllText(offer,"""{"version":"0.22.0"}""");

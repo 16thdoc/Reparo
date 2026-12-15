@@ -2911,7 +2911,15 @@ function Get-ReparoDiagnosticSnapshot {
             # identifiers, command output, user names, or installer paths.
             '^\S* PowerShell (?:owner/channel/technology requires refreshed registration evidence|deferred upgrade blocked: owner/channel/technology)' {if ($manager -eq 'winget') {'runtime-channel'; break}}
             '^\S* Runtime host protected\b' {if ($manager -in 'winget','msstore') {'runtime-guard'; break}}
-            '^\S* No verified prompt-free user installer\.' {if ($manager -in 'winget','msstore') {'user-installer'; break}}
+            '^\S* No verified prompt-free user installer\.' {
+                if ($manager -in 'winget','msstore') {
+                    if ($item.reason -like '*. Portable ZIP requires separate validation.*') {'portable-zip'}
+                    elseif ($item.reason -like '*. User inventory did not return*') {'user-inventory'}
+                    elseif ($item.reason -like '*. User manifest did not return*') {'user-manifest'}
+                    else {'user-installer'}
+                    break
+                }
+            }
             'npm warn install-scripts .*blocked because they are not covered by allowScripts' {if ($manager -eq 'npm') {'script-policy'; break}}
             'npm: blocked active consumer' {if ($manager -eq 'npm') {'active-consumer'; break}}
             '^(80072EE2|8024401C) |timed? ?out|deadline' {'timeout'; break}
@@ -7167,7 +7175,8 @@ function Invoke-ReparoUserPackageProbe {
 }
 
 function Get-ReparoUserInstaller {
-    param([string]$Id, [string]$Source)
+    param([string]$Id, [string]$Source, [ref]$Check)
+    if ($Check) { $Check.Value = 'User inventory did not return exactly one matching upgrade.' }
     if ($Id -cnotmatch '\A[A-Za-z0-9][A-Za-z0-9._+-]{0,159}\z' -or $Source -notin @('winget','msstore')) { return }
     $selector = "--id $Id --exact --source $Source"
     try {
@@ -7177,11 +7186,19 @@ function Get-ReparoUserInstaller {
         $matchesFound = @(ConvertFrom-ReparoWingetTable -Output ($inventory -split '\r?\n') -Method $method |
             Where-Object { $_.Id -ieq $Id -and $_.Source -eq $Source })
         if ($matchesFound.Count -ne 1) { return }
+        if ($Check) { $Check.Value = 'User manifest did not return a single readable installer type.' }
         $manifest = Invoke-ReparoUserPackageProbe "show $selector"
         if (-not $manifest) { return }
-        $types = [regex]::Matches($manifest,'(?im)^[ \t]+Installer Type:[ \t]*([a-z0-9]+)[ \t]*\r?$')
+        # A nested portable archive needs separate validation. Record its
+        # shape without treating it as a verified plain portable installer.
+        $types = [regex]::Matches($manifest,'(?im)^[ \t]+Installer Type:[ \t]*([^\r\n]*)\r?$')
+        if ($types.Count -eq 1 -and $types[0].Groups[1].Value.Trim() -ieq 'portable (zip)') {
+            if ($Check) { $Check.Value = 'Portable ZIP requires separate validation. Review the publisher package before retrying.' }
+            return
+        }
         if ($types.Count -ne 1) { return }
-        $type = $types[0].Groups[1].Value.ToLowerInvariant()
+        $type = $types[0].Groups[1].Value.Trim().ToLowerInvariant()
+        if ($Check) { $Check.Value = 'Installer type is outside the verified unattended list. Review the publisher package.' }
         if ($Source -eq 'msstore' -and $type -eq 'msstore') { return 'msstore' }
         if ($Source -eq 'winget' -and $type -in @('msix','portable')) { return $type }
     } catch { return }
@@ -7196,9 +7213,10 @@ function Select-ReparoUserUpdates {
             continue
         }
         if ($row.Id -in $ExcludedIds -or (Get-ReparoProtectedPackageExclusion -Id $row.Id -Software $row.Software)) { $row; continue }
-        $type = Get-ReparoUserInstaller -Id $row.Id -Source $Source
+        $guard = $null
+        $type = Get-ReparoUserInstaller -Id $row.Id -Source $Source -Check ([ref]$guard)
         if (-not $type) {
-            $reason = 'No verified prompt-free user installer. Review the app before retrying with administrator privileges.'
+            $reason = "No verified prompt-free user installer. $guard".Trim()
             Add-ReparoSummaryRecord -Bucket Skipped -Software $row.Software -CurrentVersion $row.CurrentVersion -Version $row.Version -Method $row.Method -PackageId $row.Id -Reason $reason
             continue
         }
@@ -9713,9 +9731,10 @@ function Start-ReparoWingetWorker {
     if ([string]::IsNullOrWhiteSpace($Source)) { $Source = 'winget' }
     $userInstaller = $null
     if (Get-Variable -Name ReparoDesktopPreview -Scope Script -ValueOnly -ErrorAction SilentlyContinue) {
-        $userInstaller = Get-ReparoUserInstaller -Id $Id -Source $Source
+        $guard = $null
+        $userInstaller = Get-ReparoUserInstaller -Id $Id -Source $Source -Check ([ref]$guard)
         if (-not $userInstaller) {
-            $blocked = [InvalidOperationException]::new('No verified prompt-free user installer. Review the package with its publisher.')
+            $blocked = [InvalidOperationException]::new("No verified prompt-free user installer. $guard".Trim())
             $blocked.Data['ReparoWorkerOutcome'] = 'prompt-free'
             throw $blocked
         }

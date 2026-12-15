@@ -67,13 +67,16 @@ try {
     $records=@{
         channel=@{backend='winget';phase='worker';outcome='blocked';reason='PowerShell owner/channel/technology requires refreshed registration evidence; private-guid'}
         selected=@{backend='winget';phase='package';outcome='blocked';reason='Runtime host protected during a selected run.'}
+        archive=@{backend='winget';phase='package';outcome='skipped';reason='No verified prompt-free user installer. Portable ZIP requires separate validation. private-name'}
+        lookup=@{backend='winget';phase='package';outcome='skipped';reason='No verified prompt-free user installer. User inventory did not return exactly one matching upgrade.'}
+        failed=@{backend='msstore';phase='package';outcome='skipped';reason='No verified prompt-free user installer. User manifest did not return a single readable installer type.'}
         user=@{backend='winget';phase='package';outcome='skipped';reason='No verified prompt-free user installer. Review private-publisher.'}
         scripts=@{backend='npm';phase='warning';outcome='warning';reason='npm warn install-scripts 4 packages had install scripts blocked because they are not covered by allowScripts:'}
         active=@{backend='npm';phase='warning';outcome='blocked';reason='[SKIP] Npm: blocked active consumer for private-app'}
         other=@{backend='choco';phase='package';outcome='blocked';reason='Runtime host protected during a selected run.'}
     }
     $guards=Get-ReparoDiagnosticSnapshot (View) UPDATE $false
-    foreach ($tag in 'runtime-channel','runtime-guard','user-installer','script-policy','active-consumer','excluded') {
+    foreach ($tag in 'runtime-channel','runtime-guard','user-installer','user-inventory','user-manifest','portable-zip','script-policy','active-consumer','excluded') {
         Expect (@($guards.issues|Where-Object reason -eq $tag).Count -eq 1) "Specific diagnostic $tag"
     }
     Expect (($guards|ConvertTo-Json -Depth 10) -notmatch 'private-|PowerShell|allowScripts') 'Guard reports carry only bounded reason tags'

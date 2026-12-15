@@ -81,7 +81,15 @@ $approved=@(Select-ReparoUserUpdates -Rows $rows -Source winget)
 $command=New-ReparoWingetUpgradeQueueCommand -Section Winget -PendingUpdates $approved
 Assert-PreviewCheck ($command.Contains('--scope user --installer-type msix --skip-dependencies --authentication-mode silent') -and
     $command.Contains('--disable-interactivity --silent') -and !$command.Contains('Vendor.Other')) 'only verified user upgrades reach the queue with constrained installer flags'
+$manifest='  Installer Type: portable (zip)'
+$check=$null
+Assert-PreviewCheck (!(Get-ReparoUserInstaller My.Tool winget -Check ([ref]$check)) -and $check -like 'Portable ZIP*') 'portable archive is explained without relaxing the unattended installer guard'
+$manifest+=[Environment]::NewLine+'  Installer Type: portable'
+Assert-PreviewCheck (!(Get-ReparoUserInstaller My.Tool winget -Check ([ref]$check)) -and $check -like 'User manifest*') 'ambiguous archive and portable installer stays blocked'
+$manifest='  Installer Type: portable'
+Assert-PreviewCheck ((Get-ReparoUserInstaller My.Tool winget) -eq 'portable') 'plain portable retains existing eligibility'
 $inventory=$inventory+[Environment]::NewLine+$inventory
+Assert-PreviewCheck (!(Get-ReparoUserInstaller My.Tool winget -Check ([ref]$check)) -and $check -like 'User inventory*') 'inventory mismatch distinguished from installer metadata'
 Assert-PreviewCheck (!(Get-ReparoUserInstaller My.Tool winget)) 'ambiguous scope does not grant permission'
 $inventory='Store App  9N0DX20HK701  1.0  2.0 msstore'
 $manifest='  Installer Type: msstore'

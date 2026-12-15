@@ -37,7 +37,15 @@ internal record PatchRow(string Group,string Name,string Id,string Method,string
               (Has("Runtime host protected") || Has("PowerShell deferred upgrade blocked")))
                 return new("Blocked","Reparo protects its PowerShell runtime. Check the installer and channel before upgrading separately.");
             if(Has("No verified prompt-free user installer"))
+            {
+                if(Has("Portable ZIP requires separate validation"))
+                    return new("Blocked","WinGet offered a portable ZIP archive. Reparo cannot validate it for unattended installation. Review the publisher’s package.");
+                if(Has("User inventory did not return"))
+                    return new("Blocked","The user inventory did not identify one exact upgrade. Check the package ID and source in the signed-in account.");
+                if(Has("User manifest did not return"))
+                    return new("Blocked","The user manifest did not identify a single installer type. Check the package source.");
                 return new("Blocked","No verified unattended installer for this user. Review the publisher’s update options.");
+            }
             if(Has("still running") || Has("files in use") || Has("file in use"))
                 return new("Blocked",Name.Equals("beszel-agent",StringComparison.OrdinalIgnoreCase)
                     ?"The Beszel agent is running. Schedule service downtime before retrying."
