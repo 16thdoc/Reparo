@@ -14,8 +14,8 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Reparo Setup")]
 [assembly: AssemblyProduct("Reparo")]
-[assembly: AssemblyFileVersion("2.0.1.0")]
-[assembly: AssemblyInformationalVersion("2.0.0-preview.18")]
+[assembly: AssemblyFileVersion("2.0.1.1")]
+[assembly: AssemblyInformationalVersion("2.0.0-preview.19")]
 
 internal static class Setup
 {
@@ -47,11 +47,11 @@ internal static class Setup
     {
         using (var sha=SHA256.Create()) return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-","");
     }
-    private static string HashFile(string path)
+    internal static string HashFile(string path)
     {
         using(var f=File.OpenRead(path)) return Hash(f);
     }
-    private static void CheckPath(string path)
+    internal static void CheckPath(string path)
     {
         for (string p=Path.GetFullPath(path);!String.IsNullOrEmpty(p);p=Path.GetDirectoryName(p))
         {
@@ -71,7 +71,7 @@ internal static class Setup
         string shell=Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe");
         if (pid!=parent || !String.Equals(image,shell,StringComparison.OrdinalIgnoreCase)) return false;
         string executable=Regex.Escape(shell);
-        string target=Regex.Escape(Target+@"\");
+        string target="(?:"+Regex.Escape(Target+@"\")+"|"+Regex.Escape(Relocation.Legacy+@"\")+")";
         string prefix="\\A(?:\""+executable+"\"|"+executable+") ";
         string desktop="-NoProfile (?:-NoLogo -NonInteractive|-NonInteractive -NoLogo) -ExecutionPolicy Bypass -File \""+
             target+"Update-ReparoPreview\\.ps1\" -Mode Desktop -Approval [0-9A-F]{64} -Ticket [0-9a-f]{32} -Owner S-1-5-21-[0-9-]{7,80}";
@@ -83,7 +83,8 @@ internal static class Setup
     {
         CheckPath(Target);
         CheckPath(OldShim);
-        if (Directory.Exists(Target))
+        CheckPath(Relocation.Legacy);
+        if (Directory.Exists(Target) || Directory.Exists(Relocation.Legacy))
         {
             // No command line is recorded. Wait for an active CLI run as well as the tray.
             uint parent;
@@ -94,7 +95,8 @@ internal static class Setup
             foreach(ManagementObject worker in rows)
             {
                 string command=worker["CommandLine"] as string;
-                if (command!=null && command.IndexOf(Target+@"\",StringComparison.OrdinalIgnoreCase)>=0 &&
+                if (command!=null && (command.IndexOf(Target+@"\",StringComparison.OrdinalIgnoreCase)>=0 ||
+                    command.IndexOf(Relocation.Legacy+@"\",StringComparison.OrdinalIgnoreCase)>=0) &&
                     !Controller(parent,(uint)worker["ProcessId"],worker["ExecutablePath"] as string,command))
                     throw new IOException("Reparo is running a command. Wait for it to finish, then try again.");
             }
@@ -104,27 +106,34 @@ internal static class Setup
             using (p)
             {
                 try {
-                    if (!p.HasExited && String.Equals(p.MainModule.FileName,Path.Combine(Target,"Reparo.Desktop.exe"),StringComparison.OrdinalIgnoreCase))
+                    if (!p.HasExited && (String.Equals(p.MainModule.FileName,Path.Combine(Target,"Reparo.Desktop.exe"),StringComparison.OrdinalIgnoreCase) ||
+                        String.Equals(p.MainModule.FileName,Path.Combine(Relocation.Legacy,"Reparo.Desktop.exe"),StringComparison.OrdinalIgnoreCase)))
                         throw new IOException("Let any update finish. Close the Reparo window, then right-click its seal and choose “Exit until next sign-in”. Click Install again.");
                 }
                 catch (InvalidOperationException) { if (!p.HasExited) throw; }
             }
         }
-        string owner=(string)Registry.GetValue(@"HKEY_LOCAL_MACHINE\Software\Reparo\"+Config.Name,"Product",null);
+        string owner=(string)Registry.GetValue(@"HKEY_LOCAL_MACHINE\Software\Reparo\"+Config.Registration,"Product",null);
         bool managed=owner!=null && MsiQueryProductState(owner)==5;
+        // RC1 and earlier used the registration name as their install directory.
+        // A legacy registry entry alone never gives us ownership of the new path.
+        string directory=Registry.GetValue(@"HKEY_LOCAL_MACHINE\Software\Reparo\"+Config.Registration,"Directory",null) as string;
+        bool targetOwned=managed && String.Equals((directory??"").TrimEnd('\\'),Target,StringComparison.OrdinalIgnoreCase);
+        if ((Directory.Exists(Target) || File.Exists(Target)) && !targetOwned && !Repair &&
+            !String.Equals(Relocation.Legacy,Target,StringComparison.OrdinalIgnoreCase)) throw Unknown();
         if (managed || Repair)
         {
             if (File.Exists(OldShim)) throw new IOException("An extra Reparo command exists. Resolve the conflicting installation first.");
             return false;
         }
-        if (!Directory.Exists(Target) && !File.Exists(OldShim) && !File.Exists(Target)) return false;
-        if (!Directory.Exists(Target) || !File.Exists(OldShim) ||
-            Directory.GetFileSystemEntries(Target).Length!=Known.Count ||
+        if (!Directory.Exists(Relocation.Legacy) && !File.Exists(OldShim) && !File.Exists(Relocation.Legacy)) return false;
+        if (!Directory.Exists(Relocation.Legacy) || !File.Exists(OldShim) ||
+            Directory.GetFileSystemEntries(Relocation.Legacy).Length!=Known.Count ||
             HashFile(OldShim)!="50F3F9408775E38877066924E710C03DC87272B80580A7EF82DB1C15D5B00932")
             throw Unknown();
         foreach (var entry in Known)
         {
-            var path=Path.Combine(Target,entry.Key);
+            var path=Path.Combine(Relocation.Legacy,entry.Key);
             CheckPath(path);
             if (!File.Exists(path) || HashFile(path)!=entry.Value) throw Unknown();
         }
@@ -192,6 +201,9 @@ internal static class Setup
         try
         {
             bool migrate=Preflight();
+            var move=new Relocation();
+            move.Inspect();
+            bool readback=Relocation.FromOldUpdater() && !Directory.Exists(Target);
             string parent=Path.Combine(Programs,Config.Name+" Setup");
             CheckPath(parent);
             string work=Path.Combine(parent,Guid.NewGuid().ToString("N"));
@@ -210,7 +222,7 @@ internal static class Setup
                 if (!Preflight() || !String.Equals(Path.GetPathRoot(OldShim),Path.GetPathRoot(work),StringComparison.OrdinalIgnoreCase))
                     throw Unknown();
                 // The exact five-file pilot and its known shim are the only migration targets.
-                Directory.Move(Target,prior);
+                Directory.Move(Relocation.Legacy,prior);
                 moved=true;
                 File.Move(OldShim,backupShim);
                 archived=true;
@@ -241,6 +253,8 @@ internal static class Setup
 #endif
             File.WriteAllText(Path.Combine(work,"verified.txt"),Config.Product+Environment.NewLine+Config.Hash+Environment.NewLine+Target+Environment.NewLine+Schedule);
             ServiceResult=CheckService(work);
+            move.Apply(work);
+            if(readback) Relocation.StartReadback(work);
             // Quiet updates must not claim readiness for an unavailable service.
             return ServiceResult==0 ? result : ServiceResult;
         }
@@ -250,8 +264,8 @@ internal static class Setup
             if (!committed && moved)
             {
                 try {
-                    CheckPath(Target); CheckPath(prior); CheckPath(OldShim);
-                    if (!Directory.Exists(Target)) Directory.Move(prior,Target);
+                    CheckPath(Relocation.Legacy); CheckPath(prior); CheckPath(OldShim);
+                    if (!Directory.Exists(Relocation.Legacy)) Directory.Move(prior,Relocation.Legacy);
                     else throw new IOException("The target folder is occupied.");
                     if (archived) File.Move(backupShim,OldShim);
                 }
@@ -310,7 +324,7 @@ internal sealed class Wizard : Form
         heading.ForeColor=Color.FromArgb(106,28,39);
         heading.Text="Reparo";
         Controls.Add(heading);
-        Controls.Add(new Label {Text="2.0.1 RC1   ·   Windows x64",Bounds=new Rectangle(145,76,440,24)});
+        Controls.Add(new Label {Text="2.0.1 RC2   ·   Windows x64",Bounds=new Rectangle(145,76,440,24)});
         Controls.Add(new Panel {BackColor=Color.FromArgb(190,150,85),Bounds=new Rectangle(26,120,560,1)});
         description.SetBounds(30,137,553,143);
         description.Text="Includes the desktop app, Start menu shortcut, reparo CLI and .NET runtime. Use reparo -N for manual upgrades. Force on WSUS clients requests public Windows Update. The weekly stable self-update moves to Friday at 11 AM.\n\n"+

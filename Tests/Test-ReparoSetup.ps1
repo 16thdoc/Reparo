@@ -11,16 +11,19 @@ param(
 )
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
-$title='Reparo Validation 01a26ec3'
+$legacy='Reparo Validation 01a26ec3'
+$title='Reparo Validation RC2 01a26ec3'
 $programs=[Environment]::GetFolderPath('ProgramFiles')
 $dir=Join-Path $programs $title
+$priorDir=Join-Path $programs $legacy
+$priorMenu=Join-Path ([Environment]::GetFolderPath('CommonPrograms')) ($legacy+'.lnk')
 $menu=Join-Path ([Environment]::GetFolderPath('CommonPrograms')) ($title+'.lnk')
 $fixture=Join-Path $programs 'Reparo Fixture 01a26ec3'
-$key='HKLM:\Software\Reparo\'+$title
+$key='HKLM:\Software\Reparo\'+$legacy
 $cmd='reparo-validation-01a26ec3.cmd'
 $shim=Join-Path "$dir\bin" $cmd
 $original=[Environment]::GetEnvironmentVariable('Path','Machine')
-if ((Test-Path $dir) -or (Test-Path $fixture) -or (Test-Path $menu) -or (Test-Path $key) -or (Test-Path $Receipt) -or (Get-Command $cmd -ErrorAction SilentlyContinue)) { throw 'Validation target occupied.' }
+if ((Test-Path $dir) -or (Test-Path $priorDir) -or (Test-Path $priorMenu) -or (Test-Path $fixture) -or (Test-Path $menu) -or (Test-Path $key) -or (Test-Path $Receipt) -or (Get-Command $cmd -ErrorAction SilentlyContinue)) { throw 'Validation target occupied.' }
 $service='ReparoMaintenanceValidation01a26ec3'
 if (Get-Service -Name $service -ErrorAction SilentlyContinue) { throw 'Validation service already exists.' }
 $checks=[Collections.Generic.List[string]]::new()
@@ -32,15 +35,15 @@ function Assert-SetupResult($Pass,[string]$Label) {
 function Read-TestPackage([string]$Path,[string]$Version) {
     $manifest=Get-Content -LiteralPath (Join-Path $Path 'build.json') -Raw|ConvertFrom-Json
     $file=Join-Path $Path 'ValidationOnly.exe'
-    if (-not $manifest.validation -or $manifest.name -ne $title -or $manifest.upgrade -ne '{301608CB-C16E-48F3-80FE-E476BCF02F17}' -or
+    if (-not $manifest.validation -or $manifest.name -ne $(if($Version -eq '2.0.1'){$legacy}else{$title}) -or $manifest.upgrade -ne '{301608CB-C16E-48F3-80FE-E476BCF02F17}' -or
         $manifest.product -notmatch '^\{[0-9A-F-]{36}\}$' -or $manifest.msiVersion -ne $Version -or (Get-FileHash $file).Hash -ne $manifest.setupHash) {
         throw 'Only verified ValidationOnly packages are permitted.'
     }
     $manifest.setup=(Resolve-Path -LiteralPath $file).Path
     return $manifest
 }
-$first=Read-TestPackage $Previous '1.99.17'
-$last=Read-TestPackage $Current '2.0.1'
+$first=Read-TestPackage $Previous '2.0.1'
+$last=Read-TestPackage $Current '2.0.1.1'
 function Invoke-SetupProcess($File,$Arguments,$Label,$Expected=0) {
     $process=Start-Process -FilePath $File -ArgumentList $Arguments -WindowStyle Hidden -PassThru
     if(-not $process.WaitForExit(300000)){throw 'Installer still active. Review before proceeding.'}
@@ -70,8 +73,24 @@ Assert-SetupResult (!$guard.Invoke($null,@([uint32]10,[uint32]11,[string]$shell,
 Assert-SetupResult (!$guard.Invoke($null,@([uint32]10,[uint32]10,'other.exe',$launcher))) 'Unrelated process blocks setup'
 Invoke-SetupProcess $first.setup '--verify' 'Verify embedded MSI'
 Invoke-SetupProcess $first.setup '--quiet' 'Clean install'
-Assert-SetupResult ((Test-Path $menu) -and (Test-Path $shim) -and (Get-ItemPropertyValue $key Product) -eq $first.product) 'Start menu, command and product present'
-Invoke-SetupProcess $last.setup '--quiet' 'Major upgrade'
+Assert-SetupResult ((Test-Path $priorMenu) -and (Test-Path "$priorDir\bin\$cmd") -and (Get-ItemPropertyValue $key Product) -eq $first.product) 'Start menu, command and product present'
+# An in-use owner lock must keep the legacy file names valid through post-MSI readback.
+$gate=Join-Path $programs 'Reparo Validation Updates 01a26ec3'
+if(Test-Path $gate){throw 'Existing validation gate'}
+[void][IO.Directory]::CreateDirectory($gate)
+$held=[IO.File]::Open("$gate\update.lock",'CreateNew','ReadWrite','None')
+try {
+    Invoke-SetupProcess $last.setup '--quiet' 'Major upgrade'
+    $before=@(Get-ChildItem -LiteralPath $priorDir -File)
+    $after=@(Get-ChildItem -LiteralPath $dir -File)
+    Assert-SetupResult ($before.Count -eq $last.fileCount -and $before.Count -eq $after.Count) 'Old updater can verify every file'
+    foreach($item in $before){if((Get-FileHash -LiteralPath $item.FullName).Hash -ne (Get-FileHash -LiteralPath (Join-Path $dir $item.Name)).Hash){throw 'Legacy readback differs'}}
+    Assert-SetupResult ((Get-FileHash "$priorDir\bin\$cmd").Hash -eq (Get-FileHash $shim).Hash) 'Old command readback'
+} finally { $held.Dispose() }
+for($i=0;$i -lt 60 -and (Test-Path $priorDir);$i++){Start-Sleep -Milliseconds 250}
+Assert-SetupResult (!(Test-Path $priorDir) -and !(Test-Path $priorMenu) -and (Test-Path $menu) -and (Test-Path $shim)) 'Old folder and shortcut removed after lock release'
+[IO.File]::Delete("$gate\update.lock")
+[IO.Directory]::Delete($gate,$false)
 Assert-SetupResult ((Get-ItemPropertyValue $key Product) -eq $last.product) 'New product registered'
 Assert-SetupResult (@([Environment]::GetEnvironmentVariable('Path','Machine').Split(';') |Where-Object { $_.TrimEnd('\') -eq "$dir\bin" }).Count -eq 1) 'Unique CLI entry'
 $serviceInfo=Get-CimInstance Win32_Service -Filter "Name='$service'"
@@ -126,7 +145,7 @@ Remove-Item -LiteralPath $leasePath
 Test-ValidationClient '--request -WindowsUpdate' 21
 Assert-SetupResult (-not (Get-ScheduledTask -TaskName "$service-*" -ErrorAction SilentlyContinue)) 'One-time worker removed'
 $version=@(& $shim -Version)
-Assert-SetupResult ($LASTEXITCODE -eq 0 -and $version[0] -eq 'Reparo 2.0.1.0' -and $version[1] -eq 'Release candidate 1') 'Installed CLI version'
+Assert-SetupResult ($LASTEXITCODE -eq 0 -and $version[0] -eq 'Reparo 2.0.1.1' -and $version[1] -eq 'Release candidate 2') 'Installed CLI version'
 $primary=Join-Path "$dir\bin" 'reparo-route-validation-01a26ec3.cmd'
 Assert-SetupResult ((Get-FileHash $primary).Hash -eq (Get-FileHash $shim).Hash) 'Both installed shims contain the same launcher'
 $primaryVersion=@(& $primary -v)
@@ -162,15 +181,15 @@ Remove-TestInstallation
 if ($PilotArchive -and $PilotShim) {
     if ((Get-FileHash $PilotArchive).Hash -ne 'F17CC941D55ABAA9E24F7C935FB8047168AF11C81481D48792363A20074FA754' -or
         (Get-FileHash $PilotShim).Hash -ne '50F3F9408775E38877066924E710C03DC87272B80580A7EF82DB1C15D5B00932') { throw 'Unrecognized test fixture.' }
-    [void](New-Item -ItemType Directory -Path $dir)
+    [void](New-Item -ItemType Directory -Path $priorDir)
     [void](New-Item -ItemType Directory -Path "$fixture\bin")
-    Expand-Archive -LiteralPath $PilotArchive -DestinationPath $dir
+    Expand-Archive -LiteralPath $PilotArchive -DestinationPath $priorDir
     Copy-Item -LiteralPath $PilotShim -Destination "$fixture\bin\$cmd"
-    [void](New-Item -ItemType File -Path "$dir\unmanaged.txt")
+    [void](New-Item -ItemType File -Path "$priorDir\unmanaged.txt")
     Invoke-SetupProcess $last.setup '--quiet' 'Reject extra files' 1603
-    Move-Item -LiteralPath "$dir\unmanaged.txt" -Destination "$fixture\simulate-failure"
+    Move-Item -LiteralPath "$priorDir\unmanaged.txt" -Destination "$fixture\simulate-failure"
     Invoke-SetupProcess $last.setup '--quiet' 'Inject failure after moving old files' 1603
-    Assert-SetupResult (((Get-FileHash $testFile).Hash -eq '02B45627C8817885E2BC6B828C8DFD2196EAA049256273A25177BA747A4698E3') -and (Test-Path "$fixture\bin\$cmd")) 'Pilot and shim restored'
+    Assert-SetupResult (((Get-FileHash "$priorDir\Reparo.ps1").Hash -eq '02B45627C8817885E2BC6B828C8DFD2196EAA049256273A25177BA747A4698E3') -and (Test-Path "$fixture\bin\$cmd")) 'Pilot and shim restored'
     Move-Item -LiteralPath "$fixture\simulate-failure" -Destination (Join-Path $Current 'rollback-fixture.txt')
     Invoke-SetupProcess $last.setup '--quiet' 'Migrate verified pilot'
     Assert-SetupResult ((Get-FileHash $testFile).Hash -eq $last.cliHash -and (Test-Path $shim)) 'Migrated CLI verified'

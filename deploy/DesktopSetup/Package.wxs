@@ -4,12 +4,19 @@
            Version="$(Version)" UpgradeCode="$(Upgrade)" ProductCode="$(Product)"
            InstallerVersion="500" Scope="perMachine" Compressed="yes">
     <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is installed."
-                  Schedule="afterInstallInitialize" />
+                  AllowSameVersionUpgrades="yes" Schedule="afterInstallInitialize" />
     <MediaTemplate EmbedCab="yes" CompressionLevel="mszip"/>
     <Launch Condition="Installed OR (VersionNT64 AND Msix64)" Message="Reparo requires x64 Windows."/>
     <Property Id="ARPNOMODIFY" Value="1"/>
     <Property Id="REBOOT" Value="ReallySuppress"/>
     <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable"/>
+    <!-- Windows Installer compares only the first three version fields. Allow
+         RC1 to move to RC2, but refuse to replace another build in this line. -->
+    <Property Id="REPAROPRIORBUILD">
+      <RegistrySearch Id="ExistingBuild" Root="HKLM" Key="Software\Reparo\$(Registration)" Name="Build" Type="raw" Bitness="always64"/>
+    </Property>
+    <Launch Condition="Installed OR NOT REPAROPRIORBUILD OR REPAROPRIORBUILD &lt; 19"
+            Message="This build of Reparo is already installed or has been superseded."/>
     <Icon Id="Reparo.ico" SourceFile="$(Icon)"/>
     <Property Id="ARPPRODUCTICON" Value="Reparo.ico"/>
     <StandardDirectory Id="ProgramFiles64Folder">
@@ -25,8 +32,12 @@
           </Component>
         </Directory>
         <Component Id="Registration" Guid="*" Bitness="always64">
-          <RegistryValue Root="HKLM" Key="Software\Reparo\$(Name)" Name="Product"
+          <RegistryValue Root="HKLM" Key="Software\Reparo\$(Registration)" Name="Product"
                          Value="[ProductCode]" Type="string" KeyPath="yes"/>
+          <RegistryValue Root="HKLM" Key="Software\Reparo\$(Registration)" Name="Build"
+                         Value="$(Build)" Type="string"/>
+          <RegistryValue Root="HKLM" Key="Software\Reparo\$(Registration)" Name="Directory"
+                         Value="[INSTALLDIR]" Type="string"/>
           <Shortcut Id="Launch" Name="$(DisplayName)" Directory="ProgramMenuFolder"
                     Target="[#App]" WorkingDirectory="INSTALLDIR" Icon="Reparo.ico"
                     Description="Review available updates and pending restart status"/>

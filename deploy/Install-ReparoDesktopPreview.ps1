@@ -11,6 +11,9 @@ $ProgressPreference='SilentlyContinue'
 if (-not [Environment]::Is64BitProcess -or $env:OS -ne 'Windows_NT') { throw 'Use 64-bit Windows PowerShell.' }
 $programs=[Environment]::GetFolderPath('ProgramFiles')
 $data=[Environment]::GetFolderPath('CommonApplicationData')
+# This historical five-file ZIP is for the original unmanaged pilot only.
+# Never create a competing legacy install beside the managed distribution.
+if (Test-Path -LiteralPath (Join-Path $programs 'Reparo')) {throw 'Use the managed Reparo setup EXE.'}
 $root=Join-Path $programs 'Reparo Desktop Preview'
 $stable=Join-Path $data 'Reparo'
 $bin=Join-Path $stable 'bin'

@@ -1,10 +1,10 @@
 # Reparo
 
-## Reparo 2.0.1 RC1
+## Reparo 2.0.1 RC2
 
 The [Windows installer](Desktop/README.md) includes the command-line engine
-and optional app. Open a new terminal after setup. Use `reparo -v` to verify
-Reparo 2.0.1.0, release candidate 1, and the running script path. `reparo2` is
+and optional app. Windows x64 Setup installs into `C:\Program Files\Reparo`. Open a fresh terminal after an upgrade. Use `reparo -v` to verify
+Reparo 2.0.1.1, release candidate 2, and the running script path. `reparo2` is
 a compatibility alias. Both commands run the same engine. CLI-only Windows
 and native Linux use the same numeric release and quotation.
 

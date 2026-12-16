@@ -5,9 +5,13 @@ $builder=[IO.File]::ReadAllText("$base\Build.ps1")
 if($builder -match 'ServiceControl [^\r\n]+Start="install"' -or $builder -notmatch 'Start="auto"' -or
     $builder -notmatch 'Stop="both" Remove="uninstall"'){throw 'MSI service start or lifecycle regression'}
 if(-not ('ReparoServiceReadiness' -as [type])){
-    Add-Type -Path "$base\Readiness.cs" -ReferencedAssemblies System,System.ServiceProcess
+    $refs=if ($PSVersionTable.PSEdition -eq 'Core') {
+        (Get-ChildItem "$PSHOME\ref\*.dll").FullName
+        [System.ServiceProcess.ServiceController].Assembly.Location
+    } else { 'System','System.ServiceProcess' }
+    Add-Type -Path "$base\Readiness.cs" -ReferencedAssemblies $refs
 }
-$path='C:\Program Files\Reparo Desktop Preview\Reparo.Maintenance.exe'
+$path='C:\Program Files\Reparo\Reparo.Maintenance.exe'
 $owner='S-1-5-21-1111111111-2222222222-3333333333-1001'
 $img='"'+$path+'" --service '+$owner
 if(![ReparoServiceReadiness]::Matches($path,$owner,$img,'LocalSystem','A','A') -or

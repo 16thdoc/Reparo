@@ -1,4 +1,4 @@
-# Reparo 2.0.1 RC1
+# Reparo 2.0.1 RC2
 
 The activity strip follows a live process and its creation timestamp. Click the
 progress bar or Activity for recent steps and a diagnostic ID. The bar counts
@@ -15,7 +15,7 @@ With sharing enabled, the first normal launch of each installed build sends a
 health check. Its evidence value covers the maintenance service at that time.
 Complete means running, degraded means registered but not running, and
 unavailable means the status could not be read. The preview field identifies
-the compatibility build number (18 for RC1). The reported engine version is 2.0.1.0. A health check
+the compatibility build number (19 for RC2). The reported engine version is 2.0.1.1. A health check
 does not prove that an update succeeded. Raw MSI and startup logs stay local.
 The optional Windows Reparo.Map module provides the private management
 console. Run `mmap -Help` for offline help or `lumos mmap` in CyberShell.
@@ -28,8 +28,8 @@ npm script policy and active consumers.
 
 
 Reparo for Windows provides one CLI and an optional WPF app. In a fresh
-terminal, `reparo -v` and `reparo2 -Version` identify the same 2.0.1.0 engine,
-release candidate 1. The second spelling remains a compatibility alias. Older
+terminal, `reparo -v` and `reparo2 -Version` identify the same 2.0.1.1 engine,
+release candidate 2. The second spelling remains a compatibility alias. Older
 open shells may need a fresh machine PATH. Use `Get-Command reparo -All` to
 check which command wins. The source line should point into Program Files.
 
@@ -162,14 +162,14 @@ attempt. If setup fails, only a verified original or approved installation
 can reopen automatically. Use the retained installer for local repair if
 verification fails.
 
-The public label is 2.0.1 RC1, Windows FileVersion and CLI are 2.0.1.0,
-and the MSI registration uses 2.0.1. The compatibility channel uses
-`2.0.0-preview.18` because existing updaters validate that exact grammar.
+The public label is 2.0.1 RC2, Windows FileVersion and CLI are 2.0.1.1,
+and the MSI registration uses 2.0.1.1. The compatibility channel uses
+`2.0.0-preview.19` because existing updaters validate that exact grammar.
 The setup ProductVersion must match the legacy channel version verbatim.
 Build verification checks it before generating a manual offer. Build 15 had
 an incompatible ProductVersion and must be installed directly or superseded.
 
-RC1 shows the folded Marauder’s Map and “Mischief managed.” from
+RC2 shows a trail across Hogwarts and “I solemnly swear that I am up to no good” from
 J. K. Rowling, *Harry Potter and the Prisoner of Azkaban*, chapter 10.
 See the [official map entry](https://www.harrypotter.com/fact-file/objects/the-marauders-map).
 
@@ -418,12 +418,37 @@ and an automatic restart cannot start late.
 
 ## Installer and rollback
 
-Run Reparo-2.0.1-RC1-Setup-x64.exe on Windows x64. Close the app and
+Run Reparo-2.0.1-RC2-Setup-x64.exe on Windows x64. Close the app and
 exit the seal first. The unsigned EXE requires administrator approval, carries
 a self-contained .NET desktop app and installs its embedded MSI. A recognized
 unmanaged Preview 2 is backed up before migration. Unknown contents block
 migration. A managed preview can upgrade in place. Open a new terminal for
 the reparo command, or launch Reparo from Start.
+### Moving the Windows app
+
+RC2 moves the managed application, its service image and both command
+launchers into %ProgramFiles%\Reparo. Run the setup EXE or use reparo -N
+from the previous managed installation. Leave the old directory in place
+for Setup to handle. Open a new terminal afterward and check reparo -v.
+The script source should be %ProgramFiles%\Reparo\Reparo.ps1.
+
+The MSI retains the upgrade family and private registration key. Setup
+retargets the installing user's matching sign-in entry, their recognized
+daily task and an existing known enrollment client. Custom entries are
+preserved. Active continuation jobs must finish first. Weekly CLI updates
+still use ProgramData. Enrolled direct installs can recover their manual
+receipt only after an exact check of both authorities and installed bytes.
+
+Older update controllers verify every file using the previous name before
+they release update.lock. During that check Setup creates temporary NTFS
+hard links to the new files. Once the lock is released the helper verifies
+file identities and removes only the names it created. It never traverses
+a junction or deletes an unknown directory tree. Direct upgrades without
+the old controller skip this step. If a previous location remains, check
+readback.error in the latest receipt under %ProgramFiles%\Reparo Setup
+and preserve any unfamiliar files for review. Previous logs remain in
+their original receipt folders.
+
 ### Service startup
 
 Use the EXE for setup. An MSI transaction registers the automatic service.

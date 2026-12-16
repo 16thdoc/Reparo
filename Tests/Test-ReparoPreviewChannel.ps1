@@ -27,6 +27,27 @@ $release=Read-PreviewPin $text $text
 $number=Get-PreviewNumber $release.version
 $current=[pscustomobject]@{Number=$number;Version=$release.version;Product=$release.product;Commit=$release.commit}
 Expect ((Get-UpdateDecision $current $release) -eq 'Current') 'Matching release is a no-op'
+# A newer direct EXE installation can lack a manual receipt. Only the
+# installed build itself may be recorded. Never follow a newer offer.
+& {
+    $root=Join-Path ([IO.Path]::GetTempPath()) ('reparo-no-state-'+[guid]::NewGuid().ToString('N'))
+    function Assert-LocalPath {}
+    function Read-DevelopmentBuild {return $release}
+    function Confirm-Payload {param($Candidate) $script:validated=$Candidate.commit}
+    function Write-LocalJson {param($Target,$Data)
+        if ($script:validated -cne $Data.commit){throw 'Unchecked receipt'}
+        $script:recorded=$Data.version
+    }
+    $script:validated=$null
+    $script:recorded=$null
+    Reject {Get-ManualBaseline @{Number=($number-1);Product='old'}} 'Automatic checks cannot follow a newer manual build'
+    Reject {Get-ManualBaseline @{Number=($number+1);Product='new'}} 'No manual downgrade during receipt recovery'
+    Expect (!$script:recorded) 'No mismatched receipt persisted'
+    $matched=Get-ManualBaseline $current
+    Expect ($matched.version -eq $release.version -and $script:recorded -eq $release.version) 'Verified direct installation can recover its own receipt'
+    function Confirm-Payload {throw 'Modified payload'}
+    Reject {Get-ManualBaseline $current} 'No manual receipt for unverified local files'
+}
 Reject {Read-PreviewPin $text ($text+' ')} 'Mirrored pin mismatch'
 foreach ($pair in @(
     @('version','2.0.0'),@('version','2.0.0-preview.04'),@('version','2.0.0-preview.3'),
