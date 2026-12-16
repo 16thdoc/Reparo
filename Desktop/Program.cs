@@ -346,7 +346,7 @@ internal sealed class Host : IDisposable
                 if (!active && !updating && !checking) _=Refresh();
             }
         }
-        catch(Exception) { window.Status.Text="Catch Up status unavailable. Check reparo2 -CatchUpStatus."; }
+        catch(Exception) { window.Status.Text="Catch Up status unavailable. Check reparo -CatchUpStatus."; }
     }
 
     internal void Start(bool show)

@@ -277,7 +277,7 @@ internal static class Engine
         string name=request.Target switch { Scope.Windows=>"Windows Update", Scope.Cancel=>"Cancel Catch Up", _=>"Catch Up" };
         return $"Skipped {name}. Administrator approval is required. No UAC prompt was opened.\n\n"+
             (request.Target==Scope.Cancel ? "The existing job is still active.\n\n" : "")+
-            "Run this in an administrator terminal for your signed-in account.\n\nreparo2 "+string.Join(" ",args)+
+            "Run this in an administrator terminal for your signed-in account.\n\nreparo "+string.Join(" ",args)+
             (request.Force && request.Target!=Scope.Windows ? "\n\nForce can close apps with unsaved work." : "")+
             (request.Reboot ? $"\n\nThis allows up to {request.Limit} automatic restarts." : "");
     }

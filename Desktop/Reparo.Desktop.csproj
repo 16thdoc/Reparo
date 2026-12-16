@@ -6,8 +6,8 @@
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <Version>2.0.0-preview.17</Version>
-    <FileVersion>2.0.0.17</FileVersion>
+    <Version>2.0.0-preview.18</Version>
+    <FileVersion>2.0.1.0</FileVersion>
     <AssemblyName>Reparo.Desktop</AssemblyName>
     <RootNamespace>Reparo.Desktop</RootNamespace>
     <ApplicationIcon>Artwork/Reparo.ico</ApplicationIcon>

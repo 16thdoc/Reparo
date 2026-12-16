@@ -187,7 +187,7 @@ function Initialize-ReparoHostModulePath {
 }
 Initialize-ReparoHostModulePath
 
-$script:ReparoVersion = '1.4.4.15'
+$script:ReparoVersion = '2.0.1.0'
 $script:ReparoSourcePath = $PSCommandPath
 $script:ReparoBoundParameters = $PSBoundParameters
 
@@ -299,7 +299,7 @@ public static class ReparoExplorerTokenLauncherV1448
     return [ReparoExplorerTokenLauncherV1448]::Start($ApplicationPath, $Arguments, $sessionId, [bool]$CheckOnly, [bool]$ObserveStartup)
 }
 
-# The side-by-side preview owns neither the production install nor its schedule.
+# The MSI supplies extra Windows capabilities. Both forms run the same engine.
 $script:ReparoDesktopPreview = $PSScriptRoot -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'Reparo.Desktop.exe') -PathType Leaf)
 # The self-contained GUI ships .NET assemblies sharing names with Framework references.
 # Windows PowerShell's C# compiler searches the process working directory first.
@@ -307,25 +307,91 @@ if ($script:ReparoDesktopPreview -and [Environment]::CurrentDirectory.TrimEnd('\
     [Environment]::CurrentDirectory=[Environment]::SystemDirectory
 }
 if ($PSBoundParameters.ContainsKey('N')) {
-    if (-not $N -or $PSBoundParameters.Count -ne 1 -or -not $script:ReparoDesktopPreview) {
-        throw 'Run reparo -n on the installed Windows CLI, or reparo2 -n with Reparo.'
+    if (-not $N -or $PSBoundParameters.Count -ne 1) { throw 'Use reparo -n by itself.' }
+    if ($script:ReparoDesktopPreview) {
+        & (Join-Path $PSScriptRoot 'Update-ReparoPreview.ps1') -Mode Edge
+        return
     }
-    & (Join-Path $PSScriptRoot 'Update-ReparoPreview.ps1') -Mode Edge
+    # Preserve the hash-bound, standalone bootstrap from the Windows main bridge.
+    if ([Environment]::OSVersion.Platform -ne 'Win32NT' -or -not [Environment]::Is64BitProcess) {
+        throw 'Desktop development builds require x64 Windows. Use native reparo -n on Linux.'
+    }
+    $ErrorActionPreference = 'Stop'
+    $who = [Security.Principal.WindowsIdentity]::GetCurrent()
+    if (-not [Security.Principal.WindowsPrincipal]::new($who).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) -or
+        (Get-Process -Id $PID).SessionId -le 0 -or $who.User.Value -eq 'S-1-5-18') {
+        throw 'Open a terminal as administrator in your signed-in desktop session and run reparo -n.'
+    }
+    $programs = [Environment]::GetFolderPath('ProgramFiles')
+    $folder = Join-Path $programs 'Reparo Preview Updates'
+    $manual = Join-Path $folder 'Manual.ps1'
+    $hash = 'AE4A0860CE6FB678018ECBF6D9B2789568A2418B6D78D08F68730C6DACFAA848'
+    $address = 'https://raw.githubusercontent.com/16thdoc/Reparo/ea33e8a1b4966f938758d78e214a6b7d9cbe8321/deploy/DesktopPreview/Update-ReparoPreview.ps1'
+    foreach ($node in @($programs,$folder,$manual)) {
+        if ((Test-Path -LiteralPath $node) -and ([IO.File]::GetAttributes($node) -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'Redirected development updater path refused.'
+        }
+    }
+    [void][IO.Directory]::CreateDirectory($folder)
+    $created = $false
+    if (-not [IO.File]::Exists($manual)) {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        $request = [Net.HttpWebRequest]::Create($address)
+        $request.AllowAutoRedirect = $false
+        $request.Timeout = 30000
+        $request.ReadWriteTimeout = 30000
+        $request.UserAgent = 'Reparo-Manual/1'
+        $response = $request.GetResponse()
+        try {
+            if ([int]$response.StatusCode -ne 200 -or $response.ContentLength -gt 128KB) { throw 'Unexpected bootstrap response.' }
+            $stream = $response.GetResponseStream()
+            $bytes = New-Object byte[] 131073
+            $length = 0
+            while ($length -lt $bytes.Length -and ($nread = $stream.Read($bytes,$length,$bytes.Length-$length)) -gt 0) { $length += $nread }
+            if ($length -lt 1 -or $length -gt 128KB) { throw 'Invalid bootstrap length.' }
+        } finally { $response.Dispose() }
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try { $received = [BitConverter]::ToString($sha.ComputeHash($bytes,0,$length)).Replace('-','') } finally { $sha.Dispose() }
+        if ($received -cne $hash) { throw 'Development updater integrity check failed.' }
+        $output = [IO.File]::Open($manual,'CreateNew','Write','None')
+        try { $output.Write($bytes,0,$length); $output.Flush($true) } finally { $output.Dispose() }
+        $created = $true
+    }
+    $guard = [IO.File]::Open($manual,'Open','Read','Read')
+    try {
+        if ((Get-FileHash -LiteralPath $manual -Algorithm SHA256).Hash -cne $hash) { throw 'Unrecognized manual updater. No changes made.' }
+        & $manual -Mode Edge
+    } finally {
+        $guard.Dispose()
+        if ($created) { [IO.File]::Delete($manual) }
+    }
     return
 }
 if ($PSBoundParameters.ContainsKey('ReportDiagnostics') -and (-not $ReportDiagnostics -or $PSBoundParameters.Count -ne 1 -or -not $script:ReparoDesktopPreview)) {
-    throw 'Use reparo2 -ReportDiagnostics alone in Reparo.'
+    throw 'Use reparo -ReportDiagnostics alone in Reparo.'
 }
 $script:ReparoUserRun = $false
 $script:ReparoDesktopSkipped = @()
 $script:ReparoLockedSelections = @()
 $script:ReparoConsumedRules = @()
 $script:ReparoDesktopSources = @()
-if ($script:ReparoDesktopPreview) {
-    if ($Install -or $New -or $Latest -or $Ninja -or $Task -or $Time -or $Headless) {
-        throw 'Use the stable reparo command for installation, self-update and scheduled jobs.'
+# Self-install and the stable and main feeds own the standalone CLI only.
+# Keep their targets outside the installed application's verified payload.
+if ($Install -or $New -or $Latest -or $Ninja) {
+    if (@($Install,$New,$Latest,$Ninja | Where-Object { $_ }).Count -gt 1) {
+        throw 'Select one of -Install, -New, -Latest or -Ninja.'
     }
-    if ($Version) { Write-Host 'Reparo 2.0.0.17  |  CLI engine base follows'; Write-Host '   .  \ | /  .  "A star shines on the hour of our meeting."  - Frodo, J. R. R. Tolkien, The Fellowship of the Ring, I.3' }
+    if ($env:OS -eq 'Windows_NT') {
+        $destination=[IO.Path]::GetFullPath($InstallRoot).TrimEnd('\','/')+'\'
+        $msiRoot=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Reparo Desktop Preview'
+        if ($destination.StartsWith(($msiRoot+'\'),[StringComparison]::OrdinalIgnoreCase) -or
+            ($script:ReparoDesktopPreview -and $destination.StartsWith(($PSScriptRoot.TrimEnd('\')+'\'),[StringComparison]::OrdinalIgnoreCase))) {
+            throw 'This folder is managed by Reparo Setup. Use reparo -N for a manual app update.'
+        }
+        if ($script:ReparoDesktopPreview) {
+            Write-Host 'Standalone CLI lifecycle. The installed app stays on its current build. Use reparo -N for the newest app.'
+        }
+    }
 }
 
 if ($PSBoundParameters.ContainsKey('DesktopOwner')) {
@@ -663,6 +729,7 @@ function Get-ReparoVersionFlavor {
     # On every runtime version bump, add a fresh Quote/Source pair here instead
     # of reusing the previous version's quote.
     $versionFlavors = @{
+        '2.0.1.0' = [pscustomobject]@{ Quote = 'Mischief managed.'; Source = 'J. K. Rowling, Harry Potter and the Prisoner of Azkaban, chapter 10'; Art = '  .--.  .--.  .--.  | . .> | <. . | . >. |  THE MARAUDER''S MAP' }
         '1.4.4.15' = [pscustomobject]@{ Quote = 'I''m one with the Force. The Force is with me.'; Source = 'Rogue One: A Star Wars Story (2016), Chirrut Imwe'; Art = '  o=========o  CHIRRUT''S STAFF' }
         '1.4.4.14' = [pscustomobject]@{ Quote = 'It is possible to commit no mistakes and still lose.'; Source = 'Star Trek: The Next Generation, Peak Performance (1989), Jean-Luc Picard'; Art = '  (====)---|  USS ENTERPRISE-D' }
         '1.4.4.13' = [pscustomobject]@{ Quote = 'I can bring you in warm, or I can bring you in cold.'; Source = 'The Mandalorian (2019), Season 1 Chapter 1, Din Djarin'; Art = '  [|T|]  DIN DJARIN' }
@@ -832,6 +899,7 @@ if ($RemainingInclude -and $RemainingInclude.Count -gt 0 -and -not ($Search -or 
 
 function Write-ReparoVersionOutput {
     Write-Host "Reparo $script:ReparoVersion"
+    Write-Host 'Release candidate 1'
     Write-Host "Source: $PSCommandPath"
     $flavor = Get-ReparoVersionFlavor
     Write-Host ('  "{0}"' -f $flavor.Quote)
@@ -1187,12 +1255,15 @@ Modes:
                        Use -Syslog off or -Syslog disable to clear the saved target.
    -Install,-I           Offline: install this executing Reparo.ps1 into ProgramData.
    -New                 Install/update the reviewed manifest-pinned release.
-   -n                   Install/update the latest Windows desktop development build.
+   -N,-n                Manual Windows app upgrade to the newest tested build. Use alone.
+                         This is independent of -New. On Windows with the MSI, reparo2
+                         is a compatibility alias for reparo. Use either with -v.
+                         -Install, -New and -Latest service the standalone CLI only.
    -ReportDiagnostics   Submit a desktop health check without running maintenance.
    -Latest              Install/update directly from main; intentionally unpinned.
    -Force               Run present maintenance and developer toolchains, including WSL apt.
                          Excludes PowerShell 7 MSI and Windows feature updates.
-                        Use -7 explicitly for the PowerShell 7 MSI update.
+                        Use -7 for the managed, signed PowerShell 7 ZIP update.
   -Kill                Stop running Reparo PowerShell processes and known updater front ends.
   -KillUpdaterNames    Additional process base names swept by -Kill after Reparo process trees stop.
                        Default: winget, choco, chocolatey, scoop, pip, pipx, npm, pnpm,
@@ -2200,6 +2271,12 @@ exit /b %ERRORLEVEL%
         Write-Info "Command shim installed: $shimPath"
     }
 
+    # Offline staging can validate the real shim in an isolated root without
+    # registering a temporary directory in the user's or machine's PATH.
+    if ($env:REPARO_NO_PATH -eq '1') {
+        Write-Info "Kept PATH unchanged (REPARO_NO_PATH=1). Command: $shimPath"
+        return
+    }
     $pathSeparator = [System.IO.Path]::PathSeparator
     $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
     $machineParts = @($machinePath -split [regex]::Escape([string]$pathSeparator) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
@@ -4223,7 +4300,7 @@ function Get-ReparoRunReport {
         $groups[$group] += "$name  -  $why"
         $action = switch -Regex ($why) {
             'non-elevated|user scope' { 'Run in the signed-in user session.'; break }
-            'Select Parsec individually' { 'Choose Parsec in the dashboard or run reparo2 -App winget:Parsec.Parsec.'; break }
+            'Select Parsec individually' { 'Choose Parsec in the dashboard or run reparo -App winget:Parsec.Parsec.'; break }
             'Open Parsec locally' { 'Verify the build in Parsec settings.'; break }
             'maintenance service or administrator' { 'Check the Reparo maintenance service.'; break }
             'Remote access protected' { 'Wait for remote sessions to finish before updating locally.'; break }

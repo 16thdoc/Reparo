@@ -9,6 +9,8 @@ $logRoot = Join-Path $testRoot 'logs'
 $brokenPath = Join-Path $testRoot 'Reparo.broken.ps1'
 $readOnlyCandidatePath = Join-Path $testRoot 'Reparo.readonly-candidate.ps1'
 $lockedCandidatePath = Join-Path $testRoot 'Reparo.locked-candidate.ps1'
+$oldNoPath=$env:REPARO_NO_PATH
+$oldSkip=$env:REPARO_REPORT_SKIP
 $originalUserPath = [Environment]::GetEnvironmentVariable('Path', 'User')
 $originalMachinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
 
@@ -22,10 +24,17 @@ function Invoke-ReparoNewTest {
 }
 
 try {
+    $env:REPARO_NO_PATH='1'
+    $env:REPARO_REPORT_SKIP='1'
     New-Item -ItemType Directory -Path $testRoot | Out-Null
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $sourcePath -Install -InstallRoot $installRoot -LogRoot $logRoot
     if ($LASTEXITCODE -ne 0) { throw "Offline -Install failed with exit code $LASTEXITCODE." }
     if (-not (Test-Path -LiteralPath (Join-Path $installRoot 'Reparo.ps1') -PathType Leaf)) { throw 'Offline -Install did not create the runtime.' }
+    $shim=Join-Path $installRoot 'bin\reparo.cmd'
+    $version=@(& $shim -v)
+    if ($LASTEXITCODE -or $version[0] -ne 'Reparo 2.0.1.0' -or $version[2] -ne "Source: $installRoot\Reparo.ps1") {
+        throw 'Staged standalone shim did not resolve the candidate.'
+    }
     Invoke-ReparoNewTest -CandidatePath $sourcePath
 
     $installedPath = Join-Path $installRoot 'Reparo.ps1'
@@ -96,7 +105,12 @@ try {
     Write-Host 'Reparo transactional -Latest integration test passed.' -ForegroundColor Green
 }
 finally {
-    [Environment]::SetEnvironmentVariable('Path', $originalUserPath, 'User')
-    [Environment]::SetEnvironmentVariable('Path', $originalMachinePath, 'Machine')
-    Remove-Item -LiteralPath $testRoot -Recurse -Force -ErrorAction SilentlyContinue
+    $env:REPARO_NO_PATH=$oldNoPath
+    $env:REPARO_REPORT_SKIP=$oldSkip
+    if ($originalUserPath -cne [Environment]::GetEnvironmentVariable('Path','User') -or
+        $originalMachinePath -cne [Environment]::GetEnvironmentVariable('Path','Machine')) { throw 'PATH changed during offline staging.' }
+    $owned=Get-Item -LiteralPath $testRoot -Force
+    if ($owned.Parent.FullName -ne [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') -or
+        $owned.Name -notmatch '^reparo-new-transaction-[a-f0-9-]{36}$' -or ($owned.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Unexpected fixture root.' }
+    Remove-Item -LiteralPath $owned.FullName -Recurse -Force
 }

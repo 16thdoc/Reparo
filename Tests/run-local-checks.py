@@ -19,7 +19,7 @@ import urllib.request
 
 REPO=Path(__file__).resolve().parents[1]
 WORKFLOW=REPO/'.github/workflows/test-steam-headless.yml'
-MANIFEST=re.compile(r'https://raw\.githubusercontent\.com/16thdoc/Reparo/([0-9a-f]{40})/deploy/reparo-release\.json\Z')
+MANIFEST=re.compile(r'https://raw\.githubusercontent\.com/16thdoc/Reparo/([0-9a-f]{40})/deploy/(reparo-(?:release|candidate)\.json)\Z')
 
 
 def sha(path):
@@ -112,7 +112,8 @@ def secure_windows_directory(path,engine,env):
 
 
 def manifest_preflight(url):
-    if not MANIFEST.fullmatch(url): raise ValueError('Manifest must be the fixed Reparo raw GitHub path at a full immutable commit')
+    match=MANIFEST.fullmatch(url)
+    if not match: raise ValueError('Expected the Reparo release or candidate manifest at a full immutable commit')
     class NoRedirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(self,*args,**kwargs): return None
     request=urllib.request.Request(url,headers={'User-Agent':'Reparo-Artifact-Verification/1.0','Cache-Control':'no-cache'})
@@ -120,7 +121,7 @@ def manifest_preflight(url):
         raw=response.read(16385)
         if response.status!=200 or len(raw)>16384: raise ValueError('Manifest unavailable or oversized')
     value=json.loads(raw)
-    if hashlib.sha256(raw).hexdigest()!=sha(REPO/'deploy/reparo-release.json'):
+    if hashlib.sha256(raw).hexdigest()!=sha(REPO/'deploy'/match.group(2)):
         raise ValueError('Public manifest differs from this checkout; publish the reviewed pin or use its matching checkout')
     return {'url':url,'sha256':hashlib.sha256(raw).hexdigest(),'version':value.get('version'),'source_commit':value.get('commit')}
 
@@ -176,7 +177,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--profile',choices=('windows','linux'),required=True)
     parser.add_argument('--output-dir',type=Path)
-    parser.add_argument('--manifest-url',help='Linux HTTPS fixture: fixed raw GitHub production manifest at a full public commit')
+    parser.add_argument('--manifest-url',help='Linux HTTPS fixture: immutable Reparo release or candidate URL matching the corresponding checked-out manifest')
     parser.add_argument('--list',action='store_true',help='Show exact workflow step names without executing or writing')
     args=parser.parse_args()
     profile=args.profile

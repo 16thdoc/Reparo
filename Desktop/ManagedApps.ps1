@@ -48,7 +48,7 @@ function Invoke-ReparoManagedShell {
     $target=Get-ReparoPowerShell7Target -Architecture $architecture
     if ($target.Channel -ne 'Stable' -or $target.PackageType -ne 'zip' -or
         $target.VersionText -cne $wanted -or $target.Version -le [version]$old) {
-        throw 'WinGet and the stable PowerShell ZIP release disagree. Refresh the offer or check the channel with reparo2 -7.'
+        throw 'WinGet and the stable PowerShell ZIP release disagree. Refresh the offer or check the channel with reparo -7.'
     }
     $exe=Install-ReparoPowerShell7Zip -Target $target
     if ($exe -ne (Get-ReparoManagedPowerShell7Path) -or

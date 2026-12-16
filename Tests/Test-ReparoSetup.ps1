@@ -39,11 +39,11 @@ function Read-TestPackage([string]$Path,[string]$Version) {
     $manifest.setup=(Resolve-Path -LiteralPath $file).Path
     return $manifest
 }
-$first=Read-TestPackage $Previous '1.99.16'
-$last=Read-TestPackage $Current '1.99.17'
+$first=Read-TestPackage $Previous '1.99.17'
+$last=Read-TestPackage $Current '2.0.1'
 function Invoke-SetupProcess($File,$Arguments,$Label,$Expected=0) {
     $process=Start-Process -FilePath $File -ArgumentList $Arguments -WindowStyle Hidden -PassThru
-    if(-not $process.WaitForExit(120000)){throw 'Installer still active. Review before proceeding.'}
+    if(-not $process.WaitForExit(300000)){throw 'Installer still active. Review before proceeding.'}
     Assert-SetupResult ($process.ExitCode -eq $Expected) "$Label (exit $($process.ExitCode))"
 }
 function Remove-TestInstallation {
@@ -126,7 +126,12 @@ Remove-Item -LiteralPath $leasePath
 Test-ValidationClient '--request -WindowsUpdate' 21
 Assert-SetupResult (-not (Get-ScheduledTask -TaskName "$service-*" -ErrorAction SilentlyContinue)) 'One-time worker removed'
 $version=@(& $shim -Version)
-Assert-SetupResult ($LASTEXITCODE -eq 0 -and $version[0] -like '*2.0.0.17*') 'Installed CLI version'
+Assert-SetupResult ($LASTEXITCODE -eq 0 -and $version[0] -eq 'Reparo 2.0.1.0' -and $version[1] -eq 'Release candidate 1') 'Installed CLI version'
+$primary=Join-Path "$dir\bin" 'reparo-route-validation-01a26ec3.cmd'
+Assert-SetupResult ((Get-FileHash $primary).Hash -eq (Get-FileHash $shim).Hash) 'Both installed shims contain the same launcher'
+$primaryVersion=@(& $primary -v)
+Assert-SetupResult ($LASTEXITCODE -eq 0 -and ($primaryVersion -join '|') -ceq ($version -join '|') -and
+    $primaryVersion[2] -eq "Source: $dir\Reparo.ps1") 'Primary -v and compatibility -Version resolve the same installed engine'
 # Run from the actual self-contained payload. The old launch directory caused
 # Add-Type to resolve a CoreLib facade instead of the Framework System.dll.
 $checkFile=Join-Path $Current 'CompilerProbe.ps1'
