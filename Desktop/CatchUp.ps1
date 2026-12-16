@@ -314,7 +314,7 @@ if ($Mode -eq 'CatchUpStatus') {
 }
 $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
 $sid=$identity.User.Value
-if (-not [Environment]::Is64BitProcess -or $PSScriptRoot -ne (Join-Path $programs 'Reparo Desktop Preview') -or
+if (-not [Environment]::Is64BitProcess -or $PSScriptRoot -ne (Join-Path $programs 'Reparo') -or
     -not (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'Reparo.Desktop.exe') -PathType Leaf) -or
     ((Get-Item -LiteralPath $PSScriptRoot).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
     throw 'Use the installed x64 Reparo app.'

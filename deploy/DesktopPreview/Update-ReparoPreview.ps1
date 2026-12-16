@@ -13,7 +13,7 @@ $ProgressPreference='SilentlyContinue'
 $taskName='Reparo-Desktop-Preview-Update'
 $programs=[Environment]::GetFolderPath('ProgramFiles')
 $root=Join-Path $programs 'Reparo Preview Updates'
-$app=Join-Path $programs 'Reparo Desktop Preview'
+$app=Join-Path $programs 'Reparo'
 $desktop=Join-Path $app 'Reparo.Desktop.exe'
 $client=Join-Path $root 'Update-ReparoPreview.ps1'
 $systemShell=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
@@ -348,8 +348,29 @@ function Test-InUse {
         if ($job.State -in @('Running','Waiting','Restarting','Countdown')) {return $true}
     }
     $other=@(Get-CimInstance Win32_Process -Filter "Name='powershell.exe' OR Name='pwsh.exe'" |
-        Where-Object {$_.ProcessId -ne $PID -and $_.CommandLine -match 'Reparo Desktop Preview\\|\\Reparo\.ps1\b'})
+        Where-Object {$_.ProcessId -ne $PID -and $_.CommandLine -match '\\Reparo(?: Desktop Preview)?\\(?:CatchUp|Reparo|Publisher|ManagedApps|BeszelUser)\.ps1\b|\\Reparo\.ps1\b'})
     return ($other.Count -gt 0)
+}
+
+# A direct EXE upgrade does not pass through the old -N controller, so an
+# enrolled machine can have an older (or absent) manual receipt. Restore it
+# only for an exact match against both live authorities and the installed files.
+function Get-ManualBaseline($Installed) {
+    $manual=Join-Path $root 'manual-build.json'
+    Assert-LocalPath $manual
+    if ([IO.File]::Exists($manual)) {
+        $saved=[IO.File]::ReadAllText($manual)
+        $known=Read-PreviewPin $saved $saved
+        if ((Get-PreviewNumber $known.version) -ge $Installed.Number) {
+            if ((Get-UpdateDecision $Installed $known) -ne 'Current') {throw 'Manual receipt mismatch.'}
+            return $known
+        }
+    }
+    $candidate=Read-DevelopmentBuild
+    if ((Get-UpdateDecision $Installed $candidate) -ne 'Current') {throw 'Installed build was not verified manually.'}
+    Confirm-Payload $candidate
+    Write-LocalJson $manual $candidate
+    return $candidate
 }
 
 function Get-PreviewProcesses {
@@ -555,11 +576,7 @@ try {
         # A manually installed build can lead the shared channel. Only accept
         # that exact recorded product. Never roll back or auto-follow edge.
         if ($installed.Number -gt (Get-PreviewNumber $pin.version)) {
-            $manual=Join-Path $root 'manual-build.json'
-            Assert-LocalPath $manual
-            $saved=[IO.File]::ReadAllText($manual)
-            $pin=Read-PreviewPin $saved $saved
-            if ((Get-UpdateDecision $installed $pin) -ne 'Current') {throw 'Installed build was not verified manually.'}
+            $pin=Get-ManualBaseline $installed
         }
     }
     if ($Mode -eq 'Enroll') {

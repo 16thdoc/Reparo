@@ -205,7 +205,7 @@ internal static class Engine
                 !Version.TryParse(item.GetProperty("Version").GetString(),out var v) || v.Major!=7 || v.Build<0 || v.Revision!=-1) return null;
             string dir=Path.Combine(root,$"{v}-{arch}");
             string exe=Path.Combine(dir,"pwsh.exe");
-            string cli=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),@"Reparo Desktop Preview\bin");
+            string cli=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),@"Reparo\bin");
             if (!ShellSelected(Environment.GetEnvironmentVariable("Path",EnvironmentVariableTarget.Machine),dir,cli) ||
                 !data.SequenceEqual(File.ReadAllBytes(Path.Combine(dir,"reparo-package.json"))) ||
                 new[]{root,record,dir,exe}.Any(f=>File.GetAttributes(f).HasFlag(FileAttributes.ReparsePoint))) return null;
@@ -222,7 +222,7 @@ internal static class Engine
     internal static async Task ReportBuild(bool share)
     {
         try {
-            string location=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"Reparo Desktop Preview");
+            string location=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"Reparo");
             if(!string.Equals(Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory),location,StringComparison.OrdinalIgnoreCase)) return;
             using var user=System.Security.Principal.WindowsIdentity.GetCurrent();
             if (user.IsSystem || new System.Security.Principal.WindowsPrincipal(user).IsInRole(
@@ -286,7 +286,7 @@ internal static class Engine
     {
         using var current=System.Security.Principal.WindowsIdentity.GetCurrent();
         return "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "+
-            "\"$env:ProgramFiles\\Reparo Desktop Preview\\CatchUp.ps1\" "+string.Join(" ",plan.Arguments())+" -Owner "+current.User!.Value;
+            "\"$env:ProgramFiles\\Reparo\\CatchUp.ps1\" "+string.Join(" ",plan.Arguments())+" -Owner "+current.User!.Value;
     }
 
     internal static bool ScheduleMatches(WindowPlan plan)=>plan.Enabled

@@ -187,7 +187,7 @@ function Initialize-ReparoHostModulePath {
 }
 Initialize-ReparoHostModulePath
 
-$script:ReparoVersion = '2.0.1.0'
+$script:ReparoVersion = '2.0.1.1'
 $script:ReparoSourcePath = $PSCommandPath
 $script:ReparoBoundParameters = $PSBoundParameters
 
@@ -383,8 +383,10 @@ if ($Install -or $New -or $Latest -or $Ninja) {
     }
     if ($env:OS -eq 'Windows_NT') {
         $destination=[IO.Path]::GetFullPath($InstallRoot).TrimEnd('\','/')+'\'
-        $msiRoot=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Reparo Desktop Preview'
-        if ($destination.StartsWith(($msiRoot+'\'),[StringComparison]::OrdinalIgnoreCase) -or
+        $msiRoot=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Reparo'
+        $priorMsiRoot=$msiRoot+' Desktop Preview'
+        if ($destination.StartsWith(($priorMsiRoot+'\'),[StringComparison]::OrdinalIgnoreCase) -or
+            $destination.StartsWith(($msiRoot+'\'),[StringComparison]::OrdinalIgnoreCase) -or
             ($script:ReparoDesktopPreview -and $destination.StartsWith(($PSScriptRoot.TrimEnd('\')+'\'),[StringComparison]::OrdinalIgnoreCase))) {
             throw 'This folder is managed by Reparo Setup. Use reparo -N for a manual app update.'
         }
@@ -488,7 +490,12 @@ if ($PSBoundParameters.ContainsKey('Tray') -or $PSBoundParameters.ContainsKey('G
     if ($env:OS -ne 'Windows_NT' -or $PSBoundParameters.Count -ne 1 -or (-not $Gui -and -not $value)) {
         throw 'Use -Gui, -Tray or -StartWithWindows separately on Windows.'
     }
-    $desktop = Join-Path $PSScriptRoot 'Reparo.Desktop.exe'
+    # An older updater can be completing its readback in the old directory.
+    # Always launch the installed executable, never its temporary file link.
+    $desktopRoot=$PSScriptRoot
+    $currentRoot=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Reparo'
+    if ($PSScriptRoot -eq ($currentRoot+' Desktop Preview')) { $desktopRoot=$currentRoot }
+    $desktop = Join-Path $desktopRoot 'Reparo.Desktop.exe'
     if (-not (Test-Path -LiteralPath $desktop -PathType Leaf)) {
         if ($value -eq 'Status') { Write-Output "$label disabled (desktop companion unavailable here)."; return }
         throw 'Reparo is not installed beside this script. No maintenance was run.'
@@ -729,6 +736,7 @@ function Get-ReparoVersionFlavor {
     # On every runtime version bump, add a fresh Quote/Source pair here instead
     # of reusing the previous version's quote.
     $versionFlavors = @{
+        '2.0.1.1' = [pscustomobject]@{ Quote = 'I solemnly swear that I am up to no good.'; Source = 'J. K. Rowling, Harry Potter and the Prisoner of Azkaban, chapter 10'; Art = '  /~~|~~|~~/  .: .: .:  HOGWARTS  .: .: .:  /~~|~~|~~/' }
         '2.0.1.0' = [pscustomobject]@{ Quote = 'Mischief managed.'; Source = 'J. K. Rowling, Harry Potter and the Prisoner of Azkaban, chapter 10'; Art = '  .--.  .--.  .--.  | . .> | <. . | . >. |  THE MARAUDER''S MAP' }
         '1.4.4.15' = [pscustomobject]@{ Quote = 'I''m one with the Force. The Force is with me.'; Source = 'Rogue One: A Star Wars Story (2016), Chirrut Imwe'; Art = '  o=========o  CHIRRUT''S STAFF' }
         '1.4.4.14' = [pscustomobject]@{ Quote = 'It is possible to commit no mistakes and still lose.'; Source = 'Star Trek: The Next Generation, Peak Performance (1989), Jean-Luc Picard'; Art = '  (====)---|  USS ENTERPRISE-D' }
@@ -899,7 +907,7 @@ if ($RemainingInclude -and $RemainingInclude.Count -gt 0 -and -not ($Search -or 
 
 function Write-ReparoVersionOutput {
     Write-Host "Reparo $script:ReparoVersion"
-    Write-Host 'Release candidate 1'
+    Write-Host 'Release candidate 2'
     Write-Host "Source: $PSCommandPath"
     $flavor = Get-ReparoVersionFlavor
     Write-Host ('  "{0}"' -f $flavor.Quote)

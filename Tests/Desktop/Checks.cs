@@ -38,15 +38,15 @@ internal static class Checks
         var window = new Dashboard();
         string Offer(string state,string version)=>System.Text.Json.JsonSerializer.Serialize(new {
             channel="desktop-edge",installed=DesktopOffer.Version,available="2.0.0-preview."+version,state,approval=new string('A',64)});
-        string offered=Offer("Available","19");
+        string offered=Offer("Available","20");
         var newer=DesktopOffer.Parse(offered,DesktopOffer.Version);
-        var same=DesktopOffer.Parse(Offer("Current","18"),DesktopOffer.Version);
+        var same=DesktopOffer.Parse(Offer("Current","19"),DesktopOffer.Version);
         var older=DesktopOffer.Parse(Offer("Ahead","7"),DesktopOffer.Version);
         Expect(newer.CanInstall && !same.CanInstall && !older.CanInstall,"desktop offer uses numeric order and never downgrades");
         foreach(string invalidOffer in new[]{offered.Replace("desktop-edge","stable"),Offer("Available","7"),
-            Offer("Current","19"),Offer("Available","018"),Offer("Available","65536"),
+            Offer("Current","20"),Offer("Available","018"),Offer("Available","65536"),
             offered.Replace(new string('A',64),"file.exe"),offered.Replace("}",",\"path\":\"bad\"}"),
-            offered.Replace("preview.18","preview.17")})
+            offered.Replace("preview.19","preview.18")})
         {
             bool rejected=false;
             try { DesktopOffer.Parse(invalidOffer,DesktopOffer.Version); } catch(InvalidDataException) { rejected=true; }
@@ -85,7 +85,7 @@ internal static class Checks
             !Engine.HealthDue(true,null,null,"1",null) && !Engine.HealthDue(true,null,null,null,"1"),
             "per-build health check respects all sharing opt-outs and skips repeats");
         var updateDialog=new DesktopUpdate(window);
-        Expect(window.Title=="Reparo" && updateDialog.Current.Text=="2.0.1 RC1" &&
+        Expect(window.Title=="Reparo" && updateDialog.Current.Text=="2.0.1 RC2" &&
             !window.DesktopVersion.Text.Contains("preview"),"public name and build use the file version");
         foreach (var offer in new[]{older,same,newer})
         {

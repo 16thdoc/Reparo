@@ -8,7 +8,7 @@ function Test-ReparoManagedShellActive {
     if ($entries[0].TrimEnd('\') -eq $directory) { return $true }
     # A major upgrade puts Reparo's CLI before the already active shell.
     # Accept only that known directory, with no other command named pwsh.
-    $bin = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Reparo Desktop Preview\bin'
+    $bin = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Reparo\bin'
     if ($entries.Count -lt 2 -or $entries[0].TrimEnd('\') -ne $bin -or
         $entries[1].TrimEnd('\') -ne $directory) { return $false }
     try {

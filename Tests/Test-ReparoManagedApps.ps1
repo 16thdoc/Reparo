@@ -4,7 +4,7 @@ $root=Split-Path $PSScriptRoot -Parent
 . "$root\Desktop\ManagedApps.ps1"
 function Assert-Result($Value,$Name) { if (!$Value) { throw "FAILED $Name" }; Write-Host "PASS $Name" }
 & {
-    $bin=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Reparo Desktop Preview\bin'
+    $bin=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Reparo\bin'
     $dir='C:\managed\7.7.1'
     $exe="$dir\pwsh.exe"
     function Get-ReparoPowerShell7MachinePath { return $pathValue }

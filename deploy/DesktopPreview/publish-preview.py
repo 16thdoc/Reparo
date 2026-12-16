@@ -49,7 +49,7 @@ def validate(pin):
 
 def prepare(folder, output):
     meta = json.loads((folder / "build.json").read_text(encoding="utf-8-sig"))
-    require(meta["name"] == "Reparo Desktop Preview" and meta["validation"] is False, "Validation product refused")
+    require(meta["name"] == "Reparo" and meta["validation"] is False, "Validation product refused")
     exe = folder / f"Reparo-{meta['preview']}-Setup-x64.exe"
     require(sha(exe) == meta["setupHash"], "Installer digest mismatch")
     app = folder / "app"
