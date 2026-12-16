@@ -1,10 +1,10 @@
 {
-  "version": "1.4.4.15",
-  "commit": "dd20f26bcf972b965891bc3dcaad9ec78d188f38",
-  "reparoUrl": "https://raw.githubusercontent.com/16thdoc/Reparo/dd20f26bcf972b965891bc3dcaad9ec78d188f38/Reparo.ps1",
-  "sha256": "8DAA5A3E16667140ADAE40EAC4961985C9A087CA1D7762C803B8785EBDBE9B85",
-  "linuxUrl": "https://raw.githubusercontent.com/16thdoc/Reparo/dd20f26bcf972b965891bc3dcaad9ec78d188f38/linux/reparo-linux",
-  "linuxSha256": "2906599040ADF8CEA11C483F4548B3B4F84785A87C9E60BCDC81E7E048BE545E",
-  "linuxInstallerUrl": "https://raw.githubusercontent.com/16thdoc/Reparo/dd20f26bcf972b965891bc3dcaad9ec78d188f38/deploy/install-reparo-linux.sh",
-  "linuxInstallerSha256": "D0E31711C79DB05606905A11887E14524469C554164C88E044FC0FCB864ACA59"
+  "version": "2.0.1.0",
+  "commit": "d42e59df6db507adac2fa85314cbf9e9d7dffdcc",
+  "reparoUrl": "https://raw.githubusercontent.com/16thdoc/Reparo/d42e59df6db507adac2fa85314cbf9e9d7dffdcc/Reparo.ps1",
+  "sha256": "03915DCF13A15D5C031161F5B35E2890524133DA1ECA2498CA1352A5BFC2E6FA",
+  "linuxUrl": "https://raw.githubusercontent.com/16thdoc/Reparo/d42e59df6db507adac2fa85314cbf9e9d7dffdcc/linux/reparo-linux",
+  "linuxSha256": "BEB3F8953883E99F49884ECF24E2A55ABAF7541046935A92D1300F7BC7087E49",
+  "linuxInstallerUrl": "https://raw.githubusercontent.com/16thdoc/Reparo/d42e59df6db507adac2fa85314cbf9e9d7dffdcc/deploy/install-reparo-linux.sh",
+  "linuxInstallerSha256": "7D2C53B0C1B5310A578D2D79497297B93F62B17857833A5703505F86C6F6C3FE"
 }
