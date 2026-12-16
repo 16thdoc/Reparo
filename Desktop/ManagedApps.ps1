@@ -1,5 +1,24 @@
 # Windows desktop adapters. The two owners below must never enter the
 # generic WinGet queue, deferred host worker or force-close list.
+function Test-ReparoManagedShellActive {
+    param([Parameter(Mandatory)][string]$Executable)
+    $entries = (Get-ReparoPowerShell7MachinePath) -split ';'
+    $directory = [IO.Path]::GetDirectoryName($Executable)
+    if (!$directory) { return $false }
+    if ($entries[0].TrimEnd('\') -eq $directory) { return $true }
+    # A major upgrade puts Reparo's CLI before the already active shell.
+    # Accept only that known directory, with no other command named pwsh.
+    $bin = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Reparo Desktop Preview\bin'
+    if ($entries.Count -lt 2 -or $entries[0].TrimEnd('\') -ne $bin -or
+        $entries[1].TrimEnd('\') -ne $directory) { return $false }
+    try {
+        $folder = Get-Item -LiteralPath $bin -Force -ErrorAction Stop
+        if (!$folder.PSIsContainer -or ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+        return !(Get-ChildItem -LiteralPath $bin -Force -ErrorAction Stop |
+            Where-Object { $_.BaseName -eq 'pwsh' -or $_.Name -eq 'pwsh' })
+    } catch { return $false }
+}
+
 function Invoke-ReparoManagedShell {
     param($Row)
     $ErrorActionPreference='Stop'
@@ -22,19 +41,19 @@ function Invoke-ReparoManagedShell {
     $active=Get-ReparoManagedPowerShell7Path
     if ($active) {
         $existing=Get-ReparoPowerShell7ProductVersion $active
-        if ($existing -ge [version]$wanted -and ([IO.Path]::GetDirectoryName($active) -eq ((Get-ReparoPowerShell7MachinePath) -split ';')[0])) {
+        if ($existing -ge [version]$wanted -and (Test-ReparoManagedShellActive $active)) {
             return "PowerShell $existing already active on the machine PATH. The original $old MSI remains installed."
         }
     }
     $target=Get-ReparoPowerShell7Target -Architecture $architecture
     if ($target.Channel -ne 'Stable' -or $target.PackageType -ne 'zip' -or
         $target.VersionText -cne $wanted -or $target.Version -le [version]$old) {
-        throw 'WinGet and the stable PowerShell ZIP release disagree. Refresh the offer or check the channel with reparo2 -7.'
+        throw 'WinGet and the stable PowerShell ZIP release disagree. Refresh the offer or check the channel with reparo -7.'
     }
     $exe=Install-ReparoPowerShell7Zip -Target $target
     if ($exe -ne (Get-ReparoManagedPowerShell7Path) -or
         (Get-ReparoPowerShell7ProductVersion $exe) -ne $target.Version -or
-        [IO.Path]::GetDirectoryName($exe) -ne ((Get-ReparoPowerShell7MachinePath) -split ';')[0]) {
+        !(Test-ReparoManagedShellActive $exe)) {
         throw 'PowerShell activation could not be verified. Check the managed install and machine PATH.'
     }
 }

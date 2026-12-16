@@ -1,12 +1,28 @@
 # Reparo
 
-[Reparo Desktop for Windows](Desktop/README.md) supports manual `reparo -N`
-updates. In build 2.0.0.14, `reparo -WindowsUpdate -Force` requests public
-Windows Update directly on WSUS clients without including app updates.
-`reparo -Force` runs full maintenance. Windows policy still applies.
-Build 2.0.0.15 adds version locks and filters to the app list. Its EXE moves the
-recognized weekly stable self-update to Friday at 11 AM local time. The stable
-release pin and native Linux package sources are unchanged.
+## Reparo 2.0.1 RC1
+
+The [Windows installer](Desktop/README.md) includes the command-line engine
+and optional app. Open a new terminal after setup. Use `reparo -v` to verify
+Reparo 2.0.1.0, release candidate 1, and the running script path. `reparo2` is
+a compatibility alias. Both commands run the same engine. CLI-only Windows
+and native Linux use the same numeric release and quotation.
+
+| Intent | Windows command |
+| --- | --- |
+| Ordinary maintenance | `reparo -Update` |
+| Preview full Force | `reparo -Force -Preview` |
+| Windows only, direct Windows Update on WSUS clients | `reparo -WindowsUpdate -Force` |
+| Check one package before updating | `reparo -App winget:Mozilla.Firefox -Preview` |
+| Open the dashboard or inspect the tray | `reparo -Gui` or `reparo -Tray Status` |
+| Manually take the latest tested Windows app | `reparo -N` alone in an elevated desktop terminal |
+| Refresh the standalone CLI from stable | `reparo -New` |
+
+`-New` and the existing Friday 11 AM weekly job stay on the reviewed release.
+The [candidate manifest](deploy/reparo-candidate.json) is for testing. Publishing
+it does not promote it to [stable](deploy/reparo-release.json). Native Linux
+keeps `-n` as its existing stable self-update alias. It has no Windows MSI,
+desktop or WinGet channel. Windows Update policy continues to apply.
 
 Release **1.4.4.14** suppresses a stray .NET task result in Windows reporting.
 See [the release notes](docs/release-1.4.4.14.md).
@@ -17,7 +33,7 @@ Unknown facts stay unknown, and reporting failures preserve Reparo's outcome.
 See [the30field reference, privacy/opt-out and trust limits](docs/automatic-registry.md).
 GitHub retains the downloadable release while payload updates prefer the public
 file-server mirror with the existing immutable commit/hash/version checks.
-The production manifest pins source `a793946ed75c0654bc5ca4bf08df353f9c611cfb`.
+See the production manifest for the currently reviewed source commit.
 Routine verification runs [locally on Windows and Linux](docs/local-checks.md);
 the hosted GitHub workflows are optional manual runs.
 

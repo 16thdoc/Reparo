@@ -14,6 +14,9 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           fetch-depth: 0
+      - name: Unified Windows command and manual channel
+        shell: powershell
+        run: .\Tests\Test-ReparoUnifiedCli.ps1
       - name: Desktop scope and report on Windows PowerShell
         shell: powershell
         run: .\Tests\Test-ReparoDesktop.ps1
@@ -105,6 +108,9 @@ jobs:
           .\Tests\Test-ReparoReleaseManifest.ps1 -SourceRoot $pinnedRoot
           .\Tests\Test-ReparoReleaseManifest.ps1 -ManifestPath deploy/reparo-candidate.json
           .\Tests\Test-ReparoInstallSelfUpdateTask.ps1
+      - name: Isolated Windows CLI offline install, replacement and rollback
+        shell: powershell
+        run: .\Tests\Test-ReparoNewTransaction.ps1
       - name: Worker diagnostics, Windows Update bootstrap and pip regression
         shell: powershell
         run: |

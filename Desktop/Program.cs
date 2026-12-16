@@ -124,6 +124,7 @@ internal sealed class Host : IDisposable
             ApplyRules();
         };
         progress.Tick+=(_,_)=>{ PollJob(); _=Watch(); };
+        TrackMinimize(window,()=>!leaving && tray.Visible && settings.CloseToTray);
         window.Closing+=(_,e)=>{
             if (leaving) return;
             if ((tray.Visible && settings.CloseToTray) || updating) {
@@ -345,7 +346,7 @@ internal sealed class Host : IDisposable
                 if (!active && !updating && !checking) _=Refresh();
             }
         }
-        catch(Exception) { window.Status.Text="Catch Up status unavailable. Check reparo2 -CatchUpStatus."; }
+        catch(Exception) { window.Status.Text="Catch Up status unavailable. Check reparo -CatchUpStatus."; }
     }
 
     internal void Start(bool show)
@@ -362,6 +363,19 @@ internal sealed class Host : IDisposable
             _=Engine.ReportBuild(settings.ShareDiagnostics);
             _=Refresh();
         }
+    }
+
+    // Listen at the window level so the caption, keyboard and taskbar agree.
+    // Restore the prior state while hidden so reopening a maximized window works.
+    internal static void TrackMinimize(Window dashboard,Func<bool> toTray)
+    {
+        var restore=dashboard.WindowState==WindowState.Maximized ? WindowState.Maximized : WindowState.Normal;
+        dashboard.StateChanged+=(_,_)=>{
+            if (dashboard.WindowState!=WindowState.Minimized) { restore=dashboard.WindowState; return; }
+            if (!toTray() || !dashboard.IsVisible) return;
+            dashboard.Hide();
+            dashboard.WindowState=restore;
+        };
     }
 
     internal void Open()

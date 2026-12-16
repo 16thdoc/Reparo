@@ -38,15 +38,15 @@ internal static class Checks
         var window = new Dashboard();
         string Offer(string state,string version)=>System.Text.Json.JsonSerializer.Serialize(new {
             channel="desktop-edge",installed=DesktopOffer.Version,available="2.0.0-preview."+version,state,approval=new string('A',64)});
-        string offered=Offer("Available","18");
+        string offered=Offer("Available","19");
         var newer=DesktopOffer.Parse(offered,DesktopOffer.Version);
-        var same=DesktopOffer.Parse(Offer("Current","17"),DesktopOffer.Version);
+        var same=DesktopOffer.Parse(Offer("Current","18"),DesktopOffer.Version);
         var older=DesktopOffer.Parse(Offer("Ahead","7"),DesktopOffer.Version);
         Expect(newer.CanInstall && !same.CanInstall && !older.CanInstall,"desktop offer uses numeric order and never downgrades");
         foreach(string invalidOffer in new[]{offered.Replace("desktop-edge","stable"),Offer("Available","7"),
-            Offer("Current","18"),Offer("Available","017"),Offer("Available","65536"),
+            Offer("Current","19"),Offer("Available","018"),Offer("Available","65536"),
             offered.Replace(new string('A',64),"file.exe"),offered.Replace("}",",\"path\":\"bad\"}"),
-            offered.Replace("preview.17","preview.16")})
+            offered.Replace("preview.18","preview.17")})
         {
             bool rejected=false;
             try { DesktopOffer.Parse(invalidOffer,DesktopOffer.Version); } catch(InvalidDataException) { rejected=true; }
@@ -85,7 +85,7 @@ internal static class Checks
             !Engine.HealthDue(true,null,null,"1",null) && !Engine.HealthDue(true,null,null,null,"1"),
             "per-build health check respects all sharing opt-outs and skips repeats");
         var updateDialog=new DesktopUpdate(window);
-        Expect(window.Title=="Reparo" && updateDialog.Current.Text=="2.0.0.17" &&
+        Expect(window.Title=="Reparo" && updateDialog.Current.Text=="2.0.1 RC1" &&
             !window.DesktopVersion.Text.Contains("preview"),"public name and build use the file version");
         foreach (var offer in new[]{older,same,newer})
         {
@@ -178,7 +178,7 @@ internal static class Checks
         {
             var outcome=Engine.Run(request).GetAwaiter().GetResult();
             Expect(!outcome.Success && outcome.Summary.Contains("Skipped") &&
-                outcome.Summary.Contains("reparo2 "+string.Join(" ",Engine.Arguments(request))),
+                outcome.Summary.Contains("reparo "+string.Join(" ",Engine.Arguments(request))),
                 request.Target+" returns the exact administrator command without a worker");
             bool refused=false;
             try { Engine.Worker(request); } catch(InvalidOperationException) { refused=true; }
@@ -276,6 +276,19 @@ internal static class Checks
         Expect(options.Selection().ShareDiagnostics && welcome.WelcomeDiagnostics.IsChecked==true,"diagnostic disclosure and default");
         options.ShareDiagnostics.IsChecked=false;
         var folder=Path.GetDirectoryName(args[0])!;
+        var cli=Directory.CreateTempSubdirectory("reparo-cli-");
+        try {
+            var active=Path.Combine(folder,"managed");
+            string prepended=cli.FullName+@"\;"+active;
+            Expect(Engine.ShellSelected(active+";other",active,cli.FullName),"managed shell first");
+            Expect(Engine.ShellSelected(prepended,active,cli.FullName),"Reparo CLI prefix keeps PowerShell current");
+            Expect(!Engine.ShellSelected("other;"+prepended,active,cli.FullName),"unknown command folder leaves update visible");
+            File.WriteAllText(Path.Combine(cli.FullName,"pwsh.cmd"),"");
+            Expect(!Engine.ShellSelected(prepended,active,cli.FullName),"shadowed shell stays visible");
+        } finally {
+            File.Delete(Path.Combine(cli.FullName,"pwsh.cmd"));
+            cli.Delete();
+        }
         var local=new DiagnosticLog(folder);
         string log=Path.Combine(folder,"diagnostics.jsonl");
         File.WriteAllText(log,new string('x',DiagnosticLog.MaxBytes));
@@ -288,6 +301,26 @@ internal static class Checks
         Expect(File.ReadAllText(log)==row,"log write failure is isolated");
         options.StartupToggle.IsChecked=true;
         Expect(options.SignIn && !options.ShowTray,"startup without tray");
+        Expect(!options.Minimize.IsEnabled && (string)options.Minimize.Content=="Minimize and close to system tray",
+            "tray behavior has a single explicit switch that requires a tray");
+        // This probe never takes focus, draws content, or registers a tray icon.
+        var probe=new Window { ShowInTaskbar=false, ShowActivated=false, Opacity=0, Width=50, Height=50 };
+        bool hideOnMinimize=true;
+        Host.TrackMinimize(probe,()=>hideOnMinimize);
+        probe.Show();
+        probe.WindowState=WindowState.Minimized;
+        Expect(!probe.IsVisible && probe.WindowState==WindowState.Normal,"minimize hides a normal window to tray");
+        probe.Show();
+        probe.WindowState=WindowState.Maximized;
+        probe.WindowState=WindowState.Minimized;
+        Expect(!probe.IsVisible && probe.WindowState==WindowState.Maximized,"minimize keeps maximized state for tray reopen");
+        hideOnMinimize=false;
+        // WPF won't show a maximized window with ShowActivated=false.
+        probe.WindowState=WindowState.Normal;
+        probe.Show();
+        probe.WindowState=WindowState.Minimized;
+        Expect(probe.IsVisible && probe.WindowState==WindowState.Minimized,"no tray or disabled preference keeps normal minimize");
+        probe.Close();
         options.Tray.IsChecked=true;
         Click(options.Tray);
         options.Updates.IsChecked=true;

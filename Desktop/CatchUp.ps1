@@ -320,7 +320,7 @@ if (-not [Environment]::Is64BitProcess -or $PSScriptRoot -ne (Join-Path $program
     throw 'Use the installed x64 Reparo app.'
 }
 if ((Get-Process -Id $PID).SessionId -eq 0 -or -not ([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    throw 'Run reparo2 in an administrator terminal in your signed-in Windows session.'
+    throw 'Run reparo in an administrator terminal in your signed-in Windows session.'
 }
 if ($Owner -and $Owner -ne $sid) { throw 'Elevation switched accounts. Use the same signed-in administrator account.' }
 [void][IO.Directory]::CreateDirectory($root)
@@ -346,7 +346,7 @@ try {
     }
     if ($Mode -eq 'ResumeCatchUp') {
         if (-not $job -or $job.Id -ne $RunId -or $job.Owner -ne $sid -or $job.State -notin $active) { throw 'This continuation is no longer active.' }
-    } elseif ($job -and $job.State -in $active) { throw 'Catch Up already active. Check reparo2 -CatchUpStatus or use -CancelCatchUp.' }
+    } elseif ($job -and $job.State -in $active) { throw 'Catch Up already active. Check reparo -CatchUpStatus or use -CancelCatchUp.' }
     $engineHash=(Get-FileHash -LiteralPath $engine).Hash
     $runnerHash=(Get-FileHash -LiteralPath $jobScript).Hash
     if ($Mode -eq 'Scheduled') { Invoke-DailyMaintenance; return }

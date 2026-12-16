@@ -1,4 +1,4 @@
-# Reparo 2.0.0.17
+# Reparo 2.0.1 RC1
 
 The activity strip follows a live process and its creation timestamp. Click the
 progress bar or Activity for recent steps and a diagnostic ID. The bar counts
@@ -15,7 +15,7 @@ With sharing enabled, the first normal launch of each installed build sends a
 health check. Its evidence value covers the maintenance service at that time.
 Complete means running, degraded means registered but not running, and
 unavailable means the status could not be read. The preview field identifies
-the app build. The CLI base version can still be 1.4.4.15. A health check
+the compatibility build number (18 for RC1). The reported engine version is 2.0.1.0. A health check
 does not prove that an update succeeded. Raw MSI and startup logs stay local.
 The optional Windows Reparo.Map module provides the private management
 console. Run `mmap -Help` for offline help or `lumos mmap` in CyberShell.
@@ -27,23 +27,25 @@ stay local. Fixed reason codes distinguish runtime and installer guards,
 npm script policy and active consumers.
 
 
-Reparo for Windows pairs an opt-in WPF application with its own copy of the
-CLI engine. Use `reparo2 -Version` to see the desktop build followed by its
-1.4.4.15 engine base. Scheduled weekly updates still read the stable release.
+Reparo for Windows provides one CLI and an optional WPF app. In a fresh
+terminal, `reparo -v` and `reparo2 -Version` identify the same 2.0.1.0 engine,
+release candidate 1. The second spelling remains a compatibility alias. Older
+open shells may need a fresh machine PATH. Use `Get-Command reparo -All` to
+check which command wins. The source line should point into Program Files.
 
 ## Use the pilot
 
 Run these commands in a signed-in Windows desktop terminal.
 
 ~~~powershell
-reparo2 -Version
-reparo2 -Gui
-reparo2 -Tray Status
-reparo2 -Tray Enable
-reparo2 -Tray Disable
-reparo2 -StartWithWindows Enable
-reparo2 -StartWithWindows Disable
-reparo2 -StartWithWindows Status
+reparo -Version
+reparo -Gui
+reparo -Tray Status
+reparo -Tray Enable
+reparo -Tray Disable
+reparo -StartWithWindows Enable
+reparo -StartWithWindows Disable
+reparo -StartWithWindows Status
 ~~~
 
 The tray and Start with Windows are independent per-user settings. Enabling
@@ -57,7 +59,9 @@ standard desktop session. Session zero cannot open the desktop.
 
 On first use choose Manual, Monitor or Automatic. Monitor turns on the tray.
 Start with Windows is a separate toggle. Automatic opens the schedule for
-review. Closing the dashboard hides it when Close to system tray is on.
+review. With the tray enabled, **Minimize and close to system tray** hides the
+dashboard on either action. Click the seal to restore it. With the tray disabled,
+minimize uses the taskbar and closing an idle dashboard exits Reparo.
 An active update continues if the window closes or the tray is disabled.
 
 Left-click the seal to open the ledger. Right-click to check, update, force,
@@ -77,9 +81,9 @@ selected apps and the schedule never inherit either toggle. The regular Update a
 automatic restarts off. Select the separate reboot action to opt in there.
 
 ~~~powershell
-reparo2 -App winget:Mozilla.Firefox -Preview
-reparo2 -App winget:Mozilla.Firefox,msstore:9N0DX20HK701 -Force -Preview
-reparo2 -ThirdParty -Preview
+reparo -App winget:Mozilla.Firefox -Preview
+reparo -App winget:Mozilla.Firefox,msstore:9N0DX20HK701 -Force -Preview
+reparo -ThirdParty -Preview
 ~~~
 
 For live maintenance omit the preview switch. A selected app must still be a
@@ -93,6 +97,24 @@ If the maintenance service is unavailable, administrator approval remains option
 A forced close requests a graceful exit first and waits five seconds before
 terminating a verified matching desktop process. No timer option is enabled.
 
+### WinGet desktop shortcuts
+
+During a 2.0 update, Reparo checks the exact WinGet ID and installer type before
+asking the installer to skip creating a desktop shortcut. This applies to normal
+and Force runs. The local command log records the request as `REPARO-SHORTCUT requested`.
+Reparo never scans or deletes existing shortcuts. Other packages, Store apps,
+unrecognized manifests and restricted user installers keep their normal options.
+
+| Package | Installer option |
+| --- | --- |
+| Firefox and Firefox ESR | [Full installer](https://firefox-source-docs.mozilla.org/browser/installer/windows/installer/FullConfig.html) `/DesktopShortcut=false` or [MSI](https://support.mozilla.org/en-US/kb/deploy-firefox-msi-installers) `DESKTOP_SHORTCUT=false` |
+| VS Code and VS Code Insiders | [Inno Setup](https://jrsoftware.org/inno-setup/documentation/topic_setupcmdline.htm) `/MERGETASKS=!desktopicon` for the [desktopicon task](https://github.com/microsoft/vscode/blob/main/build/win32/code.iss) |
+| Zoom Workplace | [MSI](https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0064484) `zNoDesktopShortCut=True` |
+
+Only [WinGet's additional installer arguments](https://learn.microsoft.com/en-us/windows/package-manager/winget/upgrade)
+are used. The publisher controls the outcome. The tray, Windows machine PATH
+and WinGet rules apply to Windows only. Native Linux package handling is unchanged.
+
 ### Maintenance service
 
 Setup installs **Reparo Maintenance** with the machine
@@ -101,7 +123,7 @@ The desktop and tray stay at standard permissions. The service starts with
 Windows even when the tray is hidden. Windows UAC policy stays unchanged.
 
 For dashboard and tray updates, Catch Up, cancellations, schedule changes
-and matching `reparo2` update commands, the service checks the local caller
+and matching `reparo` update commands, the service checks the local caller
 against the installing account and installed client. It accepts a fixed set
 of requests. No caller-supplied script, executable, URL, owner or output path
 is accepted. The service uses Task Scheduler to run the installed worker
@@ -140,10 +162,16 @@ attempt. If setup fails, only a verified original or approved installation
 can reopen automatically. Use the retained installer for local repair if
 verification fails.
 
-The public file name, title and FileVersion use the four-part release number.
+The public label is 2.0.1 RC1, Windows FileVersion and CLI are 2.0.1.0,
+and the MSI registration uses 2.0.1. The compatibility channel uses
+`2.0.0-preview.18` because existing updaters validate that exact grammar.
 The setup ProductVersion must match the legacy channel version verbatim.
 Build verification checks it before generating a manual offer. Build 15 had
 an incompatible ProductVersion and must be installed directly or superseded.
+
+RC1 shows the folded Marauder’s Map and “Mischief managed.” from
+J. K. Rowling, *Harry Potter and the Prisoner of Azkaban*, chapter 10.
+See the [official map entry](https://www.harrypotter.com/fact-file/objects/the-marauders-map).
 
 Build 17 pairs starlight with Frodo’s greeting, “A star shines on the hour
 of our meeting.” from J. R. R. Tolkien, *The Fellowship of the Ring*, Book I, chapter 3.
@@ -164,10 +192,10 @@ A verified live handoff does not trigger a second launch.
 
 WinGet lists Parsec but [its manifest](https://github.com/microsoft/winget-pkgs/blob/master/manifests/p/Parsec/Parsec/150.104.1.0/Parsec.Parsec.installer.yaml)
 denies upgrades. Select **Parsec** individually or run
-`reparo2 -App winget:Parsec.Parsec`. Add `-Preview` to see the plan.
+`reparo -App winget:Parsec.Parsec`. Add `-Preview` to see the plan.
 Ordinary selection checks the signed runtime and virtual drivers. Ordinary
 bulk updates skip Parsec. In this development build, select **Force** or run
-`reparo2 -App winget:Parsec.Parsec -Force`. Forced app passes, including
+`reparo -App winget:Parsec.Parsec -Force`. Forced app passes, including
 Force All, use the same Windows-only path when the package is offered.
 
 Close Parsec locally first. Any open client in any session blocks setup,
@@ -233,14 +261,14 @@ WinGet, Store and the dedicated Scoop Beszel entry support selection.
 Other Scoop items remain read-only when a prior report matches local data.
 Discovery never runs the bucket or stops services.
 
-Select PowerShell 7 or run reparo2 -App winget:Microsoft.PowerShell. The
+Select PowerShell 7 or run reparo -App winget:Microsoft.PowerShell. The
 machine MSI must match the offer. Reparo checks the upstream stable ZIP,
 digest, Microsoft signature, activation record and machine PATH. Open shells,
 the MSI and explicit executable paths stay unchanged. The desktop ignores
 the repeated MSI migration offer only while the managed runtime covers it.
 
-Select Beszel or run reparo2 -App winget:henrygd.beszel-agent or
-reparo2 -App scoop:beszel-agent according to the installed owner. Force
+Select Beszel or run reparo -App winget:henrygd.beszel-agent or
+reparo -App scoop:beszel-agent according to the installed owner. Force
 also allows a brief monitoring interruption. This build supports the reviewed
 0.21.2 x64 agent with the matching NSSM wrapper. It checks the service and
 owner, runs the package manager as the signed-in standard user, then verifies
@@ -294,11 +322,11 @@ From an elevated Windows terminal in your own signed-in session, run one of
 the following. Preview creates no job, task or restart.
 
 ~~~powershell
-reparo2 -CatchUp -Preview
-reparo2 -CatchUp
-reparo2 -CatchUp -Force -AllowReboot -MaxReboots 3
-reparo2 -CatchUpStatus
-reparo2 -CancelCatchUp
+reparo -CatchUp -Preview
+reparo -CatchUp
+reparo -CatchUp -Force -AllowReboot -MaxReboots 3
+reparo -CatchUpStatus
+reparo -CancelCatchUp
 ~~~
 
 Every pass runs the full standard Update or the explicitly selected Force
@@ -347,19 +375,25 @@ original `-preview.` version and filename format. The legacy URL serves
 the same EXE as the numbered installer. The internal installation path
 and IDs remain compatible with earlier versions.
 
-Setup places a command router at the front of machine PATH. In a fresh
-terminal `reparo -Force` and `reparo -WindowsUpdate -Force` use this build.
-The short forms accept `-Preview` for a dry run. Only full Force also
-accepts `-AllowReboot`. Use `reparo2` for other desktop options.
-Regular `reparo -Update`, `-New` and scheduled tasks stay on the stable
-CLI. The scheduled desktop check will not downgrade a verified manual build.
-Uninstalling the MSI removes its router and PATH entry.
+Setup adds the command folder to machine PATH. Both Windows launchers
+start the same protected engine for maintenance, status, help and configuration.
+`-Update` runs the ordinary pass. `-Force` requests full forced maintenance.
+`-WindowsUpdate -Force` stays Windows-only. Only full Force also accepts
+`-AllowReboot` in this pair of commands. Use `-Preview` to examine a plan.
+
+`-N` must be used alone. It checks the manual app channel. `-New` refreshes
+the standalone CLI from the reviewed release. `-Latest` reads main and
+`-Install` installs an offline standalone copy. These three operations cannot
+replace the MSI installation in place. They maintain the standalone target.
+The existing Friday self-update runs the standalone script directly with
+`-New`. The automatic app channel cannot downgrade a verified newer manual build.
+Uninstalling the MSI removes its shims and leaves any standalone CLI intact.
 
 ## Force on WSUS clients
 
 Run `reparo -WindowsUpdate -Force` for Windows patches alone. In the
 dashboard turn Force on and choose **Windows only**, or choose **Force
-Windows only** in the tray. For a normal pass use `reparo2 -WindowsUpdate`
+Windows only** in the tray. For a normal pass use `reparo -WindowsUpdate`
 or turn Force off. A full `reparo -Force` also updates apps and developer
 tools and can close applications. A forced Catch Up repeats the override
 for each Windows pass.
@@ -384,12 +418,12 @@ and an automatic restart cannot start late.
 
 ## Installer and rollback
 
-Run Reparo-2.0.0.17-Setup-x64.exe on Windows x64. Close the app and
+Run Reparo-2.0.1-RC1-Setup-x64.exe on Windows x64. Close the app and
 exit the seal first. The unsigned EXE requires administrator approval, carries
 a self-contained .NET desktop app and installs its embedded MSI. A recognized
 unmanaged Preview 2 is backed up before migration. Unknown contents block
 migration. A managed preview can upgrade in place. Open a new terminal for
-the separate reparo2 command, or launch Reparo from Start.
+the reparo command, or launch Reparo from Start.
 ### Service startup
 
 Use the EXE for setup. An MSI transaction registers the automatic service.

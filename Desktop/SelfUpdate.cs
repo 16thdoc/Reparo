@@ -18,8 +18,11 @@ internal record DesktopOffer(string State,string Installed,string Available,stri
         .GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.Split('+')[0];
 
     // The existing updater signs off on the original version grammar. Keep
-    // the wire identity intact and present the file version to people.
-    internal static string DisplayVersion(string value)=>value.Replace("-preview.", ".", StringComparison.Ordinal);
+    // the wire identity separate from each release's public name.
+    internal static string DisplayVersion(string value)=>value switch {
+        "2.0.0-preview.18"=>"2.0.1 RC1",
+        _=>value.Replace("-preview.", ".", StringComparison.Ordinal)
+    };
 
     internal static DesktopOffer Parse(string text,string expected)
     {

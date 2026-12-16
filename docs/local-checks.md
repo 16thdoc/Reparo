@@ -22,6 +22,11 @@ PowerShell 7 boundaries. Windows PowerShell child processes use the machine
 `PSModulePath`; PowerShell 7 prioritizes its own core modules before the machine
 paths. It does not inherit another runtime's user module configuration.
 
+On Windows, `Tests/Test-ReparoNewTransaction.ps1` exercises the offline
+`-Install` and rollback in a fresh temporary root. It calls the resulting shim
+and sets `REPARO_NO_PATH=1` for this process so neither persistent PATH is
+modified. This option affects standalone Windows command registration only.
+
 Production manifest verification uses `git archive` of the production manifest's
 immutable source commit in an owned temporary directory. The candidate manifest
 is checked against the current source. The pinned commit must be available in the
@@ -39,7 +44,7 @@ python3 Tests/run-local-checks.py --profile linux --output-dir "$HOME/.local/sta
 
 The HTTPS step defaults to the production manifest at the checkout's full Git
 `HEAD` on public GitHub. Publish that reviewed commit before running this profile.
-The remote manifest bytes must match the local production manifest. An explicit
+The remote bytes must match the local manifest of the same name. An explicit
 published pin can be selected with:
 
 ```bash
@@ -48,8 +53,10 @@ python3 Tests/run-local-checks.py --profile linux \
   --manifest-url https://raw.githubusercontent.com/16thdoc/Reparo/REPLACE_WITH_FULL_PUBLIC_COMMIT/deploy/reparo-release.json
 ```
 
-Only the fixed repository's production-manifest path at a full lowercase commit
-is accepted. An unpublished commit, redirected URL or different local manifest
+To exercise an unpromoted candidate, give the immutable commit containing
+`deploy/reparo-candidate.json` and use that filename in the URL. This changes
+only the isolated HTTPS fixture. Only these two filenames in the fixed
+repository at a full lowercase commit are accepted. An unpublished commit, redirected URL or different local manifest
 stops verification.
 
 The first Linux group runs the workflow's syntax, version and isolated fixture

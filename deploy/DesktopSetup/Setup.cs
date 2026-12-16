@@ -14,8 +14,8 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Reparo Setup")]
 [assembly: AssemblyProduct("Reparo")]
-[assembly: AssemblyFileVersion("2.0.0.17")]
-[assembly: AssemblyInformationalVersion("2.0.0-preview.17")]
+[assembly: AssemblyFileVersion("2.0.1.0")]
+[assembly: AssemblyInformationalVersion("2.0.0-preview.18")]
 
 internal static class Setup
 {
@@ -310,12 +310,12 @@ internal sealed class Wizard : Form
         heading.ForeColor=Color.FromArgb(106,28,39);
         heading.Text="Reparo";
         Controls.Add(heading);
-        Controls.Add(new Label {Text="2.0.0.17   ·   Windows x64",Bounds=new Rectangle(145,76,440,24)});
+        Controls.Add(new Label {Text="2.0.1 RC1   ·   Windows x64",Bounds=new Rectangle(145,76,440,24)});
         Controls.Add(new Panel {BackColor=Color.FromArgb(190,150,85),Bounds=new Rectangle(26,120,560,1)});
         description.SetBounds(30,137,553,143);
-        description.Text="Includes the desktop app, Start menu shortcut, reparo2 command and .NET runtime. Use reparo -N for manual upgrades. Force on WSUS clients requests public Windows Update. The weekly stable self-update moves to Friday at 11 AM.\n\n"+
+        description.Text="Includes the desktop app, Start menu shortcut, reparo CLI and .NET runtime. Use reparo -N for manual upgrades. Force on WSUS clients requests public Windows Update. The weekly stable self-update moves to Friday at 11 AM.\n\n"+
             (Directory.Exists(Setup.Target) ? "Let any update finish, close the window and choose “Exit until next sign-in” from the tray menu. Setup backs up a recognized legacy installation." :
-             "The tray and both notification settings start off. You can enable the tray later with reparo2 -Tray Enable.");
+             "The tray and both notification settings start off. You can enable the tray later with reparo -Tray Enable.");
         Controls.Add(description);
         go.Text=Setup.Repair ? "Repair" : "Install";
         go.SetBounds(449,289,137,40);
@@ -352,7 +352,7 @@ internal sealed class Wizard : Form
         {
             done=true;
             heading.Text="Reparo is installed";
-            description.Text="Open Reparo from Start or use reparo2 -Gui in a new terminal.\n\nExisting tray settings are preserved.\n\n"+Setup.Schedule+
+            description.Text="Open Reparo from Start or use reparo -Gui in a new terminal.\n\nExisting tray settings are preserved.\n\n"+Setup.Schedule+
                 (Result==3010 ? "\nA restart is pending. Setup will not restart Windows." : "");
             cancel.Visible=false;
             go.Text="Finish";

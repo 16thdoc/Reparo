@@ -18,10 +18,11 @@ Invoke-Expression $target.Extent.Text.Replace('$PSScriptRoot','$testRoot')
 foreach ($text in '-Help','-h','-Force','-FORCE -WindowsUpdate','-WindowsUpdate -Force -Preview','-Force -AllowReboot') {
     if ((Get-ReparoCommandTarget ($text.Split(' '))) -ne (Join-Path $PSScriptRoot 'Reparo.ps1')) { throw "$text missed the new engine" }
 }
-foreach ($text in '-Update','-New','-Latest','-Task -Force','-Force -Headless','-WindowsUpdate','-Time 3pm -Force') {
-    if ((Get-ReparoCommandTarget ($text.Split(' '))) -ne (Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Reparo\Reparo.ps1')) { throw "$text changed stable route" }
+foreach ($text in '-v','-VERSION','-Update','-New','-Latest','-Install','-Task -Force','-Force -Headless','-WindowsUpdate','-Time 3pm -Force','-App winget:Mozilla.Firefox -Preview','-ThirdParty','-Tray Status','-Gui','-ReportDiagnostics','-CatchUpStatus','-ListVersionLocks') {
+    if ((Get-ReparoCommandTarget ($text.Split(' '))) -ne (Join-Path $PSScriptRoot 'Reparo.ps1')) { throw "$text escaped the packaged engine" }
 }
-foreach ($text in '-WindowsUpdate -Force -AllowReboot','-Force -Force','-WindowsUpdate -Force -App test') {
+if ((Get-ReparoCommandTarget @()) -ne (Join-Path $PSScriptRoot 'Reparo.ps1')) { throw 'Plain command escaped the packaged engine' }
+foreach ($text in '-WindowsUpdate -Force -AllowReboot','-Force -Force','-WindowsUpdate -Force -App test','-WU -Force -U','-WU -Force -AR','-WU -Force -Include Winget','-Force -WU -Reboot') {
     $failed = $false
     try { Get-ReparoCommandTarget ($text.Split(' ')) | Out-Null } catch { $failed = $true }
     if (!$failed) { throw "Ambiguous manual request accepted: $text" }

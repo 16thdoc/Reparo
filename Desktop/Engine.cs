@@ -177,6 +177,20 @@ internal static class Engine
             active>=new Version(v.Major,v.Minor,v.Build);
     }
 
+    internal static bool ShellSelected(string? machinePath,string directory,string cli)
+    {
+        var parts=machinePath?.Split(';');
+        if (parts==null || parts.Length==0) return false;
+        if (parts[0].TrimEnd('\\').Equals(directory,StringComparison.OrdinalIgnoreCase)) return true;
+        // Match the engine's only exception for an MSI-prepended Reparo CLI.
+        if (parts.Length<2 || !parts[0].TrimEnd('\\').Equals(cli,StringComparison.OrdinalIgnoreCase) ||
+            !parts[1].TrimEnd('\\').Equals(directory,StringComparison.OrdinalIgnoreCase)) return false;
+        var bin=new DirectoryInfo(cli);
+        return bin.Exists && !bin.Attributes.HasFlag(FileAttributes.ReparsePoint) &&
+            !bin.EnumerateFileSystemInfos().Any(f=>Path.GetFileNameWithoutExtension(f.Name)
+                .Equals("pwsh",StringComparison.OrdinalIgnoreCase));
+    }
+
     private static Version? ManagedShell()
     {
         try {
@@ -191,8 +205,8 @@ internal static class Engine
                 !Version.TryParse(item.GetProperty("Version").GetString(),out var v) || v.Major!=7 || v.Build<0 || v.Revision!=-1) return null;
             string dir=Path.Combine(root,$"{v}-{arch}");
             string exe=Path.Combine(dir,"pwsh.exe");
-            string? first=Environment.GetEnvironmentVariable("Path",EnvironmentVariableTarget.Machine)?.Split(';')[0];
-            if (!string.Equals(first,dir,StringComparison.OrdinalIgnoreCase) ||
+            string cli=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),@"Reparo Desktop Preview\bin");
+            if (!ShellSelected(Environment.GetEnvironmentVariable("Path",EnvironmentVariableTarget.Machine),dir,cli) ||
                 !data.SequenceEqual(File.ReadAllBytes(Path.Combine(dir,"reparo-package.json"))) ||
                 new[]{root,record,dir,exe}.Any(f=>File.GetAttributes(f).HasFlag(FileAttributes.ReparsePoint))) return null;
             string product=FileVersionInfo.GetVersionInfo(exe).ProductVersion??"";
@@ -263,7 +277,7 @@ internal static class Engine
         string name=request.Target switch { Scope.Windows=>"Windows Update", Scope.Cancel=>"Cancel Catch Up", _=>"Catch Up" };
         return $"Skipped {name}. Administrator approval is required. No UAC prompt was opened.\n\n"+
             (request.Target==Scope.Cancel ? "The existing job is still active.\n\n" : "")+
-            "Run this in an administrator terminal for your signed-in account.\n\nreparo2 "+string.Join(" ",args)+
+            "Run this in an administrator terminal for your signed-in account.\n\nreparo "+string.Join(" ",args)+
             (request.Force && request.Target!=Scope.Windows ? "\n\nForce can close apps with unsaved work." : "")+
             (request.Reboot ? $"\n\nThis allows up to {request.Limit} automatic restarts." : "");
     }
