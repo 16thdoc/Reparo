@@ -131,10 +131,12 @@ internal static class PatchHistory
         var all=current.ToList();
         if(!string.IsNullOrWhiteSpace(scoop))
         {
+            var agent=ScoopAgent(scoop);
+            if(agent!=null) all.Add(agent);
             foreach(var records in byKey.Values)
             {
                 var row=records[0].Row;
-                if(row.Source=="scoop" && row.Group!="Updated" && ConfirmScoop(row,scoop))
+                if(row.Source=="scoop" && row.Group!="Updated" && !row.Name.Equals("beszel-agent",StringComparison.OrdinalIgnoreCase) && ConfirmScoop(row,scoop))
                     all.Add(new(row.Name,row.Name,"scoop",row.Installed,row.Available));
             }
         }
@@ -157,6 +159,21 @@ internal static class PatchHistory
         }).OrderBy(p=>p.Name,StringComparer.CurrentCultureIgnoreCase).ToArray();
     }
 
+    private static Package? ScoopAgent(string root)
+    {
+        try {
+            if(!Path.IsPathFullyQualified(root)) return null;
+            string dir=Path.Combine(root,"apps","beszel-agent","current");
+            using var owner=JsonDocument.Parse(File.ReadAllBytes(Path.Combine(dir,"install.json")));
+            if(owner.RootElement.GetProperty("bucket").GetString()!="beszel") return null;
+            using var installed=JsonDocument.Parse(File.ReadAllBytes(Path.Combine(dir,"manifest.json")));
+            using var offer=JsonDocument.Parse(File.ReadAllBytes(Path.Combine(root,"buckets","beszel","beszel-agent.json")));
+            if(Version.TryParse(installed.RootElement.GetProperty("version").GetString(),out var old) &&
+               Version.TryParse(offer.RootElement.GetProperty("version").GetString(),out var next) && next>old)
+                return new("beszel-agent","beszel-agent","scoop",old.ToString(),next.ToString());
+        } catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException or ArgumentException) {}
+        return null;
+    }
     // A Scoop report is never an executable target. Confirm the installed and
     // cached offer versions in the user's own bucket before showing a tracked row.
     private static bool ConfirmScoop(PatchRow row,string root)

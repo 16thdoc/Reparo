@@ -14,16 +14,18 @@ internal record Package(string Name,string Id,string Source,string Installed,str
     public string? Rule {get; init;}
     public string? LockedVersion {get;init;}
     public bool CanLock=>LockedVersion==null && PatchRow.Known(Installed) && Installed.Length<=100 && !Installed.Any(char.IsControl);
-    public bool CanExclude=>LockedVersion==null && !Tracked;
+    public bool CanExclude=>LockedVersion==null && Source!="scoop";
     public bool HasRule=>Rule!=null;
-    public bool Tracked=>Source=="scoop";
+    public bool Tracked=>Source=="scoop" && Key!="scoop:beszel-agent";
     public bool Selectable=>Rule==null && !Tracked;
     internal PatchState? Previous {get;init;}
     public PatchState Patch=>LockedVersion is string v
         ?new("Locked",v==Installed?$"Locked to {v}. Unlock before updating.":$"Locked to {v}. Found {Installed}. Review this change before unlocking.")
         :Rule!=null?new("Excluded",Rule):Previous??
         (Key.Equals("winget:Microsoft.PowerShell",StringComparison.OrdinalIgnoreCase)
-            ?new("Blocked","Reparo protects PowerShell during updates. Check its release channel separately.")
+            ?new("Pending","Install the verified stable runtime side by side. Existing shells and the MSI stay in place.")
+            :Key is "winget:henrygd.beszel-agent" or "scoop:beszel-agent"
+            ?new("Pending","Reparo verifies the agent and restarts the monitoring service.")
             :new("Pending",ExplicitOnly?"Requires explicit selection.":""));
     public string Detail=>Patch.Reason.Length>0 ? Patch.Reason.Split(". ",2)[0].TrimEnd('.')+"." :
         Key.Equals("winget:Parsec.Parsec",StringComparison.OrdinalIgnoreCase) ? "Select individually to verify   ·   Force updates Parsec when closed" : Id;

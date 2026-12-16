@@ -1,4 +1,4 @@
-# Reparo Desktop 2.0.0.15
+# Reparo Desktop 2.0.0.16
 
 The activity strip follows a live process and its creation timestamp. Click the
 progress bar or Activity for recent steps and a diagnostic ID. The bar counts
@@ -132,6 +132,9 @@ attempt. If setup fails, only a verified original or approved installation
 can reopen automatically. Use the retained installer for local repair if
 verification fails.
 
+Build 16 shows the Doors of Durin with “Speak, friend, and enter.” from
+J. R. R. Tolkien, *The Fellowship of the Ring*, Book II, chapter 4.
+
 Build 15 pairs a winding road with Bilbo’s “The Road goes ever on and on”
 from J. R. R. Tolkien, *The Fellowship of the Ring*, Book I, chapter 1.
 
@@ -210,11 +213,24 @@ without a version do not count. A changed
 version clears the earlier result. **Check again** means the manager reported
 an update and the same offer is still visible. An active exclusion takes priority.
 
-WinGet and Store provide the selectable list. An unresolved Scoop item appears
-as a read-only row when both the local install and cached bucket still match
-the report. Reparo does not refresh buckets to build this list. This can show
-why a service like Beszel blocked maintenance without stopping the service.
-PowerShell remains protected during selected and deferred upgrades.
+WinGet, Store and the dedicated Scoop Beszel entry support selection.
+Other Scoop items remain read-only when a prior report matches local data.
+Discovery never runs the bucket or stops services.
+
+Select PowerShell 7 or run reparo2 -App winget:Microsoft.PowerShell. The
+machine MSI must match the offer. Reparo checks the upstream stable ZIP,
+digest, Microsoft signature, activation record and machine PATH. Open shells,
+the MSI and explicit executable paths stay unchanged. The desktop ignores
+the repeated MSI migration offer only while the managed runtime covers it.
+
+Select Beszel or run reparo2 -App winget:henrygd.beszel-agent or
+reparo2 -App scoop:beszel-agent according to the installed owner. Force
+also allows a brief monitoring interruption. This build supports the reviewed
+0.21.2 x64 agent with the matching NSSM wrapper. It checks the service and
+owner, runs the package manager as the signed-in standard user, then verifies
+the version, executable hash and running child. Locks still apply. Unknown
+releases, custom service bindings and unsupported installers require review.
+Service credentials and arguments are never copied into the report.
 
 **View results** and **History** share a filterable report. Needs attention
 includes errors and known blockers. Technical details preserves the original
@@ -352,7 +368,7 @@ and an automatic restart cannot start late.
 
 ## Installer and rollback
 
-Run Reparo-2.0.0.15-Setup-x64.exe on Windows x64. Close the app and
+Run Reparo-2.0.0.16-Setup-x64.exe on Windows x64. Close the app and
 exit the seal first. The unsigned EXE requires administrator approval, carries
 a self-contained .NET desktop app and installs its embedded MSI. A recognized
 unmanaged Preview 2 is backed up before migration. Unknown contents block

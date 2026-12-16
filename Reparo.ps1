@@ -325,7 +325,7 @@ if ($script:ReparoDesktopPreview) {
     if ($Install -or $New -or $Latest -or $Ninja -or $Task -or $Time -or $Headless) {
         throw 'Use the stable reparo command for installation, self-update and scheduled jobs.'
     }
-    if ($Version) { Write-Host 'Reparo Desktop 2.0.0.15  |  CLI engine base follows'; Write-Host '  /\__..--~~  "The Road goes ever on and on"  - Bilbo, J. R. R. Tolkien, The Fellowship of the Ring, I.1' }
+    if ($Version) { Write-Host 'Reparo Desktop 2.0.0.16  |  CLI engine base follows'; Write-Host '  * /|  |\ *  "Speak, friend, and enter."  - Doors of Durin, J. R. R. Tolkien, The Fellowship of the Ring, II.4' }
 }
 
 if ($PSBoundParameters.ContainsKey('DesktopOwner')) {
@@ -354,7 +354,7 @@ if ($script:ReparoDesktopPreview -and $env:REPARO_USER_ONLY -ne '1' -and $env:RE
         $action=@()
         if ($App) {
             if ($App.Length -gt 16000 -or $App.Contains('..') -or $App.Split(',').Count -gt 100 -or
-                @($App.Split(',') | Where-Object { $_ -cnotmatch '\A(winget|msstore):[A-Za-z0-9][A-Za-z0-9._+-]{0,159}\z' }).Count) { throw 'Select exact app IDs.' }
+                @($App.Split(',') | Where-Object { $_ -cnotmatch '\A(?:(?:winget|msstore):[A-Za-z0-9][A-Za-z0-9._+-]{0,159}|scoop:beszel-agent)\z' }).Count) { throw 'Select exact app IDs.' }
             $action+=@('-App',$App)
         } elseif ($ops.Count) { $action+=('-'+$ops[0]) }
         if ($Force) { $action+='-Force' }
@@ -480,7 +480,7 @@ if ($PSBoundParameters.ContainsKey('App') -or $PSBoundParameters.ContainsKey('Th
     }
     if ($App) {
         $script:ReparoTargets = @($App.Split(',') | ForEach-Object {
-            if ($_ -cnotmatch '^(winget|msstore):[A-Za-z0-9][A-Za-z0-9._+-]{0,159}$') {
+            if ($_ -cnotmatch '\A(?:(?:winget|msstore):[A-Za-z0-9][A-Za-z0-9._+-]{0,159}|scoop:beszel-agent)\z' -or ($_ -like 'scoop:*' -and -not $script:ReparoDesktopPreview)) {
                 throw 'Use a comma-separated list of winget:ID or msstore:ID entries.'
             }
             $_
@@ -1415,6 +1415,7 @@ if ($App) {
     $Include = @(
         if ($script:ReparoTargets -like 'winget:*') { 'Winget' }
         if ($script:ReparoTargets -like 'msstore:*') { 'Winget(msstore)' }
+        if ($script:ReparoTargets -contains 'scoop:beszel-agent') { 'BeszelScoop' }
     )
 }
 elseif ($ThirdParty) {
@@ -7139,7 +7140,8 @@ function Select-ReparoTargetUpdates {
         $found = @($Rows | Where-Object { $_.Id -ieq $id -and (-not $_.Source -or $_.Source -eq $Source) })
         $reason = if ($found.Count -ne 1) { 'No unique matching update in this source. Check availability again.' }
                   elseif ($id -in $ExcludedIds) { 'Version locked.' }
-                  elseif ($id -in @('Microsoft.PowerShell','SST.OpenCodeDesktop')) { 'Runtime host protected during a selected run.' }
+                  elseif ($id -eq 'SST.OpenCodeDesktop' -or ($id -eq 'Microsoft.PowerShell' -and
+                      ($Source -ne 'winget' -or -not (Get-Variable -Name ReparoDesktopPreview -Scope Script -ValueOnly -ErrorAction SilentlyContinue)))) { 'Runtime host protected during a selected run.' }
                   else { $excluded = Get-ReparoProtectedPackageExclusion -Id $id -Software $found[0].Software; if ($excluded) { $excluded.Reason } }
         if ($reason) {
             $name = if ($found.Count -eq 1) { $found[0].Software } else { $id }
@@ -10980,6 +10982,10 @@ if ($FinalizeChocolateyRemoval) {
     Invoke-ReparoFinalizeChocolateyRemoval
 }
 
+$script:ReparoManagedShellHandled = $false
+if ($script:ReparoDesktopPreview) {
+    . (Join-Path $PSScriptRoot 'ManagedApps.ps1')
+}
 $runWingetSections = (Test-ReparoSectionSelected 'Winget') -or (Test-ReparoSectionSelected 'Winget(msstore)') -or $Winget -or $WingetDiscover
 if ($runWingetSections -and (Test-ReparoWingetUnsupportedWindows)) {
     $legacyWingetDetail = 'WinGet/App Installer is unsupported on Windows 8.1, Windows Server 2012 R2, and older Windows builds.'
@@ -11039,6 +11045,9 @@ if ($runWingetSections) {
                 Write-ReparoActivity 'Discovery' 'Checking Microsoft Store updates'
                 $filteredRows = @(Select-ReparoDesktopRows -Source msstore -Rules $desktopRules -Explicit:([bool]$script:ReparoTargets) -Rows @(Get-ReparoPendingUpdates -Section 'Winget(msstore)'))
                 $wingetStorePendingUpdates = @(Select-ReparoTargetUpdates -Source msstore -Rows $filteredRows -Targets $script:ReparoTargets -ExcludedIds $lockedWingetIds)
+            }
+            if ($script:ReparoDesktopPreview -and $wingetPendingUpdates.Count) {
+                $wingetPendingUpdates = @(Select-ReparoManagedUpdates -Rows $wingetPendingUpdates -Locks $lockedWingetIds)
             }
             if ($script:ReparoDesktopPreview -and ($script:ReparoTargets -or $Force) -and $wingetPendingUpdates.Count) {
                 $adapters=Join-Path $PSScriptRoot 'Publisher.ps1'
@@ -11100,6 +11109,8 @@ if ($lockedPowerShell7Ids.Count -gt 0) {
     Add-ReparoSummaryNote 'PowerShell 7 winget version lock active; skipping dedicated PowerShell7 section.'
 }
 
+# A matching desktop row already used the dedicated, hash-verified runtime installer.
+if (-not $script:ReparoManagedShellHandled) {
 $powerShell7WorkerFunctions = Get-ReparoPowerShell7WorkerFunctions
 Invoke-ReparoCommandStep -Section 'PowerShell7' -Command @"
 `$ErrorActionPreference = 'Stop'
@@ -11225,6 +11236,7 @@ if (-not `$installedMsiRegistration) {
 `$installedVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo(`$stablePwsh).ProductVersion
 Write-Host "PowerShell 7 machine-wide MSI ready: `$stablePwsh (`$installedVersion)"
 "@ -TimeoutSeconds $WingetTimeoutSeconds
+}
 $desktopCloseSetup = ''
 $chocoCloseApp = ''
 $scoopCloseApp = ''
@@ -11239,6 +11251,10 @@ if ($Force -and -not $Preview -and $script:ReparoIsWindows) {
     $chocoCloseApp = 'Close-ReparoDesktopPackage -PackageId $packageId -Software $packageId'
 }
 $lockedScoopIds = @(Get-ReparoLockedPackageIds -Method 'scoop')
+if ($script:ReparoDesktopPreview -and ((Test-ReparoSectionSelected 'Scoop') -or $script:ReparoTargets -contains 'scoop:beszel-agent')) {
+    # Never allow a service-managed agent to fall through to update * or app-closing logic.
+    if (Invoke-ReparoScoopAgent -Locks $lockedScoopIds) { $lockedScoopIds += 'beszel-agent' }
+}
 if ($lockedScoopIds.Count -gt 0 -or $scoopCloseApp) {
     $scoopLockLiteral = '@({0})' -f ((@($lockedScoopIds | ForEach-Object { ConvertTo-ReparoPowerShellLiteral -Value $_ }) -join ', '))
     $scoopCommand = @"
