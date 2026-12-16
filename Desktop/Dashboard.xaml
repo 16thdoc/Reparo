@@ -2,7 +2,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="clr-namespace:Reparo.Desktop"
-    Title="Reparo Desktop" Width="1010" Height="795" MinWidth="900" MinHeight="700"
+    Title="Reparo" Width="1010" Height="795" MinWidth="900" MinHeight="700"
     WindowStartupLocation="CenterScreen" Background="#FBF4E5" Foreground="#33251C"
     FontFamily="Segoe UI" FontSize="14" UseLayoutRounding="True">
   <Window.Resources>
@@ -248,7 +248,7 @@
                   Text="Open apps may close. Save your work first."/>
       </StackPanel>
       <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-        <Button x:Name="CatchUp" Content="Catch Up…" Margin="0,0,9,0"/>
+        <Button x:Name="CatchUp" Content="Catch Up" Margin="0,0,9,0"/>
         <Button x:Name="Windows" Content="Windows only" ToolTip="With Force on, WSUS clients request public Windows Update directly. No app updates or automatic restarts." Margin="0,0,9,0"/>
         <Button x:Name="All" Content="Update all" Margin="0,0,9,0"/>
         <Button x:Name="Selected" Background="{StaticResource Wine}" Foreground="White"

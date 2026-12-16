@@ -88,6 +88,10 @@ Native --new requires python3 for strict JSON validation and sha256sum for diges
 Both platforms validate immutable release artifacts before installation. Native
 Install shares New's download behavior; Windows Install remains offline.
 
+Marauder's Map is an optional Windows management console. On an enrolled
+Windows console use mmap -Help or mmap -Blockers -Device Endor. Linux can
+report diagnostics without installing the management console.
+
 Windows-only: post-run SignOut, staged Windows Update details and interactive
 Esc safe-boundary skip requests. SignOut is rejected before maintenance or
 scheduling; native Linux does not choose or terminate a desktop login session.
@@ -372,6 +376,9 @@ def maintenance_diagnostics(receipts):
                               ('cancelled','cancel|declin'),('unsupported','unsupported|not applicable'),
                               ('verification','verif|receipt|hash')]:
             if re.search(pattern,text): reason=label; break
+        if manager=='npm':
+            if re.search('npm warn install-scripts .*blocked because they are not covered by allowscripts',text): reason='script-policy'
+            elif 'npm: blocked active consumer' in text: reason='active-consumer'
         key=(ranks.index(status),manager,phase,reason,-1 if code is None else code)
         groups[key]=groups.get(key,0)+1
     items=[dict(manager=m,phase=p,outcome=ranks[r],reason=t,code=c if c>=0 else None,count=n)

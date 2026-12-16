@@ -88,22 +88,39 @@ internal static class StatusChecks
         var rows=PatchHistory.Annotate(scan,[bad,stale,latest,rejected,previous],root);
         Package Find(string key)=>rows.Single(p=>p.Key==key);
         expect(Find("winget:Microsoft.PowerShell").Patch is {Label:"Blocked",Attempts:2},"protected runtime with distinct repeated reports");
-        expect(PatchHistory.Annotate([App(shell)],[rejected],null).Single().Patch is {Label:"Blocked",Attempts:0,Report:null},
+        expect(PatchHistory.Annotate([App(shell)],[rejected],null).Single().Patch is {Label:"Pending",Attempts:0,Report:null},
             "unversioned runtime guard neither counts nor hides verified attempts");
         expect(Find("winget:Mozilla.Firefox").Patch is {Label:"Error",Attempts:2} && Find("winget:Mozilla.Firefox").Patch.Report==latest.FullName,"latest matching failure despite stale or unreadable files");
         expect(Find("msstore:9N0DX20HK701").Patch.Label=="Skipped","normalize Store method");
         expect(Find("winget:VideoLAN.VLC").Patch.Label=="Pending","pending without past attempt");
-        expect(Find("scoop:beszel-agent") is {Selectable:false,Patch.Label:"Blocked"},"confirmed service blocker read only");
+        expect(Find("scoop:beszel-agent") is {Selectable:true,CanExclude:false,Patch.Label:"Blocked"},"confirmed service blocker can retry through the dedicated adapter");
         expect((Find("winget:Mozilla.Firefox") with {Rule="Ignore this version"}).Patch.Label=="Excluded","rules override older results");
         var offerChanged=App(firefox) with {Available="147.0"};
         var changed=PatchHistory.Annotate([offerChanged,App(firefox) with {Source="msstore"},App(firefox) with {Installed="145.0"},
             App(firefox) with {Id="Another.Firefox"},App(zip)],[latest],null);
         expect(changed.Count(p=>p.Patch.Label=="Pending")==4 && changed.Single(p=>p.Id=="7zip.7zip").Patch.Label=="Check again","source, ID and both versions are required, still offered success is flagged");
         var endor=agent with {Method="winget",Id="henrygd.beszel-agent",Installed="0.21.0",Reason="No verified prompt-free user installer. Review the package with its publisher."};
+        var archive=endor with {Reason="No verified prompt-free user installer. Portable ZIP requires separate validation."};
+        expect(archive.State.Label=="Blocked" && archive.Explanation.Contains("ZIP archive"),"user archive guard is distinct in results");
+        expect((endor with {Reason="No verified prompt-free user installer. User inventory did not return exactly one matching upgrade."}).Explanation.Contains("inventory"),"inventory issue shown in results");
+        expect((endor with {Reason="No verified prompt-free user installer. User manifest did not return a single readable installer type."}).Explanation.Contains("manifest"),"manifest issue shown in results");
         var later=Log("another",[endor]);
         expect(PatchHistory.Annotate([App(endor),App(firefox)],[later,latest],null).All(p=>p.Patch.Label is "Blocked" or "Error"),"unrelated package results survive a selected run");
         File.WriteAllText(offer,"""{"version":"0.22.0"}""");
-        expect(PatchHistory.Annotate([],[latest],root).Length==0,"Scoop cached offer changed");
+        expect(PatchHistory.Annotate([],[latest],root).Single() is {Available:"0.22.0",Previous:null},"changed offer clears old service failure");
+        expect(Engine.CoveredShell(App(shell),new Version("7.7.1")) &&
+            !Engine.CoveredShell(App(shell),new Version("7.7.0")) && !Engine.CoveredShell(App(shell),null) &&
+            !Engine.CoveredShell(App(shell) with {Source="msstore"},new Version("7.7.1")) &&
+            !Engine.CoveredShell(App(shell) with {Available="7.7.1.1"},new Version("7.7.1")),
+            "only verified stable runtime covers a matching MSI offer");
+        expect(Engine.Arguments(new Request(Scope.Selected,false,false,["scoop:beszel-agent"])).Last()=="scoop:beszel-agent","bounded Scoop target");
+        bool invalid=false;
+        try { Engine.Arguments(new Request(Scope.Selected,false,false,["scoop:arbitrary"])); } catch(ArgumentException) { invalid=true; }
+        expect(invalid,"other Scoop entries remain read only");
+        File.WriteAllText(Path.Combine(scoop,"scoop-install.json"),"""{"bucket":"beszel"}""");
+        File.WriteAllText(Path.Combine(scoop,"scoop-manifest.json"),"""{"version":"0.21.2"}""");
+        expect(PatchHistory.Annotate([],[latest],root).Single() is {Installed:"0.21.2",Available:"0.22.0"},
+            "current Scoop metadata supersedes legacy files");
         var current=new Scan(rows,2,true,[],DateTime.Now);
         var newer=current with {Apps=[offerChanged]};
         expect(newer.MarkNew(current).Apps[0].Patch.Label=="New" && newer.MarkNew(null).Apps[0].Patch.Label=="Pending" &&

@@ -1,19 +1,33 @@
-# Reparo Desktop 2.0.0.15
+# Reparo 2.0.0.17
 
 The activity strip follows a live process and its creation timestamp. Click the
 progress bar or Activity for recent steps and a diagnostic ID. The bar counts
 completed positions in a known package queue. Unmeasured phases have no
 percentage. History can retry failed apps only by matching the source and
-package ID and both versions against eligible offers. Retry asks again without force or reboot.
+package ID and both versions against eligible offers. Retry starts without force or reboot.
 Recheck after interruption. Reparo never replays a saved command line.
 
-Local engine debug logging is on by default in Reparo Desktop.
+Local engine debug logging is on by default in Reparo.
 Set REPARO_LOCAL_DEBUG_DISABLE=1 to opt out. Sharing diagnostics remains a
 separate choice. The private registry receives bounded diagnostic fields,
 never the activity file, raw debug transcript or installer output.
+With sharing enabled, the first normal launch of each installed build sends a
+health check. Its evidence value covers the maintenance service at that time.
+Complete means running, degraded means registered but not running, and
+unavailable means the status could not be read. The preview field identifies
+the app build. The CLI base version can still be 1.4.4.15. A health check
+does not prove that an update succeeded. Raw MSI and startup logs stay local.
+The optional Windows Reparo.Map module provides the private management
+console. Run `mmap -Help` for offline help or `lumos mmap` in CyberShell.
+Use `mmap -Blockers -Device Endor` for the latest full maintenance pass
+and subsequent scoped checks, then `mmap -Trace <guid>` for one report.
+A heartbeat is not a maintenance result. Linux can report to the same
+registry but does not install the Windows console. Package identities
+stay local. Fixed reason codes distinguish runtime and installer guards,
+npm script policy and active consumers.
 
 
-Reparo Desktop for Windows pairs an opt-in WPF application with its own copy of the
+Reparo for Windows pairs an opt-in WPF application with its own copy of the
 CLI engine. Use `reparo2 -Version` to see the desktop build followed by its
 1.4.4.15 engine base. Scheduled weekly updates still read the stable release.
 
@@ -53,7 +67,8 @@ next sign-in leaves both preferences intact. With startup off it reads Exit
 Reparo. Disable system tray persists until you turn it back on. Neither exit
 stops a scheduled job or cancels maintenance.
 
-Interactive updates ask for confirmation. Force starts on in the dashboard
+Clicking an update starts it immediately. Only runs with automatic restarts
+ask for restart approval. Force starts on in the dashboard
 and can discard unsaved work. Windows only follows Force and never requests
 an automatic restart. Settings → Updates has separate restart toggles for Catch Up and
 Force All. Both start off, even on upgrades from the shared switch. Catch Up
@@ -72,14 +87,15 @@ unique match in its exact source. Missing packages, locks, protected apps and
 runtime hosts are skipped. WinGet rows requiring explicit selection are excluded
 from a bulk run. The third-party shortcut covers WinGet, Microsoft Store,
 Chocolatey and Scoop. Update all uses the CLI's wider policy including Windows.
-Review the selected targets and scope before confirming. Updates from the
-dashboard and tray ask for confirmation before starting an update.
+Review the scope before clicking. Dashboard, retry and tray actions use the
+same rule. Hover for details. Cancelling Catch Up lets an active installer finish.
+If the maintenance service is unavailable, administrator approval remains optional.
 A forced close requests a graceful exit first and waits five seconds before
 terminating a verified matching desktop process. No timer option is enabled.
 
 ### Maintenance service
 
-Setup installs **Reparo Desktop Maintenance** with the machine
+Setup installs **Reparo Maintenance** with the machine
 MSI. Approve setup once as the Windows administrator who will use Reparo.
 The desktop and tray stay at standard permissions. The service starts with
 Windows even when the tray is hidden. Windows UAC policy stays unchanged.
@@ -123,6 +139,17 @@ tray preferences and suppresses restarts. History shows the last desktop
 attempt. If setup fails, only a verified original or approved installation
 can reopen automatically. Use the retained installer for local repair if
 verification fails.
+
+The public file name, title and FileVersion use the four-part release number.
+The setup ProductVersion must match the legacy channel version verbatim.
+Build verification checks it before generating a manual offer. Build 15 had
+an incompatible ProductVersion and must be installed directly or superseded.
+
+Build 17 pairs starlight with Frodo’s greeting, “A star shines on the hour
+of our meeting.” from J. R. R. Tolkien, *The Fellowship of the Ring*, Book I, chapter 3.
+
+Build 16 shows the Doors of Durin with “Speak, friend, and enter.” from
+J. R. R. Tolkien, *The Fellowship of the Ring*, Book II, chapter 4.
 
 Build 15 pairs a winding road with Bilbo’s “The Road goes ever on and on”
 from J. R. R. Tolkien, *The Fellowship of the Ring*, Book I, chapter 1.
@@ -202,11 +229,24 @@ without a version do not count. A changed
 version clears the earlier result. **Check again** means the manager reported
 an update and the same offer is still visible. An active exclusion takes priority.
 
-WinGet and Store provide the selectable list. An unresolved Scoop item appears
-as a read-only row when both the local install and cached bucket still match
-the report. Reparo does not refresh buckets to build this list. This can show
-why a service like Beszel blocked maintenance without stopping the service.
-PowerShell remains protected during selected and deferred upgrades.
+WinGet, Store and the dedicated Scoop Beszel entry support selection.
+Other Scoop items remain read-only when a prior report matches local data.
+Discovery never runs the bucket or stops services.
+
+Select PowerShell 7 or run reparo2 -App winget:Microsoft.PowerShell. The
+machine MSI must match the offer. Reparo checks the upstream stable ZIP,
+digest, Microsoft signature, activation record and machine PATH. Open shells,
+the MSI and explicit executable paths stay unchanged. The desktop ignores
+the repeated MSI migration offer only while the managed runtime covers it.
+
+Select Beszel or run reparo2 -App winget:henrygd.beszel-agent or
+reparo2 -App scoop:beszel-agent according to the installed owner. Force
+also allows a brief monitoring interruption. This build supports the reviewed
+0.21.2 x64 agent with the matching NSSM wrapper. It checks the service and
+owner, runs the package manager as the signed-in standard user, then verifies
+the version, executable hash and running child. Locks still apply. Unknown
+releases, custom service bindings and unsupported installers require review.
+Service credentials and arguments are never copied into the report.
 
 **View results** and **History** share a filterable report. Needs attention
 includes errors and known blockers. Technical details preserves the original
@@ -299,7 +339,7 @@ Turn off scheduling in Settings to remove the task.
 ## Manual updates
 
 Run `reparo -N` by itself from a fresh elevated Windows terminal to install
-or update Reparo Desktop. On a 1.x installation without the short switch,
+or update Reparo. On a 1.x installation without the short switch,
 run `reparo -Latest` once to get the Windows bridge first. The updater
 checks the manual GitHub pointer against file.thetechnologist.io and
 verifies the installer and installed files. Earlier updaters require the
@@ -344,12 +384,12 @@ and an automatic restart cannot start late.
 
 ## Installer and rollback
 
-Run Reparo-2.0.0.15-Setup-x64.exe on Windows x64. Close the app and
+Run Reparo-2.0.0.17-Setup-x64.exe on Windows x64. Close the app and
 exit the seal first. The unsigned EXE requires administrator approval, carries
 a self-contained .NET desktop app and installs its embedded MSI. A recognized
 unmanaged Preview 2 is backed up before migration. Unknown contents block
 migration. A managed preview can upgrade in place. Open a new terminal for
-the separate reparo2 command, or launch Reparo Desktop from Start.
+the separate reparo2 command, or launch Reparo from Start.
 ### Service startup
 
 Use the EXE for setup. An MSI transaction registers the automatic service.
@@ -377,7 +417,7 @@ Daily maintenance, automatic desktop checks and release pins stay separate.
 
 Before uninstalling, turn off scheduled maintenance, cancel any Catch Up job,
 disable Start with Windows and the tray for each enrolled account, wait for
-workers and exit the app. Remove Reparo Desktop from Installed
+workers and exit the app. Remove Reparo from Installed
 Apps. Personal settings, logs and migration backups are retained. To return
 to an earlier managed preview, uninstall first and use its original installer.
 
@@ -404,7 +444,7 @@ Friday at 11 AM. Published stable bytes stay on the existing release until a
 separate promotion. The production manifest stays unchanged. The candidate
 manifest pins the CLI source separately.
 
-## Package Reparo Desktop
+## Package Reparo
 
 Use the WiX 5.0.2 CLI and an empty output path. Build.ps1 publishes a
 self-contained win-x64 application, packages the MSI and embeds it in the EXE.

@@ -103,7 +103,7 @@ internal static class SelfUpdate
             _=>throw new InvalidDataException("Unknown desktop state.")
         };
         var date=r.GetProperty("checkedUtc").GetDateTimeOffset().ToLocalTime();
-        return $"Desktop update · {date:g}    {status}";
+        return $"Reparo update · {date:g}    {status}";
     }
 
     internal static string? LastAttempt()

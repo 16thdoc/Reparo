@@ -39,8 +39,8 @@ function Read-TestPackage([string]$Path,[string]$Version) {
     $manifest.setup=(Resolve-Path -LiteralPath $file).Path
     return $manifest
 }
-$first=Read-TestPackage $Previous '1.99.14'
-$last=Read-TestPackage $Current '1.99.15'
+$first=Read-TestPackage $Previous '1.99.16'
+$last=Read-TestPackage $Current '1.99.17'
 function Invoke-SetupProcess($File,$Arguments,$Label,$Expected=0) {
     $process=Start-Process -FilePath $File -ArgumentList $Arguments -WindowStyle Hidden -PassThru
     if(-not $process.WaitForExit(120000)){throw 'Installer still active. Review before proceeding.'}
@@ -126,7 +126,7 @@ Remove-Item -LiteralPath $leasePath
 Test-ValidationClient '--request -WindowsUpdate' 21
 Assert-SetupResult (-not (Get-ScheduledTask -TaskName "$service-*" -ErrorAction SilentlyContinue)) 'One-time worker removed'
 $version=@(& $shim -Version)
-Assert-SetupResult ($LASTEXITCODE -eq 0 -and $version[0] -like '*2.0.0.15*') 'Installed CLI version'
+Assert-SetupResult ($LASTEXITCODE -eq 0 -and $version[0] -like '*2.0.0.17*') 'Installed CLI version'
 # Run from the actual self-contained payload. The old launch directory caused
 # Add-Type to resolve a CoreLib facade instead of the Framework System.dll.
 $checkFile=Join-Path $Current 'CompilerProbe.ps1'

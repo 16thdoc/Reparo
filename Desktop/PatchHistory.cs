@@ -37,7 +37,15 @@ internal record PatchRow(string Group,string Name,string Id,string Method,string
               (Has("Runtime host protected") || Has("PowerShell deferred upgrade blocked")))
                 return new("Blocked","Reparo protects its PowerShell runtime. Check the installer and channel before upgrading separately.");
             if(Has("No verified prompt-free user installer"))
+            {
+                if(Has("Portable ZIP requires separate validation"))
+                    return new("Blocked","WinGet offered a portable ZIP archive. Reparo cannot validate it for unattended installation. Review the publisher’s package.");
+                if(Has("User inventory did not return"))
+                    return new("Blocked","The user inventory did not identify one exact upgrade. Check the package ID and source in the signed-in account.");
+                if(Has("User manifest did not return"))
+                    return new("Blocked","The user manifest did not identify a single installer type. Check the package source.");
                 return new("Blocked","No verified unattended installer for this user. Review the publisher’s update options.");
+            }
             if(Has("still running") || Has("files in use") || Has("file in use"))
                 return new("Blocked",Name.Equals("beszel-agent",StringComparison.OrdinalIgnoreCase)
                     ?"The Beszel agent is running. Schedule service downtime before retrying."
@@ -123,10 +131,12 @@ internal static class PatchHistory
         var all=current.ToList();
         if(!string.IsNullOrWhiteSpace(scoop))
         {
+            var agent=ScoopAgent(scoop);
+            if(agent!=null) all.Add(agent);
             foreach(var records in byKey.Values)
             {
                 var row=records[0].Row;
-                if(row.Source=="scoop" && row.Group!="Updated" && ConfirmScoop(row,scoop))
+                if(row.Source=="scoop" && row.Group!="Updated" && !row.Name.Equals("beszel-agent",StringComparison.OrdinalIgnoreCase) && ConfirmScoop(row,scoop))
                     all.Add(new(row.Name,row.Name,"scoop",row.Installed,row.Available));
             }
         }
@@ -149,6 +159,27 @@ internal static class PatchHistory
         }).OrderBy(p=>p.Name,StringComparer.CurrentCultureIgnoreCase).ToArray();
     }
 
+    private static string ScoopMetadata(string dir,string name)
+    {
+        string current=Path.Combine(dir,"scoop-"+name);
+        return File.Exists(current) ? current : Path.Combine(dir,name);
+    }
+
+    private static Package? ScoopAgent(string root)
+    {
+        try {
+            if(!Path.IsPathFullyQualified(root)) return null;
+            string dir=Path.Combine(root,"apps","beszel-agent","current");
+            using var owner=JsonDocument.Parse(File.ReadAllBytes(ScoopMetadata(dir,"install.json")));
+            if(owner.RootElement.GetProperty("bucket").GetString()!="beszel") return null;
+            using var installed=JsonDocument.Parse(File.ReadAllBytes(ScoopMetadata(dir,"manifest.json")));
+            using var offer=JsonDocument.Parse(File.ReadAllBytes(Path.Combine(root,"buckets","beszel","beszel-agent.json")));
+            if(Version.TryParse(installed.RootElement.GetProperty("version").GetString(),out var old) &&
+               Version.TryParse(offer.RootElement.GetProperty("version").GetString(),out var next) && next>old)
+                return new("beszel-agent","beszel-agent","scoop",old.ToString(),next.ToString());
+        } catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException or ArgumentException) {}
+        return null;
+    }
     // A Scoop report is never an executable target. Confirm the installed and
     // cached offer versions in the user's own bucket before showing a tracked row.
     private static bool ConfirmScoop(PatchRow row,string root)
@@ -165,8 +196,8 @@ internal static class PatchHistory
             if(!Safe(row.Name) || !Path.IsPathFullyQualified(root) || !PatchRow.Known(row.Installed) || !PatchRow.Known(row.Available) ||
                row.Installed==row.Available) return false;
             string dir=Path.Combine(root,"apps",row.Name,"current");
-            string bucket=Field(Path.Combine(dir,"install.json"),"bucket");
-            if(!Safe(bucket) || Field(Path.Combine(dir,"manifest.json"),"version")!=row.Installed) return false;
+            string bucket=Field(ScoopMetadata(dir,"install.json"),"bucket");
+            if(!Safe(bucket) || Field(ScoopMetadata(dir,"manifest.json"),"version")!=row.Installed) return false;
             string folder=Path.Combine(root,"buckets",bucket);
             string leaf=row.Name+".json";
             return Field(Path.Combine(folder,"bucket",leaf),"version")==row.Available ||

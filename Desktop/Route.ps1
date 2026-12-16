@@ -7,6 +7,8 @@ if ($args -icontains '-n') {
     return
 }
 function Get-ReparoCommandTarget([string[]]$Tokens) {
+    # Standalone help describes the desktop router even with an older stable CLI.
+    if ($Tokens.Count -eq 1 -and $Tokens[0] -in '-Help','-H') { return Join-Path $PSScriptRoot 'Reparo.ps1' }
     $manual = $Tokens -icontains '-Force' -and
         !@($Tokens | Where-Object { $_ -notin '-Force','-WindowsUpdate','-Preview','-AllowReboot' }).Count
     if ($manual) {

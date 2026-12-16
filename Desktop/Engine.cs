@@ -6,13 +6,14 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Text.Json;
 using System.Threading.Tasks;
 
 namespace Reparo.Desktop;
 
 internal static class Engine
 {
-    private static readonly Regex Id = new(@"\A(winget|msstore):[A-Za-z0-9][A-Za-z0-9._+-]{0,159}\z",RegexOptions.CultureInvariant);
+    private static readonly Regex Id = new(@"\A(?:(?:winget|msstore):[A-Za-z0-9][A-Za-z0-9._+-]{0,159}|scoop:beszel-agent)\z",RegexOptions.CultureInvariant);
     private static readonly Regex Row = new(@"^(?<name>.+)\s+(?<id>(?=[\w+.-]*[A-Za-z])[\w+-]+(?:\.[\w+-]+)+|[A-Z0-9]{12})\s+(?<old>(?:[<>]=?\s+)?\S+)\s+(?<new>\S+)(?:\s+(?<source>winget|msstore))?\s*$",
         RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(200));
     private static readonly string Local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
@@ -44,6 +45,15 @@ internal static class Engine
         return args.ToArray();
     }
 
+    internal static string? RestartQuestion(Request run)
+    {
+        _ = Arguments(run);
+        if (!run.Reboot) return null;
+        return run.Target==Scope.CatchUp
+            ? $"Catch Up can restart Windows up to {run.Limit} times. Save your work before continuing.\n\nAllow automatic restarts for this run?"
+            : "Force all can close apps and restart Windows. Save your work before continuing.\n\nAllow an automatic restart for this run?";
+    }
+
     internal static string Describe(Request run)
     {
         _ = Arguments(run);
@@ -58,16 +68,19 @@ internal static class Engine
         if (run.Force && run.Target is Scope.All or Scope.Windows or Scope.CatchUp)
             scope+="\n\nOn WSUS clients, Force goes directly to public Windows Update for this pass. Windows policy still applies.";
         if (run.Target==Scope.Windows)
-            return scope+"\n\nNo app updates or automatic restarts.\n\nContinue?";
+            return scope+"\n\nNo app updates or automatic restarts.";
+        if (run.Apps?.Any(a=>a.Equals("winget:henrygd.beszel-agent",StringComparison.OrdinalIgnoreCase) ||
+            a=="scoop:beszel-agent")==true)
+            scope+="\n\nBeszel monitoring will pause briefly while the agent service restarts.";
+        if (run.Apps?.Contains("winget:Microsoft.PowerShell",StringComparer.OrdinalIgnoreCase)==true)
+            scope+="\n\nPowerShell installs side by side. Open shells keep their current version.";
         bool parsec=run.Apps?.Contains("winget:Parsec.Parsec",StringComparer.OrdinalIgnoreCase)==true;
         if (run.Force && (parsec || run.Target is Scope.All or Scope.ThirdParty or Scope.CatchUp))
             scope+="\n\nIf Parsec is closed, Force can update its program files and reopen it without closing a remote session. Running clients are skipped.";
         else if (parsec)
             scope+="\n\nReparo will check Parsec's running version and drivers. Close Parsec and choose Force to update it.";
         return scope+(run.Force && (!parsec || run.Apps!.Length>1) ? "\n\nForce can close matching apps after five seconds. Unsaved changes may be lost." : "")+
-            "\n\nReparo will use its maintenance service. Apps that need a standard session run separately."+
-            (run.Reboot ? " You are allowing automatic restarts for this run." : "")+
-            "\n\nContinue?";
+            (run.Reboot ? "\n\nReparo will ask before allowing automatic restarts." : "");
     }
 
     // Textual WinGet output can be localized, truncated or incomplete. Never turn
@@ -155,6 +168,71 @@ internal static class Engine
         catch(Exception) { return null; }
     }
 
+    // The preserved MSI still advertises the Store migration. Only suppress
+    // that row when the verified machine selection covers the exact offer.
+    internal static bool CoveredShell(Package p, Version? active)
+    {
+        return active!=null && p.Key.Equals("winget:Microsoft.PowerShell",StringComparison.OrdinalIgnoreCase) &&
+            Version.TryParse(p.Available,out var v) && v.Major==7 && v.Build>=0 && v.Revision<=0 &&
+            active>=new Version(v.Major,v.Minor,v.Build);
+    }
+
+    private static Version? ManagedShell()
+    {
+        try {
+            string root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),@"PowerShell\Reparo");
+            string record=Path.Combine(root,"current.json");
+            if (!File.Exists(record)) return null;
+            byte[] data=File.ReadAllBytes(record);
+            using var doc=JsonDocument.Parse(data);
+            var item=doc.RootElement;
+            string? arch=item.GetProperty("Architecture").GetString();
+            if (item.GetProperty("schema").GetString()!="reparo-powershell/1" || arch is not ("x64" or "arm64") ||
+                !Version.TryParse(item.GetProperty("Version").GetString(),out var v) || v.Major!=7 || v.Build<0 || v.Revision!=-1) return null;
+            string dir=Path.Combine(root,$"{v}-{arch}");
+            string exe=Path.Combine(dir,"pwsh.exe");
+            string? first=Environment.GetEnvironmentVariable("Path",EnvironmentVariableTarget.Machine)?.Split(';')[0];
+            if (!string.Equals(first,dir,StringComparison.OrdinalIgnoreCase) ||
+                !data.SequenceEqual(File.ReadAllBytes(Path.Combine(dir,"reparo-package.json"))) ||
+                new[]{root,record,dir,exe}.Any(f=>File.GetAttributes(f).HasFlag(FileAttributes.ReparsePoint))) return null;
+            string product=FileVersionInfo.GetVersionInfo(exe).ProductVersion??"";
+            return Regex.IsMatch(product,@"\A"+Regex.Escape(v.ToString())+@"(?:\.0)?(?:\s|\+|\z)") ? v : null;
+        } catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException) { return null; }
+    }
+
+    internal static bool HealthDue(bool share,string? previous,string? noDiagnostics,string? noRegistry,string? noReports)
+        => share && previous!=DesktopOffer.Version && noDiagnostics!="1" && noRegistry!="1" && noReports!="1";
+
+    // One bounded check when this user starts an installed build. A health
+    // observation never schedules maintenance or submits installer output.
+    internal static async Task ReportBuild(bool share)
+    {
+        try {
+            string location=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"Reparo Desktop Preview");
+            if(!string.Equals(Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory),location,StringComparison.OrdinalIgnoreCase)) return;
+            using var user=System.Security.Principal.WindowsIdentity.GetCurrent();
+            if (user.IsSystem || new System.Security.Principal.WindowsPrincipal(user).IsInRole(
+                System.Security.Principal.WindowsBuiltInRole.Administrator)) return;
+            using var key=Registry.CurrentUser.CreateSubKey(Preferences.Key);
+            if(!HealthDue(share,key.GetValue("HealthAttempt") as string,
+                Environment.GetEnvironmentVariable("REPARO_DIAGNOSTICS_DISABLE"),
+                Environment.GetEnvironmentVariable("REPARO_REGISTRY_DISABLE"),
+                Environment.GetEnvironmentVariable("REPARO_REPORT_SKIP"))) return;
+            var start=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe")) {
+                UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=Environment.SystemDirectory
+            };
+            foreach(string a in new[]{"-NoLogo","-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",
+                Path.Combine(location,"Reparo.ps1"),"-ReportDiagnostics"}) start.ArgumentList.Add(a);
+            using var child=Process.Start(start);
+            if(child==null) return;
+            await child.WaitForExitAsync();
+            if(child.ExitCode==0) key.SetValue("HealthAttempt",DesktopOffer.Version);
+        } catch(Exception e) when(e is IOException or UnauthorizedAccessException or InvalidOperationException or
+                                  System.ComponentModel.Win32Exception or System.Security.SecurityException) {
+            // Reporting is best effort. Lack of delivery never blocks startup.
+        }
+    }
+
     internal static async Task<Scan> Discover()
     {
         var issues=new List<string>();
@@ -169,7 +247,10 @@ internal static class Engine
         if (windows==null) issues.Add("Windows cache unavailable.");
         if (reboot==null) issues.Add("Restart status unknown.");
         var scoop=Environment.GetEnvironmentVariable("SCOOP")??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),"scoop");
-        var apps=await Task.Run(()=>PatchHistory.Annotate([..packages.Apps,..store.Apps],PatchHistory.Logs(),scoop));
+        var apps=await Task.Run(()=>{
+            var runtime=ManagedShell();
+            return PatchHistory.Annotate([..packages.Apps.Where(p=>!CoveredShell(p,runtime)),..store.Apps],PatchHistory.Logs(),scoop);
+        });
         return new Scan(apps,windows,reboot,issues.ToArray(),DateTime.Now);
     }
 

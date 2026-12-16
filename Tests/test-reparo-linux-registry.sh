@@ -56,6 +56,13 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(info['issues'][0]['code'],100)
         self.assertEqual(info['issues'][1]['reason'],'missing')
         self.assertNotIn('private',json.dumps(info))
+        report['records']['2']={'backend':'npm','phase':'warning','outcome':'warning','reason':'npm warn install-scripts 4 packages had install scripts blocked because they are not covered by allowScripts: private-app'}
+        report['records']['3']={'backend':'npm','phase':'warning','outcome':'blocked','reason':'Npm: blocked active consumer for private-app'}
+        file.write_text(json.dumps(report))
+        self.run_report('maintenance','failed',receipts=str(receipts))
+        info=self.load('queue.json')[-1]['operation']['diagnostics']
+        self.assertEqual({i['reason'] for i in info['issues'] if i['manager']=='npm'},{'script-policy','active-consumer'})
+        self.assertNotIn('private',json.dumps(info))
         os.environ['REPARO_DIAGNOSTICS_DISABLE']='1'
         try:
             self.run_report('maintenance','failed',receipts=str(receipts))

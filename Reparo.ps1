@@ -308,13 +308,13 @@ if ($script:ReparoDesktopPreview -and [Environment]::CurrentDirectory.TrimEnd('\
 }
 if ($PSBoundParameters.ContainsKey('N')) {
     if (-not $N -or $PSBoundParameters.Count -ne 1 -or -not $script:ReparoDesktopPreview) {
-        throw 'Run reparo -n on the installed Windows CLI, or reparo2 -n with Reparo Desktop.'
+        throw 'Run reparo -n on the installed Windows CLI, or reparo2 -n with Reparo.'
     }
     & (Join-Path $PSScriptRoot 'Update-ReparoPreview.ps1') -Mode Edge
     return
 }
 if ($PSBoundParameters.ContainsKey('ReportDiagnostics') -and (-not $ReportDiagnostics -or $PSBoundParameters.Count -ne 1 -or -not $script:ReparoDesktopPreview)) {
-    throw 'Use reparo2 -ReportDiagnostics alone in Reparo Desktop.'
+    throw 'Use reparo2 -ReportDiagnostics alone in Reparo.'
 }
 $script:ReparoUserRun = $false
 $script:ReparoDesktopSkipped = @()
@@ -325,7 +325,7 @@ if ($script:ReparoDesktopPreview) {
     if ($Install -or $New -or $Latest -or $Ninja -or $Task -or $Time -or $Headless) {
         throw 'Use the stable reparo command for installation, self-update and scheduled jobs.'
     }
-    if ($Version) { Write-Host 'Reparo Desktop 2.0.0.15  |  CLI engine base follows'; Write-Host '  /\__..--~~  "The Road goes ever on and on"  - Bilbo, J. R. R. Tolkien, The Fellowship of the Ring, I.1' }
+    if ($Version) { Write-Host 'Reparo 2.0.0.17  |  CLI engine base follows'; Write-Host '   .  \ | /  .  "A star shines on the hour of our meeting."  - Frodo, J. R. R. Tolkien, The Fellowship of the Ring, I.3' }
 }
 
 if ($PSBoundParameters.ContainsKey('DesktopOwner')) {
@@ -354,7 +354,7 @@ if ($script:ReparoDesktopPreview -and $env:REPARO_USER_ONLY -ne '1' -and $env:RE
         $action=@()
         if ($App) {
             if ($App.Length -gt 16000 -or $App.Contains('..') -or $App.Split(',').Count -gt 100 -or
-                @($App.Split(',') | Where-Object { $_ -cnotmatch '\A(winget|msstore):[A-Za-z0-9][A-Za-z0-9._+-]{0,159}\z' }).Count) { throw 'Select exact app IDs.' }
+                @($App.Split(',') | Where-Object { $_ -cnotmatch '\A(?:(?:winget|msstore):[A-Za-z0-9][A-Za-z0-9._+-]{0,159}|scoop:beszel-agent)\z' }).Count) { throw 'Select exact app IDs.' }
             $action+=@('-App',$App)
         } elseif ($ops.Count) { $action+=('-'+$ops[0]) }
         if ($Force) { $action+='-Force' }
@@ -408,7 +408,7 @@ if (@('CatchUp','CatchUpStatus','CancelCatchUp','ResumeCatchUp','MaxReboots' | W
     foreach ($key in $PSBoundParameters.Keys) { if ($allowed -notcontains $key) { throw "CatchUp does not accept -$key." } }
     if ($PSBoundParameters.ContainsKey('MaxReboots') -and -not $AllowReboot) { throw '-MaxReboots requires -AllowReboot.' }
     $runner = Join-Path $PSScriptRoot 'CatchUp.ps1'
-    if (-not (Test-Path -LiteralPath $runner -PathType Leaf)) { throw 'Install Reparo Desktop on Windows to use CatchUp.' }
+    if (-not (Test-Path -LiteralPath $runner -PathType Leaf)) { throw 'Install Reparo on Windows to use CatchUp.' }
     & $runner -Mode $controls[0] -AutoRestart:$AllowReboot -Limit $MaxReboots -RunId $ResumeCatchUp -Plan:$Preview -Aggressive:$Force
     return
 }
@@ -425,7 +425,7 @@ if ($PSBoundParameters.ContainsKey('Tray') -or $PSBoundParameters.ContainsKey('G
     $desktop = Join-Path $PSScriptRoot 'Reparo.Desktop.exe'
     if (-not (Test-Path -LiteralPath $desktop -PathType Leaf)) {
         if ($value -eq 'Status') { Write-Output "$label disabled (desktop companion unavailable here)."; return }
-        throw 'Reparo Desktop is not installed beside this script. No maintenance was run.'
+        throw 'Reparo is not installed beside this script. No maintenance was run.'
     }
     function Test-DesktopSetting {
         $entry = [Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run','Reparo Desktop','')
@@ -480,7 +480,7 @@ if ($PSBoundParameters.ContainsKey('App') -or $PSBoundParameters.ContainsKey('Th
     }
     if ($App) {
         $script:ReparoTargets = @($App.Split(',') | ForEach-Object {
-            if ($_ -cnotmatch '^(winget|msstore):[A-Za-z0-9][A-Za-z0-9._+-]{0,159}$') {
+            if ($_ -cnotmatch '\A(?:(?:winget|msstore):[A-Za-z0-9][A-Za-z0-9._+-]{0,159}|scoop:beszel-agent)\z' -or ($_ -like 'scoop:*' -and -not $script:ReparoDesktopPreview)) {
                 throw 'Use a comma-separated list of winget:ID or msstore:ID entries.'
             }
             $_
@@ -1258,6 +1258,23 @@ Logs:
 
     Write-Host $helpText
     if ($script:ReparoIsWindows) {
+        Write-Host ''
+        Write-Host "Marauder's Map (optional Reparo.Map for enrolled Windows owners)"
+        Write-Host '  mmap                            Open the private fleet dashboard in PowerShell'
+        Write-Host '  mmap -Help                      Show examples without contacting devices'
+        Write-Host '  mmap -Status                    Check builds, scan counts and queued reports'
+        Write-Host '  mmap -Reboots                   List confirmed pending restarts'
+        Write-Host '  mmap -Device Endor              Inspect the scan, activity and last full pass'
+        Write-Host '  mmap -Blockers -Device Endor    Explain recent blockers and next checks'
+        Write-Host '  mmap -Failures                  List failed and blocked runs with diagnostic IDs'
+        Write-Host '  mmap -Trace <guid>              Find a diagnostic ID copied from a run'
+        Write-Host '  mmap -Update Endor -WhatIf      Preview an update request'
+        Write-Host '  mmap -CatchUp Endor -WhatIf     Preview Catch Up without Force or automatic restarts'
+        Write-Host '  mmap -HoldPreview Endor -WhatIf or mmap -ResumePreview Endor -WhatIf'
+        Write-Host '  mmap -Deploy Preview -Pilot Endor -WhatIf   Preview an automatic channel check.'
+        Write-Host '  Keep -WhatIf to preview requests. Manual reparo -N is separate. See lumos mmap.'
+        Write-Host ''
+        Write-Host 'Desktop options'
         Write-Host '  -CatchUp [-Force] [-AllowReboot] [-MaxReboots 5]   Repeat Windows and app updates together (desktop)'
         Write-Host '  -CatchUpStatus | -CancelCatchUp           Check the job or stop at the next safe boundary'
         Write-Host '  -Gui                         Open the optional Windows desktop companion'
@@ -1398,6 +1415,7 @@ if ($App) {
     $Include = @(
         if ($script:ReparoTargets -like 'winget:*') { 'Winget' }
         if ($script:ReparoTargets -like 'msstore:*') { 'Winget(msstore)' }
+        if ($script:ReparoTargets -contains 'scoop:beszel-agent') { 'BeszelScoop' }
     )
 }
 elseif ($ThirdParty) {
@@ -2890,6 +2908,21 @@ function Get-ReparoDiagnosticSnapshot {
         }
         $hex = if ($null -ne $code) { '{0:X8}' -f $code } else { '' }
         $reason = switch -Regex ("$hex " + [string]$item.reason) {
+            # Only fixed reason tags leave the machine. Do not send package
+            # identifiers, command output, user names, or installer paths.
+            '^\S* PowerShell (?:owner/channel/technology requires refreshed registration evidence|deferred upgrade blocked: owner/channel/technology)' {if ($manager -eq 'winget') {'runtime-channel'; break}}
+            '^\S* Runtime host protected\b' {if ($manager -in 'winget','msstore') {'runtime-guard'; break}}
+            '^\S* No verified prompt-free user installer\.' {
+                if ($manager -in 'winget','msstore') {
+                    if ($item.reason -like '*. Portable ZIP requires separate validation.*') {'portable-zip'}
+                    elseif ($item.reason -like '*. User inventory did not return*') {'user-inventory'}
+                    elseif ($item.reason -like '*. User manifest did not return*') {'user-manifest'}
+                    else {'user-installer'}
+                    break
+                }
+            }
+            'npm warn install-scripts .*blocked because they are not covered by allowScripts' {if ($manager -eq 'npm') {'script-policy'; break}}
+            'npm: blocked active consumer' {if ($manager -eq 'npm') {'active-consumer'; break}}
             '^(80072EE2|8024401C) |timed? ?out|deadline' {'timeout'; break}
             '^(80070005|8024002E) |denied|privilege|sudo|elevat|permission|blocked by policy|policy blocks|read Windows Update policy' {'permission'; break}
             '^(80072EE7|80072EFD|80072EFE|8024402C|80244022) |connection|DNS|network|syslog delivery' {'network'; break}
@@ -2947,6 +2980,12 @@ if ($ReportDiagnostics) {
         counts=@{evidence_gaps=0};consequences=@{os_reboot='unknown'};evidence_health='unknown'}
     $probe = Get-ReparoDiagnosticSnapshot -View $empty -RunMode other -ForceEnabled $false -DesktopPath $PSScriptRoot
     $probe.mode = 'health-check'
+    # Only the service state is reflected here. Health checks contain no
+    # package rows, raw event messages, service arguments or installation paths.
+    try {
+        $maintenance = Get-Service -Name ReparoMaintenancePreview -ErrorAction Stop
+        $probe.evidence = if ($maintenance.Status -eq 'Running') { 'complete' } else { 'degraded' }
+    } catch { $probe.evidence = 'unavailable' }
     Invoke-ReparoRegistry -EventType run -Operation @{outcome='observed';current_version=$script:ReparoVersion;diagnostics=$probe}
     Write-Output ("Diagnostic check attempted. Verify registry trace " + $probe.trace)
     return
@@ -7036,7 +7075,7 @@ function Select-ReparoDesktopRows {
             'Lock' {
                 $wanted = $match[0].Version
                 if ($row.CurrentVersion -ne $wanted) { "Version locked to $wanted. Found $($row.CurrentVersion). Review the changed version before unlocking." }
-                else { "Version locked to $wanted. Unlock in Reparo Desktop to update." }
+                else { "Version locked to $wanted. Unlock in Reparo to update." }
             }
             default { throw 'Unknown exclusion. Review Reparo settings.' }
         }
@@ -7107,7 +7146,8 @@ function Select-ReparoTargetUpdates {
         $found = @($Rows | Where-Object { $_.Id -ieq $id -and (-not $_.Source -or $_.Source -eq $Source) })
         $reason = if ($found.Count -ne 1) { 'No unique matching update in this source. Check availability again.' }
                   elseif ($id -in $ExcludedIds) { 'Version locked.' }
-                  elseif ($id -in @('Microsoft.PowerShell','SST.OpenCodeDesktop')) { 'Runtime host protected during a selected run.' }
+                  elseif ($id -eq 'SST.OpenCodeDesktop' -or ($id -eq 'Microsoft.PowerShell' -and
+                      ($Source -ne 'winget' -or -not (Get-Variable -Name ReparoDesktopPreview -Scope Script -ValueOnly -ErrorAction SilentlyContinue)))) { 'Runtime host protected during a selected run.' }
                   else { $excluded = Get-ReparoProtectedPackageExclusion -Id $id -Software $found[0].Software; if ($excluded) { $excluded.Reason } }
         if ($reason) {
             $name = if ($found.Count -eq 1) { $found[0].Software } else { $id }
@@ -7143,7 +7183,8 @@ function Invoke-ReparoUserPackageProbe {
 }
 
 function Get-ReparoUserInstaller {
-    param([string]$Id, [string]$Source)
+    param([string]$Id, [string]$Source, [ref]$Check)
+    if ($Check) { $Check.Value = 'User inventory did not return exactly one matching upgrade.' }
     if ($Id -cnotmatch '\A[A-Za-z0-9][A-Za-z0-9._+-]{0,159}\z' -or $Source -notin @('winget','msstore')) { return }
     $selector = "--id $Id --exact --source $Source"
     try {
@@ -7153,11 +7194,19 @@ function Get-ReparoUserInstaller {
         $matchesFound = @(ConvertFrom-ReparoWingetTable -Output ($inventory -split '\r?\n') -Method $method |
             Where-Object { $_.Id -ieq $Id -and $_.Source -eq $Source })
         if ($matchesFound.Count -ne 1) { return }
+        if ($Check) { $Check.Value = 'User manifest did not return a single readable installer type.' }
         $manifest = Invoke-ReparoUserPackageProbe "show $selector"
         if (-not $manifest) { return }
-        $types = [regex]::Matches($manifest,'(?im)^[ \t]+Installer Type:[ \t]*([a-z0-9]+)[ \t]*\r?$')
+        # A nested portable archive needs separate validation. Record its
+        # shape without treating it as a verified plain portable installer.
+        $types = [regex]::Matches($manifest,'(?im)^[ \t]+Installer Type:[ \t]*([^\r\n]*)\r?$')
+        if ($types.Count -eq 1 -and $types[0].Groups[1].Value.Trim() -ieq 'portable (zip)') {
+            if ($Check) { $Check.Value = 'Portable ZIP requires separate validation. Review the publisher package before retrying.' }
+            return
+        }
         if ($types.Count -ne 1) { return }
-        $type = $types[0].Groups[1].Value.ToLowerInvariant()
+        $type = $types[0].Groups[1].Value.Trim().ToLowerInvariant()
+        if ($Check) { $Check.Value = 'Installer type is outside the verified unattended list. Review the publisher package.' }
         if ($Source -eq 'msstore' -and $type -eq 'msstore') { return 'msstore' }
         if ($Source -eq 'winget' -and $type -in @('msix','portable')) { return $type }
     } catch { return }
@@ -7172,9 +7221,10 @@ function Select-ReparoUserUpdates {
             continue
         }
         if ($row.Id -in $ExcludedIds -or (Get-ReparoProtectedPackageExclusion -Id $row.Id -Software $row.Software)) { $row; continue }
-        $type = Get-ReparoUserInstaller -Id $row.Id -Source $Source
+        $guard = $null
+        $type = Get-ReparoUserInstaller -Id $row.Id -Source $Source -Check ([ref]$guard)
         if (-not $type) {
-            $reason = 'No verified prompt-free user installer. Review the app before retrying with administrator privileges.'
+            $reason = "No verified prompt-free user installer. $guard".Trim()
             Add-ReparoSummaryRecord -Bucket Skipped -Software $row.Software -CurrentVersion $row.CurrentVersion -Version $row.Version -Method $row.Method -PackageId $row.Id -Reason $reason
             continue
         }
@@ -9689,9 +9739,10 @@ function Start-ReparoWingetWorker {
     if ([string]::IsNullOrWhiteSpace($Source)) { $Source = 'winget' }
     $userInstaller = $null
     if (Get-Variable -Name ReparoDesktopPreview -Scope Script -ValueOnly -ErrorAction SilentlyContinue) {
-        $userInstaller = Get-ReparoUserInstaller -Id $Id -Source $Source
+        $guard = $null
+        $userInstaller = Get-ReparoUserInstaller -Id $Id -Source $Source -Check ([ref]$guard)
         if (-not $userInstaller) {
-            $blocked = [InvalidOperationException]::new('No verified prompt-free user installer. Review the package with its publisher.')
+            $blocked = [InvalidOperationException]::new("No verified prompt-free user installer. $guard".Trim())
             $blocked.Data['ReparoWorkerOutcome'] = 'prompt-free'
             throw $blocked
         }
@@ -10937,6 +10988,10 @@ if ($FinalizeChocolateyRemoval) {
     Invoke-ReparoFinalizeChocolateyRemoval
 }
 
+$script:ReparoManagedShellHandled = $false
+if ($script:ReparoDesktopPreview) {
+    . (Join-Path $PSScriptRoot 'ManagedApps.ps1')
+}
 $runWingetSections = (Test-ReparoSectionSelected 'Winget') -or (Test-ReparoSectionSelected 'Winget(msstore)') -or $Winget -or $WingetDiscover
 if ($runWingetSections -and (Test-ReparoWingetUnsupportedWindows)) {
     $legacyWingetDetail = 'WinGet/App Installer is unsupported on Windows 8.1, Windows Server 2012 R2, and older Windows builds.'
@@ -10996,6 +11051,9 @@ if ($runWingetSections) {
                 Write-ReparoActivity 'Discovery' 'Checking Microsoft Store updates'
                 $filteredRows = @(Select-ReparoDesktopRows -Source msstore -Rules $desktopRules -Explicit:([bool]$script:ReparoTargets) -Rows @(Get-ReparoPendingUpdates -Section 'Winget(msstore)'))
                 $wingetStorePendingUpdates = @(Select-ReparoTargetUpdates -Source msstore -Rows $filteredRows -Targets $script:ReparoTargets -ExcludedIds $lockedWingetIds)
+            }
+            if ($script:ReparoDesktopPreview -and $wingetPendingUpdates.Count) {
+                $wingetPendingUpdates = @(Select-ReparoManagedUpdates -Rows $wingetPendingUpdates -Locks $lockedWingetIds)
             }
             if ($script:ReparoDesktopPreview -and ($script:ReparoTargets -or $Force) -and $wingetPendingUpdates.Count) {
                 $adapters=Join-Path $PSScriptRoot 'Publisher.ps1'
@@ -11057,6 +11115,8 @@ if ($lockedPowerShell7Ids.Count -gt 0) {
     Add-ReparoSummaryNote 'PowerShell 7 winget version lock active; skipping dedicated PowerShell7 section.'
 }
 
+# A matching desktop row already used the dedicated, hash-verified runtime installer.
+if (-not $script:ReparoManagedShellHandled) {
 $powerShell7WorkerFunctions = Get-ReparoPowerShell7WorkerFunctions
 Invoke-ReparoCommandStep -Section 'PowerShell7' -Command @"
 `$ErrorActionPreference = 'Stop'
@@ -11182,6 +11242,7 @@ if (-not `$installedMsiRegistration) {
 `$installedVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo(`$stablePwsh).ProductVersion
 Write-Host "PowerShell 7 machine-wide MSI ready: `$stablePwsh (`$installedVersion)"
 "@ -TimeoutSeconds $WingetTimeoutSeconds
+}
 $desktopCloseSetup = ''
 $chocoCloseApp = ''
 $scoopCloseApp = ''
@@ -11196,6 +11257,10 @@ if ($Force -and -not $Preview -and $script:ReparoIsWindows) {
     $chocoCloseApp = 'Close-ReparoDesktopPackage -PackageId $packageId -Software $packageId'
 }
 $lockedScoopIds = @(Get-ReparoLockedPackageIds -Method 'scoop')
+if ($script:ReparoDesktopPreview -and ((Test-ReparoSectionSelected 'Scoop') -or $script:ReparoTargets -contains 'scoop:beszel-agent')) {
+    # Never allow a service-managed agent to fall through to update * or app-closing logic.
+    if (Invoke-ReparoScoopAgent -Locks $lockedScoopIds) { $lockedScoopIds += 'beszel-agent' }
+}
 if ($lockedScoopIds.Count -gt 0 -or $scoopCloseApp) {
     $scoopLockLiteral = '@({0})' -f ((@($lockedScoopIds | ForEach-Object { ConvertTo-ReparoPowerShellLiteral -Value $_ }) -join ', '))
     $scoopCommand = @"

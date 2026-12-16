@@ -67,7 +67,7 @@ public partial class DesktopUpdate : Window
         {
             bool ready=await SelfUpdate.Apply(offer,()=>MessageBox.Show(this,
                 "The maintenance service is unavailable. Request one administrator approval for this Reparo update?",
-                "Reparo · Desktop update",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)==MessageBoxResult.Yes);
+                "Reparo · Update",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)==MessageBoxResult.Yes);
             installing=false;
             DiagnosticLog.Current.Record(ActivityKind.DesktopInstall,ready?ActivityState.HandedOff:ActivityState.Cancelled,clock,trace:trace);
             if (ready) {DialogResult=true;return;}

@@ -16,13 +16,13 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Win32.SafeHandles;
 
-[assembly: System.Reflection.AssemblyFileVersion("2.0.0.15")]
+[assembly: System.Reflection.AssemblyFileVersion("2.0.0.17")]
 
 internal static class MaintenancePlan
 {
     // Each alternative is a complete invocation. No paths, task names, owner,
     // installer arguments, command fragments, extra flags or implicit defaults.
-    private const string App = @"(?:winget|msstore):[A-Za-z0-9][A-Za-z0-9._+-]{0,159}";
+    private const string App = @"(?:(?:winget|msstore):[A-Za-z0-9][A-Za-z0-9._+-]{0,159}|scoop:beszel-agent)";
     private static readonly Regex Allowed = new Regex(
         @"\A(?:-Version|-Update|-WindowsUpdate(?: -Force)?|-Force(?: -AllowReboot)?|-ThirdParty(?: -Force)?"+
         @"|-DesktopUpdate [0-9A-F]{64} [a-f0-9]{32}"+
