@@ -276,6 +276,19 @@ internal static class Checks
         Expect(options.Selection().ShareDiagnostics && welcome.WelcomeDiagnostics.IsChecked==true,"diagnostic disclosure and default");
         options.ShareDiagnostics.IsChecked=false;
         var folder=Path.GetDirectoryName(args[0])!;
+        var cli=Directory.CreateTempSubdirectory("reparo-cli-");
+        try {
+            var active=Path.Combine(folder,"managed");
+            string prepended=cli.FullName+@"\;"+active;
+            Expect(Engine.ShellSelected(active+";other",active,cli.FullName),"managed shell first");
+            Expect(Engine.ShellSelected(prepended,active,cli.FullName),"Reparo CLI prefix keeps PowerShell current");
+            Expect(!Engine.ShellSelected("other;"+prepended,active,cli.FullName),"unknown command folder leaves update visible");
+            File.WriteAllText(Path.Combine(cli.FullName,"pwsh.cmd"),"");
+            Expect(!Engine.ShellSelected(prepended,active,cli.FullName),"shadowed shell stays visible");
+        } finally {
+            File.Delete(Path.Combine(cli.FullName,"pwsh.cmd"));
+            cli.Delete();
+        }
         var local=new DiagnosticLog(folder);
         string log=Path.Combine(folder,"diagnostics.jsonl");
         File.WriteAllText(log,new string('x',DiagnosticLog.MaxBytes));
@@ -288,6 +301,26 @@ internal static class Checks
         Expect(File.ReadAllText(log)==row,"log write failure is isolated");
         options.StartupToggle.IsChecked=true;
         Expect(options.SignIn && !options.ShowTray,"startup without tray");
+        Expect(!options.Minimize.IsEnabled && (string)options.Minimize.Content=="Minimize and close to system tray",
+            "tray behavior has a single explicit switch that requires a tray");
+        // This probe never takes focus, draws content, or registers a tray icon.
+        var probe=new Window { ShowInTaskbar=false, ShowActivated=false, Opacity=0, Width=50, Height=50 };
+        bool hideOnMinimize=true;
+        Host.TrackMinimize(probe,()=>hideOnMinimize);
+        probe.Show();
+        probe.WindowState=WindowState.Minimized;
+        Expect(!probe.IsVisible && probe.WindowState==WindowState.Normal,"minimize hides a normal window to tray");
+        probe.Show();
+        probe.WindowState=WindowState.Maximized;
+        probe.WindowState=WindowState.Minimized;
+        Expect(!probe.IsVisible && probe.WindowState==WindowState.Maximized,"minimize keeps maximized state for tray reopen");
+        hideOnMinimize=false;
+        // WPF won't show a maximized window with ShowActivated=false.
+        probe.WindowState=WindowState.Normal;
+        probe.Show();
+        probe.WindowState=WindowState.Minimized;
+        Expect(probe.IsVisible && probe.WindowState==WindowState.Minimized,"no tray or disabled preference keeps normal minimize");
+        probe.Close();
         options.Tray.IsChecked=true;
         Click(options.Tray);
         options.Updates.IsChecked=true;

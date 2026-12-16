@@ -177,6 +177,20 @@ internal static class Engine
             active>=new Version(v.Major,v.Minor,v.Build);
     }
 
+    internal static bool ShellSelected(string? machinePath,string directory,string cli)
+    {
+        var parts=machinePath?.Split(';');
+        if (parts==null || parts.Length==0) return false;
+        if (parts[0].TrimEnd('\\').Equals(directory,StringComparison.OrdinalIgnoreCase)) return true;
+        // Match the engine's only exception for an MSI-prepended Reparo CLI.
+        if (parts.Length<2 || !parts[0].TrimEnd('\\').Equals(cli,StringComparison.OrdinalIgnoreCase) ||
+            !parts[1].TrimEnd('\\').Equals(directory,StringComparison.OrdinalIgnoreCase)) return false;
+        var bin=new DirectoryInfo(cli);
+        return bin.Exists && !bin.Attributes.HasFlag(FileAttributes.ReparsePoint) &&
+            !bin.EnumerateFileSystemInfos().Any(f=>Path.GetFileNameWithoutExtension(f.Name)
+                .Equals("pwsh",StringComparison.OrdinalIgnoreCase));
+    }
+
     private static Version? ManagedShell()
     {
         try {
@@ -191,8 +205,8 @@ internal static class Engine
                 !Version.TryParse(item.GetProperty("Version").GetString(),out var v) || v.Major!=7 || v.Build<0 || v.Revision!=-1) return null;
             string dir=Path.Combine(root,$"{v}-{arch}");
             string exe=Path.Combine(dir,"pwsh.exe");
-            string? first=Environment.GetEnvironmentVariable("Path",EnvironmentVariableTarget.Machine)?.Split(';')[0];
-            if (!string.Equals(first,dir,StringComparison.OrdinalIgnoreCase) ||
+            string cli=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),@"Reparo Desktop Preview\bin");
+            if (!ShellSelected(Environment.GetEnvironmentVariable("Path",EnvironmentVariableTarget.Machine),dir,cli) ||
                 !data.SequenceEqual(File.ReadAllBytes(Path.Combine(dir,"reparo-package.json"))) ||
                 new[]{root,record,dir,exe}.Any(f=>File.GetAttributes(f).HasFlag(FileAttributes.ReparsePoint))) return null;
             string product=FileVersionInfo.GetVersionInfo(exe).ProductVersion??"";

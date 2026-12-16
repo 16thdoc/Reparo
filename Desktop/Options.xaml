@@ -67,7 +67,7 @@
        <UniformGrid Columns="2">
         <CheckBox x:Name="Tray" Content="Enable system tray"/>
         <CheckBox x:Name="StartupToggle" Content="Start with Windows"/>
-        <CheckBox x:Name="Minimize" Content="Close to system tray"/>
+        <CheckBox x:Name="Minimize" Content="Minimize and close to system tray"/>
         <CheckBox x:Name="Scan" Content="Check automatically"/>
        </UniformGrid>
        <DockPanel Margin="0,8,0,10">

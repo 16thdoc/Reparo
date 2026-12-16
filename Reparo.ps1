@@ -7160,10 +7160,15 @@ function Select-ReparoTargetUpdates {
 # interrupt a live installer or assume an unrecognized response means safe.
 function Invoke-ReparoUserPackageProbe {
     param([string]$Arguments)
+    Invoke-ReparoPackageProbe -Arguments ($Arguments + ' --scope user')
+}
+
+function Invoke-ReparoPackageProbe {
+    param([string]$Arguments)
     $exe = Get-Command winget.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1
     $start = New-Object Diagnostics.ProcessStartInfo
     $start.FileName = $exe.Source
-    $start.Arguments = $Arguments + ' --scope user --disable-interactivity --authentication-mode silent'
+    $start.Arguments = $Arguments + ' --disable-interactivity --authentication-mode silent'
     $start.UseShellExecute = $false
     $start.CreateNoWindow = $true
     $start.RedirectStandardOutput = $true
@@ -7238,6 +7243,29 @@ function Get-ReparoUserInstallerFlags {
     return " --scope user --installer-type $Type --skip-dependencies --authentication-mode silent"
 }
 
+# A WinGet package can change installer technology. Never guess a switch from
+# a display name, override vendor defaults, or remove desktop files afterward.
+function Get-ReparoShortcutOption {
+    param([string]$Id)
+    if ($Id -notin @('Mozilla.Firefox','Mozilla.Firefox.ESR','Microsoft.VisualStudioCode',
+                     'Microsoft.VisualStudioCode.Insiders','Zoom.Zoom')) { return }
+    try {
+        $details=Invoke-ReparoPackageProbe "show --id $Id --exact --source winget"
+        if (!$details) { return }
+        $types=[regex]::Matches($details,'(?im)^[ \t]+Installer Type:[ \t]*([^\r\n]*)\r?$')
+        if ($types.Count -ne 1) { return }
+        $type=$types[0].Groups[1].Value.Trim()
+        if ($Id -in @('Mozilla.Firefox','Mozilla.Firefox.ESR')) {
+            if ($type -eq 'nullsoft') { return '/DesktopShortcut=false' }
+            if ($type -eq 'msi') { return 'DESKTOP_SHORTCUT=false' }
+        }
+        if ($Id -in @('Microsoft.VisualStudioCode','Microsoft.VisualStudioCode.Insiders') -and $type -eq 'inno') {
+            return '/MERGETASKS=!desktopicon'
+        }
+        if ($Id -eq 'Zoom.Zoom' -and $type -eq 'msi') { return 'zNoDesktopShortCut=True' }
+    } catch { return }
+}
+
 function New-ReparoWingetUpgradeQueueCommand {
     param(
         [Parameter(Mandatory)][ValidateSet('Winget', 'Winget(msstore)')][string]$Section,
@@ -7286,6 +7314,14 @@ function New-ReparoWingetUpgradeQueueCommand {
                 throw 'Refusing a standard-account upgrade without a verified prompt-free installer.'
             }
             $forceArgument += ' --authentication-mode silent'
+            if ($source -eq 'winget' -and !(Get-Variable -Name Preview -ValueOnly -ErrorAction SilentlyContinue)) {
+                $option=Get-ReparoShortcutOption -Id $update.Id
+                if ($option) {
+                    $forceArgument += ' --custom ' + (ConvertTo-ReparoPowerShellLiteral -Value $option)
+                    $note='REPARO-SHORTCUT requested '+$update.Id
+                    [void]$commands.Add(('Write-Output '+(ConvertTo-ReparoPowerShellLiteral -Value $note)))
+                }
+            }
         }
         if (Get-Variable -Name ReparoDesktopPreview -Scope Script -ValueOnly -ErrorAction SilentlyContinue) {
             $label=([string]$update.Software -replace '[^a-zA-Z0-9 ._()+-]',' ').Trim()

@@ -57,7 +57,9 @@ standard desktop session. Session zero cannot open the desktop.
 
 On first use choose Manual, Monitor or Automatic. Monitor turns on the tray.
 Start with Windows is a separate toggle. Automatic opens the schedule for
-review. Closing the dashboard hides it when Close to system tray is on.
+review. With the tray enabled, **Minimize and close to system tray** hides the
+dashboard on either action. Click the seal to restore it. With the tray disabled,
+minimize uses the taskbar and closing an idle dashboard exits Reparo.
 An active update continues if the window closes or the tray is disabled.
 
 Left-click the seal to open the ledger. Right-click to check, update, force,
@@ -92,6 +94,24 @@ same rule. Hover for details. Cancelling Catch Up lets an active installer finis
 If the maintenance service is unavailable, administrator approval remains optional.
 A forced close requests a graceful exit first and waits five seconds before
 terminating a verified matching desktop process. No timer option is enabled.
+
+### WinGet desktop shortcuts
+
+During a 2.0 update, Reparo checks the exact WinGet ID and installer type before
+asking the installer to skip creating a desktop shortcut. This applies to normal
+and Force runs. The local command log records the request as `REPARO-SHORTCUT requested`.
+Reparo never scans or deletes existing shortcuts. Other packages, Store apps,
+unrecognized manifests and restricted user installers keep their normal options.
+
+| Package | Installer option |
+| --- | --- |
+| Firefox and Firefox ESR | [Full installer](https://firefox-source-docs.mozilla.org/browser/installer/windows/installer/FullConfig.html) `/DesktopShortcut=false` or [MSI](https://support.mozilla.org/en-US/kb/deploy-firefox-msi-installers) `DESKTOP_SHORTCUT=false` |
+| VS Code and VS Code Insiders | [Inno Setup](https://jrsoftware.org/inno-setup/documentation/topic_setupcmdline.htm) `/MERGETASKS=!desktopicon` for the [desktopicon task](https://github.com/microsoft/vscode/blob/main/build/win32/code.iss) |
+| Zoom Workplace | [MSI](https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0064484) `zNoDesktopShortCut=True` |
+
+Only [WinGet's additional installer arguments](https://learn.microsoft.com/en-us/windows/package-manager/winget/upgrade)
+are used. The publisher controls the outcome. The tray, Windows machine PATH
+and WinGet rules apply to Windows only. Native Linux package handling is unchanged.
 
 ### Maintenance service
 

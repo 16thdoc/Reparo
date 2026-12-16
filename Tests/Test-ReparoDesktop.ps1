@@ -6,7 +6,7 @@ $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($scriptPath,[ref]$tokens,[ref]$errors)
 if ($errors) { throw ($errors | Out-String) }
 foreach ($name in 'Get-ReparoRunReport','Select-ReparoTargetUpdates','Test-ReparoSectionSelected',
-                  'New-ReparoWingetUpgradeQueueCommand','ConvertTo-ReparoPowerShellLiteral','ConvertFrom-ReparoWingetTable',
+                  'New-ReparoWingetUpgradeQueueCommand','Get-ReparoShortcutOption','ConvertTo-ReparoPowerShellLiteral','ConvertFrom-ReparoWingetTable',
                   'Get-ReparoWingetNonElevatedSessionReason','Get-ReparoUserInstaller','Get-ReparoUserInstallerFlags',
                   'Select-ReparoUserUpdates','Get-ReparoWingetWorkerFailureReason','Invoke-ReparoCommandStep') {
     $def = $ast.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$true)
@@ -65,6 +65,48 @@ Assert-PreviewCheck ($report -match 'Example \[winget\].*publisher' -and $report
 Assert-PreviewCheck ($report -match 'Agent.*still running' -and $report -match 'Pending reboot.*Yes' -and $report -match 'Save work and close') 'actionable skipped and restart information'
 Assert-PreviewCheck (Get-ReparoWingetNonElevatedSessionReason -Output 'This operation is not permitted from an administrator context on packages installed within the user scope.') 'user-scope rejection recognized'
 # No live installer, task, UAC or package manager in these tests.
+& {
+    $saved=$script:ReparoDesktopPreview
+    $script:ReparoDesktopPreview=$true
+    $preview=$false
+    $counter=@{count=0}
+    function Invoke-ReparoPackageProbe($Arguments) {
+        $counter.count++
+        if ($Arguments -ne "show --id $($row.Id) --exact --source winget") { throw 'Unexpected probe' }
+        return $mock
+    }
+    try {
+        foreach($item in @(
+            @('Mozilla.Firefox','nullsoft','/DesktopShortcut=false'),
+            @('Mozilla.Firefox.ESR','msi','DESKTOP_SHORTCUT=false'),
+            @('Microsoft.VisualStudioCode','inno','/MERGETASKS=!desktopicon'),
+            @('Microsoft.VisualStudioCode.Insiders','inno','/MERGETASKS=!desktopicon'),
+            @('Zoom.Zoom','msi','zNoDesktopShortCut=True'))) {
+            $row=[pscustomobject]@{Id=$item[0];Software='Test'}
+            $mock='  Installer Type: '+$item[1]
+            foreach($Force in $false,$true) {
+                $cmd=New-ReparoWingetUpgradeQueueCommand Winget -PendingUpdates @($row)
+                Assert-PreviewCheck ($cmd.Contains("--custom '$($item[2])'") -and $cmd.Contains('--silent') -and
+                    $cmd.Contains('--force') -eq $Force -and $cmd -notmatch '--override|Remove-Item') "preserve defaults and suppress $($row.Id) shortcut, force=$Force"
+            }
+        }
+        foreach($mock in @('  Installer Type: inno',"  Installer Type: msi`n  Installer Type: exe",'')) {
+            $cmd=New-ReparoWingetUpgradeQueueCommand Winget -PendingUpdates @($row)
+            Assert-PreviewCheck ($cmd -notmatch '--custom') 'unknown or ambiguous installer uses original flags'
+        }
+        $was=$counter.count
+        $mock='  Installer Type: msi'
+        $null=New-ReparoWingetUpgradeQueueCommand 'Winget(msstore)' -PendingUpdates @($row)
+        $null=New-ReparoWingetUpgradeQueueCommand Winget -ExcludedIds $row.Id -PendingUpdates @($row)
+        $null=New-ReparoWingetUpgradeQueueCommand Winget -PendingUpdates @([pscustomobject]@{Id='Zoom.Zoom.Other';Software='Zoom'})
+        $preview=$true
+        $null=New-ReparoWingetUpgradeQueueCommand Winget -PendingUpdates @($row)
+        $preview=$false
+        $row|Add-Member -MemberType NoteProperty -Name UserInstaller -Value 'msix'
+        $cmd=New-ReparoWingetUpgradeQueueCommand Winget -PendingUpdates @($row)
+        Assert-PreviewCheck ($counter.count -eq $was -and $cmd -notmatch '--custom' -and $cmd.Contains('--scope user')) 'no cross-package, Store, locked, preview or user installer overrides'
+    } finally { $script:ReparoDesktopPreview=$saved }
+}
 function Invoke-ReparoUserPackageProbe {
     param($Arguments)
     if ($Arguments -like 'list *') { return $script:inventory }

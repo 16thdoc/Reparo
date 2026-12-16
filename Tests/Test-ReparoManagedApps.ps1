@@ -3,6 +3,26 @@ $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 . "$root\Desktop\ManagedApps.ps1"
 function Assert-Result($Value,$Name) { if (!$Value) { throw "FAILED $Name" }; Write-Host "PASS $Name" }
+& {
+    $bin=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Reparo Desktop Preview\bin'
+    $dir='C:\managed\7.7.1'
+    $exe="$dir\pwsh.exe"
+    function Get-ReparoPowerShell7MachinePath { return $pathValue }
+    function Get-Item { [pscustomobject]@{PSIsContainer=$true; Attributes=[IO.FileAttributes]::Directory} }
+    function Get-ChildItem { $commands }
+    $commands=@([IO.FileInfo]::new('reparo.cmd'))
+    $pathValue="$dir;C:\older"
+    Assert-Result (Test-ReparoManagedShellActive $exe) 'managed shell first'
+    $pathValue="$bin\;$dir;C:\older"
+    Assert-Result (Test-ReparoManagedShellActive $exe) 'Reparo CLI prepended by MSI preserves active shell'
+    $commands=@([IO.FileInfo]::new('pwsh.cmd'))
+    Assert-Result (!(Test-ReparoManagedShellActive $exe)) 'a shadowed shell is never accepted'
+    $commands=@()
+    $pathValue="C:\other;$dir;$bin"
+    Assert-Result (!(Test-ReparoManagedShellActive $exe)) 'unrelated PATH prefix is never trusted'
+    $pathValue="$bin;C:\other;$dir"
+    Assert-Result (!(Test-ReparoManagedShellActive $exe)) 'intervening PATH entry is never trusted'
+}
 $script:records=@()
 function Add-ReparoSummaryRecord { param($Bucket,$Software,$CurrentVersion,$Version,$Method,$PackageId,$Reason) $script:records+=@("$Bucket $PackageId $Reason") }
 function Test-ReparoCurrentProcessElevated { return $true }
