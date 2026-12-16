@@ -17,7 +17,13 @@ try {
 function Install-ReparoCommandShim {
     param($TargetRoot,[switch]$WhatIfOnly)
     if(-not [IO.Path]::GetFullPath($TargetRoot).StartsWith([IO.Path]::GetTempPath(),[StringComparison]::OrdinalIgnoreCase)){throw 'Fixture install escaped temporary root.'}
-    if(-not $WhatIfOnly){[void][IO.Directory]::CreateDirectory((Join-Path $TargetRoot bin));[IO.File]::WriteAllText((Join-Path $TargetRoot 'bin/reparo.cmd'),'@echo off')}
+    if(-not $WhatIfOnly){
+        [void][IO.Directory]::CreateDirectory((Join-Path $TargetRoot bin))
+        # The transaction fixture now verifies its installed command. Retain the
+        # temporary command boundary without writing either persistent PATH.
+        $lines=@('@echo off','"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0..\Reparo.ps1" %*','exit /b %ERRORLEVEL%')
+        [IO.File]::WriteAllLines((Join-Path $TargetRoot 'bin/reparo.cmd'),$lines,[Text.Encoding]::ASCII)
+    }
 }
 '@
         'Install-ReparoSelfUpdateTask'='function Install-ReparoSelfUpdateTask { param($TargetRoot,[switch]$WhatIfOnly) throw ''Fixture attempted scheduler mutation.'' }'
@@ -50,10 +56,9 @@ function Invoke-WebRequest {
     if(-not $test.Contains($assignment)){throw 'Offline fixture source binding changed; review adaptation.'}
     $test=$test.Replace($assignment,('$sourcePath = '''+$fixtureSource.Replace("'","''")+''''))
     $test=$test.Replace('$repoRoot = Split-Path -Parent $PSScriptRoot',('$repoRoot = '''+$repo.Replace("'","''")+''''))
-    foreach($scope in 'User','Machine'){
-        $line='    [Environment]::SetEnvironmentVariable(''Path'', $original'+$scope+'Path, '''+$scope+''')'
-        if(-not $test.Contains($line)){throw 'Original fixture PATH restoration changed; review adaptation.'}
-        $test=$test.Replace($line,'    # PATH integration is mocked; no persistent PATH was written or restored.')
+    if($test -match '(?i)SetEnvironmentVariable\s*\(' -or !$test.Contains('$env:REPARO_NO_PATH=''1''') -or
+        !$test.Contains('$originalUserPath -cne') -or !$test.Contains('$originalMachinePath -cne')) {
+        throw 'Offline test must preserve both persistent PATHs without writing either one.'
     }
     & ([scriptblock]::Create($test))
 
