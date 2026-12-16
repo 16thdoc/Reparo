@@ -132,6 +132,11 @@ attempt. If setup fails, only a verified original or approved installation
 can reopen automatically. Use the retained installer for local repair if
 verification fails.
 
+The public file name, title and FileVersion use the four-part release number.
+The setup ProductVersion must match the legacy channel version verbatim.
+Build verification checks it before generating a manual offer. Build 15 had
+an incompatible ProductVersion and must be installed directly or superseded.
+
 Build 16 shows the Doors of Durin with “Speak, friend, and enter.” from
 J. R. R. Tolkien, *The Fellowship of the Ring*, Book II, chapter 4.
 

@@ -119,6 +119,14 @@ if ($Validation) { $options+='/define:VALIDATION' }
 & $csc @options
 if($LASTEXITCODE){ throw 'Setup compilation failed.' }
 $wireVersion='2.0.0-preview.16'
+# A digest alone cannot make a public setup consumable by older -n clients.
+# Confirm-PreviewDownload checks ProductVersion before running --verify.
+$identity=(Get-Item -LiteralPath $exe).VersionInfo
+$head=git -C $source rev-parse HEAD
+if ($identity.ProductVersion -cne $wireVersion -or $identity.FileVersion -cne '2.0.0.16' -or
+    (!$Validation -and (Get-Item "$Published\Reparo.Desktop.exe").VersionInfo.ProductVersion -cne ($wireVersion+'+'+$head))) {
+    throw 'Installer or application identity would be rejected by the manual desktop updater.'
+}
 if (-not $Validation) {
     Copy-Item -LiteralPath $exe -Destination (Join-Path $work "Reparo-$wireVersion-Setup-x64.exe")
 }
