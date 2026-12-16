@@ -6,12 +6,13 @@
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <Version>2.0.0-preview.16</Version>
-    <FileVersion>2.0.0.16</FileVersion>
+    <Version>2.0.0-preview.17</Version>
+    <FileVersion>2.0.0.17</FileVersion>
     <AssemblyName>Reparo.Desktop</AssemblyName>
     <RootNamespace>Reparo.Desktop</RootNamespace>
     <ApplicationIcon>Artwork/Reparo.ico</ApplicationIcon>
-    <AssemblyTitle>Reparo Desktop</AssemblyTitle>
+    <AssemblyTitle>Reparo</AssemblyTitle>
+    <Product>Reparo</Product>
   </PropertyGroup>
   <ItemGroup>
     <Resource Include="Artwork/Reparo.png" />

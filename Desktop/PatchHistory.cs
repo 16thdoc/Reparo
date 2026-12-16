@@ -159,14 +159,20 @@ internal static class PatchHistory
         }).OrderBy(p=>p.Name,StringComparer.CurrentCultureIgnoreCase).ToArray();
     }
 
+    private static string ScoopMetadata(string dir,string name)
+    {
+        string current=Path.Combine(dir,"scoop-"+name);
+        return File.Exists(current) ? current : Path.Combine(dir,name);
+    }
+
     private static Package? ScoopAgent(string root)
     {
         try {
             if(!Path.IsPathFullyQualified(root)) return null;
             string dir=Path.Combine(root,"apps","beszel-agent","current");
-            using var owner=JsonDocument.Parse(File.ReadAllBytes(Path.Combine(dir,"install.json")));
+            using var owner=JsonDocument.Parse(File.ReadAllBytes(ScoopMetadata(dir,"install.json")));
             if(owner.RootElement.GetProperty("bucket").GetString()!="beszel") return null;
-            using var installed=JsonDocument.Parse(File.ReadAllBytes(Path.Combine(dir,"manifest.json")));
+            using var installed=JsonDocument.Parse(File.ReadAllBytes(ScoopMetadata(dir,"manifest.json")));
             using var offer=JsonDocument.Parse(File.ReadAllBytes(Path.Combine(root,"buckets","beszel","beszel-agent.json")));
             if(Version.TryParse(installed.RootElement.GetProperty("version").GetString(),out var old) &&
                Version.TryParse(offer.RootElement.GetProperty("version").GetString(),out var next) && next>old)
@@ -190,8 +196,8 @@ internal static class PatchHistory
             if(!Safe(row.Name) || !Path.IsPathFullyQualified(root) || !PatchRow.Known(row.Installed) || !PatchRow.Known(row.Available) ||
                row.Installed==row.Available) return false;
             string dir=Path.Combine(root,"apps",row.Name,"current");
-            string bucket=Field(Path.Combine(dir,"install.json"),"bucket");
-            if(!Safe(bucket) || Field(Path.Combine(dir,"manifest.json"),"version")!=row.Installed) return false;
+            string bucket=Field(ScoopMetadata(dir,"install.json"),"bucket");
+            if(!Safe(bucket) || Field(ScoopMetadata(dir,"manifest.json"),"version")!=row.Installed) return false;
             string folder=Path.Combine(root,"buckets",bucket);
             string leaf=row.Name+".json";
             return Field(Path.Combine(folder,"bucket",leaf),"version")==row.Available ||

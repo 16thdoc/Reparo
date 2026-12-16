@@ -45,6 +45,15 @@ internal static class Engine
         return args.ToArray();
     }
 
+    internal static string? RestartQuestion(Request run)
+    {
+        _ = Arguments(run);
+        if (!run.Reboot) return null;
+        return run.Target==Scope.CatchUp
+            ? $"Catch Up can restart Windows up to {run.Limit} times. Save your work before continuing.\n\nAllow automatic restarts for this run?"
+            : "Force all can close apps and restart Windows. Save your work before continuing.\n\nAllow an automatic restart for this run?";
+    }
+
     internal static string Describe(Request run)
     {
         _ = Arguments(run);
@@ -59,7 +68,7 @@ internal static class Engine
         if (run.Force && run.Target is Scope.All or Scope.Windows or Scope.CatchUp)
             scope+="\n\nOn WSUS clients, Force goes directly to public Windows Update for this pass. Windows policy still applies.";
         if (run.Target==Scope.Windows)
-            return scope+"\n\nNo app updates or automatic restarts.\n\nContinue?";
+            return scope+"\n\nNo app updates or automatic restarts.";
         if (run.Apps?.Any(a=>a.Equals("winget:henrygd.beszel-agent",StringComparison.OrdinalIgnoreCase) ||
             a=="scoop:beszel-agent")==true)
             scope+="\n\nBeszel monitoring will pause briefly while the agent service restarts.";
@@ -71,9 +80,7 @@ internal static class Engine
         else if (parsec)
             scope+="\n\nReparo will check Parsec's running version and drivers. Close Parsec and choose Force to update it.";
         return scope+(run.Force && (!parsec || run.Apps!.Length>1) ? "\n\nForce can close matching apps after five seconds. Unsaved changes may be lost." : "")+
-            "\n\nReparo will use its maintenance service. Apps that need a standard session run separately."+
-            (run.Reboot ? " You are allowing automatic restarts for this run." : "")+
-            "\n\nContinue?";
+            (run.Reboot ? "\n\nReparo will ask before allowing automatic restarts." : "");
     }
 
     // Textual WinGet output can be localized, truncated or incomplete. Never turn
@@ -191,6 +198,39 @@ internal static class Engine
             string product=FileVersionInfo.GetVersionInfo(exe).ProductVersion??"";
             return Regex.IsMatch(product,@"\A"+Regex.Escape(v.ToString())+@"(?:\.0)?(?:\s|\+|\z)") ? v : null;
         } catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException) { return null; }
+    }
+
+    internal static bool HealthDue(bool share,string? previous,string? noDiagnostics,string? noRegistry,string? noReports)
+        => share && previous!=DesktopOffer.Version && noDiagnostics!="1" && noRegistry!="1" && noReports!="1";
+
+    // One bounded check when this user starts an installed build. A health
+    // observation never schedules maintenance or submits installer output.
+    internal static async Task ReportBuild(bool share)
+    {
+        try {
+            string location=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"Reparo Desktop Preview");
+            if(!string.Equals(Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory),location,StringComparison.OrdinalIgnoreCase)) return;
+            using var user=System.Security.Principal.WindowsIdentity.GetCurrent();
+            if (user.IsSystem || new System.Security.Principal.WindowsPrincipal(user).IsInRole(
+                System.Security.Principal.WindowsBuiltInRole.Administrator)) return;
+            using var key=Registry.CurrentUser.CreateSubKey(Preferences.Key);
+            if(!HealthDue(share,key.GetValue("HealthAttempt") as string,
+                Environment.GetEnvironmentVariable("REPARO_DIAGNOSTICS_DISABLE"),
+                Environment.GetEnvironmentVariable("REPARO_REGISTRY_DISABLE"),
+                Environment.GetEnvironmentVariable("REPARO_REPORT_SKIP"))) return;
+            var start=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe")) {
+                UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=Environment.SystemDirectory
+            };
+            foreach(string a in new[]{"-NoLogo","-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",
+                Path.Combine(location,"Reparo.ps1"),"-ReportDiagnostics"}) start.ArgumentList.Add(a);
+            using var child=Process.Start(start);
+            if(child==null) return;
+            await child.WaitForExitAsync();
+            if(child.ExitCode==0) key.SetValue("HealthAttempt",DesktopOffer.Version);
+        } catch(Exception e) when(e is IOException or UnauthorizedAccessException or InvalidOperationException or
+                                  System.ComponentModel.Win32Exception or System.Security.SecurityException) {
+            // Reporting is best effort. Lack of delivery never blocks startup.
+        }
     }
 
     internal static async Task<Scan> Discover()

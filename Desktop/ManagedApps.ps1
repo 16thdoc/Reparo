@@ -114,6 +114,13 @@ function Invoke-ReparoScoopAgent {
 }
 
 function Read-ReparoAgentJson([string]$Path) {
+    # Scoop changed both metadata filenames. Use the same precedence as
+    # Scoop and never fall back when an existing new record is malformed.
+    $leaf=[IO.Path]::GetFileName($Path)
+    if ($leaf -in 'install.json','manifest.json') {
+        $preferred=Join-Path ([IO.Path]::GetDirectoryName($Path)) ('scoop-'+$leaf)
+        if ([IO.File]::Exists($preferred)) { $Path=$preferred }
+    }
     $file=Get-Item -LiteralPath $Path -Force -ErrorAction Stop
     if ($file.Length -gt 65536 -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Unexpected Beszel metadata file.' }
     return ([IO.File]::ReadAllText($Path) | ConvertFrom-Json -ErrorAction Stop)
@@ -223,6 +230,46 @@ function Start-ReparoReviewedAgent([string]$Application,[string]$Hash) {
     } finally { $handle.Dispose() }
 }
 
+function Test-ReparoAgentRecovery($Before,$Now,$Wrapper,[int]$Children,[int]$Owners,[bool]$Forced) {
+    return ($Forced -and $Before.ProcessId -gt 0 -and $Now.ProcessId -eq $Before.ProcessId -and
+        $Now.Name -eq 'beszel-agent' -and $Now.State -eq 'Stop Pending' -and $Now.ServiceType -eq 'Own Process' -and
+        $Owners -eq 1 -and $Children -eq 0 -and $Wrapper.SessionId -eq 0 -and $Wrapper.Id -eq $Before.ProcessId -and
+        $Wrapper.Name -eq 'nssm' -and $Wrapper.Path -eq $Before.ExecutablePath -and !$Wrapper.HasExited)
+}
+
+function Stop-ReparoAgentService($Registration,$Service) {
+    # The Windows PowerShell Stop-Service cmdlet can wait indefinitely when
+    # NSSM stops its child but stalls while closing its log rotation worker.
+    $controller=Get-Service -Name beszel-agent -ErrorAction Stop
+    $process=Get-Process -Id $Service.ProcessId -ErrorAction Stop
+    try {
+        [void]$process.Handle
+        $before=[pscustomobject]@{ProcessId=$Service.ProcessId;ExecutablePath=$process.Path}
+        if ($controller.DependentServices.Count -or $process.Name -ne 'nssm' -or $process.SessionId -ne 0 -or
+            (Get-ReparoAgentService $Registration).ProcessId -ne $before.ProcessId) { throw 'Beszel owner changed before stop.' }
+        $controller.Stop()
+        $limit=[TimeSpan]::FromSeconds(45)
+        try { $controller.WaitForStatus('Stopped',$limit); return }
+        catch {
+            $now=Get-ReparoAgentService $Registration
+            if ($now.State -eq 'Stopped') { return }
+            $children=@(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($before.ProcessId) OR Name='beszel-agent.exe'" -ErrorAction Stop)
+            $owners=@(Get-CimInstance Win32_Service -Filter "ProcessId=$($before.ProcessId)" -ErrorAction Stop)
+            if (!(Test-ReparoAgentRecovery $before $now $process $children.Count $owners.Count ([bool]$Force))) {
+                throw 'Beszel stop timed out. Verify service state before retrying. No package changes attempted.'
+            }
+            # The existing wrapper hash is held open during this operation.
+            # Also verify the running image path in case the alias changed.
+            $guard=Open-ReparoReviewedFile $process.Path 'EEE9C44C29C2BE011F1F1E43BB8C3FCA888CB81053022EC5A0060035DE16D848'
+            try {
+                Write-ReparoLog '[MANAGED] Force recovering the stalled dedicated Beszel wrapper after the agent exited.'
+                Stop-Process -InputObject $process -Force -ErrorAction Stop
+                $controller.WaitForStatus('Stopped',[TimeSpan]::FromSeconds(10))
+            } finally { $guard.Dispose() }
+        }
+    } finally { $controller.Dispose();$process.Dispose() }
+}
+
 function Invoke-ReparoAgentUpdate($Row) {
     $ErrorActionPreference='Stop'
     if ($Row.Version -cne '0.21.2' -or $env:PROCESSOR_ARCHITECTURE -ne 'AMD64' -or
@@ -249,7 +296,7 @@ function Invoke-ReparoAgentUpdate($Row) {
         Write-ReparoActivity 'Applications' 'Restarting the Beszel monitoring service'
         $restore=$true
         try {
-            Stop-Service -Name beszel-agent -ErrorAction Stop
+            Stop-ReparoAgentService $reg $service
             if ((Get-Service beszel-agent).Status -ne 'Stopped') { throw 'Beszel did not stop cleanly.' }
             Invoke-ReparoAgentClient $Row.Method Upgrade
             $after=Get-ReparoAgentRegistration $Row.Method

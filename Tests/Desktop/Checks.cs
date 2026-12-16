@@ -38,15 +38,15 @@ internal static class Checks
         var window = new Dashboard();
         string Offer(string state,string version)=>System.Text.Json.JsonSerializer.Serialize(new {
             channel="desktop-edge",installed=DesktopOffer.Version,available="2.0.0-preview."+version,state,approval=new string('A',64)});
-        string offered=Offer("Available","17");
+        string offered=Offer("Available","18");
         var newer=DesktopOffer.Parse(offered,DesktopOffer.Version);
-        var same=DesktopOffer.Parse(Offer("Current","16"),DesktopOffer.Version);
+        var same=DesktopOffer.Parse(Offer("Current","17"),DesktopOffer.Version);
         var older=DesktopOffer.Parse(Offer("Ahead","7"),DesktopOffer.Version);
         Expect(newer.CanInstall && !same.CanInstall && !older.CanInstall,"desktop offer uses numeric order and never downgrades");
         foreach(string invalidOffer in new[]{offered.Replace("desktop-edge","stable"),Offer("Available","7"),
-            Offer("Current","17"),Offer("Available","016"),Offer("Available","65536"),
+            Offer("Current","18"),Offer("Available","017"),Offer("Available","65536"),
             offered.Replace(new string('A',64),"file.exe"),offered.Replace("}",",\"path\":\"bad\"}"),
-            offered.Replace("preview.16","preview.15")})
+            offered.Replace("preview.17","preview.16")})
         {
             bool rejected=false;
             try { DesktopOffer.Parse(invalidOffer,DesktopOffer.Version); } catch(InvalidDataException) { rejected=true; }
@@ -71,8 +71,21 @@ internal static class Checks
         Expect(Engine.Describe(new(Scope.All,true,false)).Contains("Running clients are skipped") &&
             !Engine.Describe(new(Scope.Windows,false,false)).Contains("Parsec"),"Force All describes only relevant publisher work");
         Expect(Engine.Describe(new(Scope.Selected,false,false,["winget:Parsec.Parsec"])).Contains("check Parsec"),"ordinary selection only verifies Parsec");
+        foreach(var action in new Request[] { new(Scope.All),new(Scope.All,true),new(Scope.Windows,true),
+            new(Scope.Windows),new(Scope.ThirdParty),new(Scope.ThirdParty,true),new(Scope.CatchUp),
+            new(Scope.CatchUp,true),new(Scope.Cancel),new(Scope.Selected,true,false,["winget:Microsoft.PowerShell"]),
+            new(Scope.Selected,false,false,["scoop:beszel-agent"]) })
+            Expect(Engine.RestartQuestion(action)==null && !Engine.Describe(action).Contains("Continue?"),
+                $"no confirmation for {action.Target} force={action.Force}");
+        Expect(Engine.RestartQuestion(new(Scope.All,true,true))?.Contains("automatic restart")==true &&
+               Engine.RestartQuestion(new(Scope.CatchUp,true,true,Limit:3))?.Contains("3 times")==true,
+               "explicit restart consent retains its scope and limit");
+        Expect(Engine.HealthDue(true,null,null,null,null) && !Engine.HealthDue(false,null,null,null,null) &&
+            !Engine.HealthDue(true,DesktopOffer.Version,null,null,null) && !Engine.HealthDue(true,null,"1",null,null) &&
+            !Engine.HealthDue(true,null,null,"1",null) && !Engine.HealthDue(true,null,null,null,"1"),
+            "per-build health check respects all sharing opt-outs and skips repeats");
         var updateDialog=new DesktopUpdate(window);
-        Expect(window.Title=="Reparo Desktop" && updateDialog.Current.Text=="2.0.0.16" &&
+        Expect(window.Title=="Reparo" && updateDialog.Current.Text=="2.0.0.17" &&
             !window.DesktopVersion.Text.Contains("preview"),"public name and build use the file version");
         foreach (var offer in new[]{older,same,newer})
         {

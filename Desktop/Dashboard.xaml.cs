@@ -186,7 +186,12 @@ public partial class Dashboard : Window
         Policy.Text=forced ? "Save work. Apps may close." : "Reparo won’t force apps to close.";
         Selected.IsEnabled=!busy && !CatchUpActive && n>0;
         Selected.Content=(forced ? "Force selected" : "Update selected")+$"  ({n})";
-        All.Content=forced ? "Force all" : "Update all";
+        All.Content=forced ? (RestartSettings.ForceAllRestart ? "Force all…" : "Force all") : "Update all";
+        All.ToolTip=Engine.Describe(new(Scope.All,forced,forced && RestartSettings.ForceAllRestart));
+        var plan=(RestartSettings with {Force=forced}).CatchUpRequest();
+        CatchUp.Content=plan.Reboot ? "Catch Up…" : "Catch Up";
+        CatchUp.ToolTip=Engine.Describe(plan);
+        Selected.ToolTip=n==0 ? "Select an app first." : Engine.Describe(new(Scope.Selected,forced,false,Keys()));
     }
 
     private Guid? liveTrace;

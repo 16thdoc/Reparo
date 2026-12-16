@@ -12,10 +12,10 @@ using System.Text.RegularExpressions;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-[assembly: AssemblyTitle("Reparo Desktop Setup")]
-[assembly: AssemblyProduct("Reparo Desktop")]
-[assembly: AssemblyFileVersion("2.0.0.16")]
-[assembly: AssemblyInformationalVersion("2.0.0-preview.16")]
+[assembly: AssemblyTitle("Reparo Setup")]
+[assembly: AssemblyProduct("Reparo")]
+[assembly: AssemblyFileVersion("2.0.0.17")]
+[assembly: AssemblyInformationalVersion("2.0.0-preview.17")]
 
 internal static class Setup
 {
@@ -143,30 +143,45 @@ internal static class Setup
     }
 
     internal static int ServiceResult;
+    internal static string ServiceDetail="";
     static int CheckService(string work)
     {
+        string step="setup";
         string log=Path.Combine(work,"service-start.log");
         Action<string> record=delegate(string line) {
             File.AppendAllText(log,DateTime.UtcNow.ToString("o")+" "+line+Environment.NewLine);
         };
         try {
             record("Reparo "+FileVersionInfo.GetVersionInfo(Assembly.GetExecutingAssembly().Location).FileVersion+" / "+Config.Service);
+            step="service file";
             string path=Path.Combine(Target,"Reparo.Maintenance.exe");
             CheckPath(path);
+            string actual=HashFile(path);
+            record("Reparo.Maintenance.exe present, hash match="+String.Equals(actual,Config.ServiceHash,StringComparison.OrdinalIgnoreCase));
+            step="registration";
             using(var key=Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\"+Config.Service))
             using(var me=System.Security.Principal.WindowsIdentity.GetCurrent()) {
                 if(key==null || !ReparoServiceReadiness.Matches(path,me.User.Value,key.GetValue("ImagePath") as string,
-                    key.GetValue("ObjectName") as string,Config.ServiceHash,HashFile(path))) {
+                    key.GetValue("ObjectName") as string,Config.ServiceHash,actual)) {
                     record("Registration, installation owner or binary mismatch. No start attempted.");
                     return 13;
                 }
             }
+            step="Windows service controller";
             int code=ReparoServiceReadiness.Check(Config.Service,record);
             record("Result="+code);
             return code;
         } catch(Exception ex) {
-            try { record("Service check failed: "+ex.GetType().Name+" HRESULT=0x"+ex.HResult.ToString("X8")); } catch {}
-            return 1062;
+            var cause=ex.GetBaseException();
+            var missing=cause as FileNotFoundException;
+            string file=missing!=null ? Path.GetFileName(missing.FileName??"") : "";
+            if(!Regex.IsMatch(file,@"\A[A-Za-z0-9_.-]{1,128}\z")) file="";
+            ServiceDetail=step=="service file" && missing!=null
+                ? "Reparo.Maintenance.exe is missing. Check protection history and run Repair."
+                : "Maintenance check failed during "+step+".";
+            try { record("Service check failed during "+step+" "+cause.GetType().Name+
+                " HRESULT=0x"+cause.HResult.ToString("X8")+(file.Length>0?" file="+file:"")); } catch {}
+            return missing!=null ? 2 : cause is UnauthorizedAccessException ? 5 : 1062;
         }
     }
 
@@ -276,7 +291,7 @@ internal sealed class Wizard : Form
     private bool done;
     internal Wizard()
     {
-        Text="Reparo Desktop Setup";
+        Text="Reparo Setup";
         FormBorderStyle=FormBorderStyle.FixedDialog;
         MaximizeBox=false; MinimizeBox=false;
         AutoScaleMode=AutoScaleMode.Dpi;
@@ -293,9 +308,9 @@ internal sealed class Wizard : Form
         heading.SetBounds(142,23,455,52);
         heading.Font=new Font("Georgia",22);
         heading.ForeColor=Color.FromArgb(106,28,39);
-        heading.Text="Reparo Desktop";
+        heading.Text="Reparo";
         Controls.Add(heading);
-        Controls.Add(new Label {Text="2.0.0.16   ·   Windows x64",Bounds=new Rectangle(145,76,440,24)});
+        Controls.Add(new Label {Text="2.0.0.17   ·   Windows x64",Bounds=new Rectangle(145,76,440,24)});
         Controls.Add(new Panel {BackColor=Color.FromArgb(190,150,85),Bounds=new Rectangle(26,120,560,1)});
         description.SetBounds(30,137,553,143);
         description.Text="Includes the desktop app, Start menu shortcut, reparo2 command and .NET runtime. Use reparo -N for manual upgrades. Force on WSUS clients requests public Windows Update. The weekly stable self-update moves to Friday at 11 AM.\n\n"+
@@ -327,7 +342,8 @@ internal sealed class Wizard : Form
         {
             done=true;
             heading.Text="Service unavailable";
-            description.Text="Reparo is installed. Maintenance could not start (code "+Setup.ServiceResult+"). No updates were run.\n\n"+
+            string detail=Setup.ServiceDetail.Length>0 ? Setup.ServiceDetail : "Maintenance could not start (code "+Setup.ServiceResult+").";
+            description.Text="Reparo is installed. "+detail+" No updates were run.\n\n"+
                 "Check service-start.log in this folder and Windows System events.\n"+Setup.Receipt;
             go.Text="Finish";
             cancel.Visible=false;
@@ -336,7 +352,7 @@ internal sealed class Wizard : Form
         {
             done=true;
             heading.Text="Reparo is installed";
-            description.Text="Open Reparo Desktop from Start or use reparo2 -Gui in a new terminal.\n\nExisting tray settings are preserved.\n\n"+Setup.Schedule+
+            description.Text="Open Reparo from Start or use reparo2 -Gui in a new terminal.\n\nExisting tray settings are preserved.\n\n"+Setup.Schedule+
                 (Result==3010 ? "\nA restart is pending. Setup will not restart Windows." : "");
             cancel.Visible=false;
             go.Text="Finish";

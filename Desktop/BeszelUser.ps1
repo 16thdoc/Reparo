@@ -50,7 +50,8 @@ try {
     if ($env:SCOOP -and $env:SCOOP.TrimEnd('\') -ne $root) { exit 31 }
     if ($Mode -eq 'Recover') { exit 35 }
     $app="$root\apps\beszel-agent\current"
-    $install=Get-Content -LiteralPath "$app\install.json" -Raw | ConvertFrom-Json
+    $record=if ([IO.File]::Exists("$app\scoop-install.json")) { "$app\scoop-install.json" } else { "$app\install.json" }
+    $install=Get-Content -LiteralPath $record -Raw | ConvertFrom-Json
     $manifest=Get-Content -LiteralPath "$root\buckets\beszel\beszel-agent.json" -Raw | ConvertFrom-Json
     $arch=$manifest.architecture.'64bit'
     if ($install.hold -or $install.bucket -cne 'beszel' -or $install.architecture -ne '64bit' -or

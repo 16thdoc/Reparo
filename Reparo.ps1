@@ -308,13 +308,13 @@ if ($script:ReparoDesktopPreview -and [Environment]::CurrentDirectory.TrimEnd('\
 }
 if ($PSBoundParameters.ContainsKey('N')) {
     if (-not $N -or $PSBoundParameters.Count -ne 1 -or -not $script:ReparoDesktopPreview) {
-        throw 'Run reparo -n on the installed Windows CLI, or reparo2 -n with Reparo Desktop.'
+        throw 'Run reparo -n on the installed Windows CLI, or reparo2 -n with Reparo.'
     }
     & (Join-Path $PSScriptRoot 'Update-ReparoPreview.ps1') -Mode Edge
     return
 }
 if ($PSBoundParameters.ContainsKey('ReportDiagnostics') -and (-not $ReportDiagnostics -or $PSBoundParameters.Count -ne 1 -or -not $script:ReparoDesktopPreview)) {
-    throw 'Use reparo2 -ReportDiagnostics alone in Reparo Desktop.'
+    throw 'Use reparo2 -ReportDiagnostics alone in Reparo.'
 }
 $script:ReparoUserRun = $false
 $script:ReparoDesktopSkipped = @()
@@ -325,7 +325,7 @@ if ($script:ReparoDesktopPreview) {
     if ($Install -or $New -or $Latest -or $Ninja -or $Task -or $Time -or $Headless) {
         throw 'Use the stable reparo command for installation, self-update and scheduled jobs.'
     }
-    if ($Version) { Write-Host 'Reparo Desktop 2.0.0.16  |  CLI engine base follows'; Write-Host '  * /|  |\ *  "Speak, friend, and enter."  - Doors of Durin, J. R. R. Tolkien, The Fellowship of the Ring, II.4' }
+    if ($Version) { Write-Host 'Reparo 2.0.0.17  |  CLI engine base follows'; Write-Host '   .  \ | /  .  "A star shines on the hour of our meeting."  - Frodo, J. R. R. Tolkien, The Fellowship of the Ring, I.3' }
 }
 
 if ($PSBoundParameters.ContainsKey('DesktopOwner')) {
@@ -408,7 +408,7 @@ if (@('CatchUp','CatchUpStatus','CancelCatchUp','ResumeCatchUp','MaxReboots' | W
     foreach ($key in $PSBoundParameters.Keys) { if ($allowed -notcontains $key) { throw "CatchUp does not accept -$key." } }
     if ($PSBoundParameters.ContainsKey('MaxReboots') -and -not $AllowReboot) { throw '-MaxReboots requires -AllowReboot.' }
     $runner = Join-Path $PSScriptRoot 'CatchUp.ps1'
-    if (-not (Test-Path -LiteralPath $runner -PathType Leaf)) { throw 'Install Reparo Desktop on Windows to use CatchUp.' }
+    if (-not (Test-Path -LiteralPath $runner -PathType Leaf)) { throw 'Install Reparo on Windows to use CatchUp.' }
     & $runner -Mode $controls[0] -AutoRestart:$AllowReboot -Limit $MaxReboots -RunId $ResumeCatchUp -Plan:$Preview -Aggressive:$Force
     return
 }
@@ -425,7 +425,7 @@ if ($PSBoundParameters.ContainsKey('Tray') -or $PSBoundParameters.ContainsKey('G
     $desktop = Join-Path $PSScriptRoot 'Reparo.Desktop.exe'
     if (-not (Test-Path -LiteralPath $desktop -PathType Leaf)) {
         if ($value -eq 'Status') { Write-Output "$label disabled (desktop companion unavailable here)."; return }
-        throw 'Reparo Desktop is not installed beside this script. No maintenance was run.'
+        throw 'Reparo is not installed beside this script. No maintenance was run.'
     }
     function Test-DesktopSetting {
         $entry = [Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run','Reparo Desktop','')
@@ -2980,6 +2980,12 @@ if ($ReportDiagnostics) {
         counts=@{evidence_gaps=0};consequences=@{os_reboot='unknown'};evidence_health='unknown'}
     $probe = Get-ReparoDiagnosticSnapshot -View $empty -RunMode other -ForceEnabled $false -DesktopPath $PSScriptRoot
     $probe.mode = 'health-check'
+    # Only the service state is reflected here. Health checks contain no
+    # package rows, raw event messages, service arguments or installation paths.
+    try {
+        $maintenance = Get-Service -Name ReparoMaintenancePreview -ErrorAction Stop
+        $probe.evidence = if ($maintenance.Status -eq 'Running') { 'complete' } else { 'degraded' }
+    } catch { $probe.evidence = 'unavailable' }
     Invoke-ReparoRegistry -EventType run -Operation @{outcome='observed';current_version=$script:ReparoVersion;diagnostics=$probe}
     Write-Output ("Diagnostic check attempted. Verify registry trace " + $probe.trace)
     return
@@ -7069,7 +7075,7 @@ function Select-ReparoDesktopRows {
             'Lock' {
                 $wanted = $match[0].Version
                 if ($row.CurrentVersion -ne $wanted) { "Version locked to $wanted. Found $($row.CurrentVersion). Review the changed version before unlocking." }
-                else { "Version locked to $wanted. Unlock in Reparo Desktop to update." }
+                else { "Version locked to $wanted. Unlock in Reparo to update." }
             }
             default { throw 'Unknown exclusion. Review Reparo settings.' }
         }

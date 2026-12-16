@@ -35,6 +35,30 @@ $agent.Version='0.22.0'
 Invoke-ReparoManagedRow $agent
 Assert-Result ($script:records[-1] -like 'Failed *reviewed*') 'unreviewed ZIP fails before service access'
 $agent.Version='0.21.2'
+$fixture=Join-Path ([IO.Path]::GetTempPath()) ('reparo-scoop-'+[guid]::NewGuid().ToString('N'))
+[void][IO.Directory]::CreateDirectory($fixture)
+try {
+    foreach ($file in 'install.json','manifest.json') {
+        [IO.File]::WriteAllText("$fixture\$file",'{"format":"old"}')
+        Assert-Result ((Read-ReparoAgentJson "$fixture\$file").format -eq 'old') "legacy $file"
+        [IO.File]::WriteAllText("$fixture\scoop-$file",'{"format":"new"}')
+        Assert-Result ((Read-ReparoAgentJson "$fixture\$file").format -eq 'new') "updated Scoop $file takes priority"
+    }
+} finally {
+    foreach($name in 'install.json','manifest.json','scoop-install.json','scoop-manifest.json') {
+        [IO.File]::Delete((Join-Path $fixture $name))
+    }
+    [IO.Directory]::Delete($fixture)
+}
+$before=[pscustomobject]@{ProcessId=1024;ExecutablePath='test\nssm.exe'}
+$now=[pscustomobject]@{ProcessId=1024;State='Stop Pending';ServiceType='Own Process';Name='beszel-agent'}
+$wrapper=[pscustomobject]@{Id=1024;SessionId=0;Name='nssm';Path=$before.ExecutablePath;HasExited=$false}
+Assert-Result (Test-ReparoAgentRecovery $before $now $wrapper 0 1 $true) 'Force can recover an idle stuck wrapper'
+Assert-Result (!(Test-ReparoAgentRecovery $before $now $wrapper 0 1 $false)) 'normal mode never forces a service to stop'
+Assert-Result (!(Test-ReparoAgentRecovery $before $now $wrapper 1 1 $true)) 'active children block forced recovery'
+Assert-Result (!(Test-ReparoAgentRecovery $before $now $wrapper 0 2 $true)) 'shared wrapper blocks recovery'
+$now.ProcessId=1000
+Assert-Result (!(Test-ReparoAgentRecovery $before $now $wrapper 0 1 $true)) 'changed wrapper blocks recovery'
 $originalArchitecture=$env:PROCESSOR_ARCHITECTURE
 try {
     $env:PROCESSOR_ARCHITECTURE='AMD64'
@@ -42,7 +66,7 @@ try {
     function Get-ReparoAgentService { [pscustomobject]@{StartName='LocalSystem';State=$script:state;PathName='mock-nssm.exe';ProcessId=123} }
     function Test-ReparoAgentChild { $true }
     function Get-Service { [pscustomobject]@{DependentServices=@();Status=$script:state} }
-    function Stop-Service { $script:state='Stopped';$script:stops++ }
+    function Stop-ReparoAgentService { $script:state='Stopped';$script:stops++ }
     function Start-Service { throw 'unexpected live service API' }
     function Start-ReparoReviewedAgent { $script:state='Running';$script:starts++ }
     function Get-FileHash { @{Hash=(Get-ReparoAgentDigest $script:installed)} }

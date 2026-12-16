@@ -117,6 +117,10 @@ internal static class StatusChecks
         bool invalid=false;
         try { Engine.Arguments(new Request(Scope.Selected,false,false,["scoop:arbitrary"])); } catch(ArgumentException) { invalid=true; }
         expect(invalid,"other Scoop entries remain read only");
+        File.WriteAllText(Path.Combine(scoop,"scoop-install.json"),"""{"bucket":"beszel"}""");
+        File.WriteAllText(Path.Combine(scoop,"scoop-manifest.json"),"""{"version":"0.21.2"}""");
+        expect(PatchHistory.Annotate([],[latest],root).Single() is {Installed:"0.21.2",Available:"0.22.0"},
+            "current Scoop metadata supersedes legacy files");
         var current=new Scan(rows,2,true,[],DateTime.Now);
         var newer=current with {Apps=[offerChanged]};
         expect(newer.MarkNew(current).Apps[0].Patch.Label=="New" && newer.MarkNew(null).Apps[0].Patch.Label=="Pending" &&

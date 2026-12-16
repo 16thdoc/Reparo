@@ -151,15 +151,19 @@ internal sealed class Host : IDisposable
         menu.Items.Add("Open Reparo",null,(_,_)=>open());
         menu.Items.Add("Check now",null,(_,_)=>check());
         menu.Items.Add(new Forms.ToolStripSeparator());
-        void Action(string title,Request request) => menu.Items.Add(title,null,(_,_)=>requestUpdate(request));
+        void Action(string title,Request request)
+        {
+            var entry=menu.Items.Add(title,null,(_,_)=>requestUpdate(request));
+            entry.ToolTipText=Engine.Describe(request);
+        }
         Action("Update",new(Scope.All));
-        Action("Force update…",new(Scope.All,true));
+        Action("Force update",new(Scope.All,true));
         Action("Force update and allow reboot…",new(Scope.All,true,true));
-        var run=menu.Items.Add("Catch Up…",null,(_,_)=>requestUpdate(active()?new(Scope.Cancel):catchUp()));
+        var run=menu.Items.Add("Catch Up",null,(_,_)=>requestUpdate(active()?new(Scope.Cancel):catchUp()));
         menu.Items.Add(new Forms.ToolStripSeparator());
-        Action("Windows only…",new(Scope.Windows));
-        Action("Force Windows only…",new(Scope.Windows,true));
-        Action("Third-party only…",new(Scope.ThirdParty));
+        Action("Windows only",new(Scope.Windows));
+        Action("Force Windows only",new(Scope.Windows,true));
+        Action("Third-party only",new(Scope.ThirdParty));
         menu.Items.Add(new Forms.ToolStripSeparator());
         var quiet=new Forms.ToolStripMenuItem("Snooze notifications");
         foreach(var (name,hours) in new[]{("One hour",1),("Four hours",4),("Until tomorrow",24),("Indefinitely",-1),("Resume notifications",0)})
@@ -176,7 +180,10 @@ internal sealed class Host : IDisposable
         menu.Opening+=(_,_)=>{
             toggle.Value=isStartup();
             leave.Text=toggle.Value?"Exit until next sign-in":"Exit Reparo";
-            run.Text=active()?"Cancel Catch Up…":"Catch Up…";
+            bool running=active();
+            var plan=catchUp();
+            run.Text=running?"Cancel Catch Up":plan.Reboot?"Catch Up and allow restarts…":"Catch Up";
+            run.ToolTipText=running?"Stop after the active installer finishes.":Engine.Describe(plan);
         };
     }
 
@@ -351,7 +358,10 @@ internal sealed class Host : IDisposable
         _=Watch();
         if (show && !settings.Welcomed && !Startup.Tray && !Startup.Enabled && !window.CatchUpActive) OptionsDialog(true);
         else if (!settings.Welcomed && (Startup.Tray || Startup.Enabled)) Change((settings with { Welcomed=true }).Save);
-        if (!leaving && !window.CatchUpActive) _=Refresh();
+        if (!leaving && !window.CatchUpActive) {
+            _=Engine.ReportBuild(settings.ShareDiagnostics);
+            _=Refresh();
+        }
     }
 
     internal void Open()
@@ -461,8 +471,6 @@ internal sealed class Host : IDisposable
         {
             Open();
             if (leaving || cancelling || !window.CatchUpActive) return;
-            if (MessageBox.Show(window,"Stop Catch Up after the active installer finishes?","Reparo · Catch Up",
-                MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes) return;
             cancelling=true;
             resultFile=null;
             try { results=(await Engine.Run(request,Guid.NewGuid(),OfferOnce)).Summary; }
@@ -478,8 +486,11 @@ internal sealed class Host : IDisposable
         try
         {
             Open();
-            if (MessageBox.Show(window,Engine.Describe(request),"Reparo · Confirm update",MessageBoxButton.YesNo,
-                MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes) return;
+            // The dashboard, results viewer and tray all dispatch here. A click
+            // starts the selected action. Only automatic restarts need approval.
+            if (Engine.RestartQuestion(request) is string question &&
+                MessageBox.Show(window,question,"Reparo · Allow automatic restarts?",MessageBoxButton.YesNo,
+                    MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes) return;
             started=true;
             clock.Start();
             DiagnosticLog.Current.Record(ActivityKind.Update,ActivityState.Started,request:request,trace:trace);
