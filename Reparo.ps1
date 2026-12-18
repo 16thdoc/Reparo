@@ -6704,7 +6704,7 @@ function Get-ReparoWingetBlockedReason {
     param([object[]]$Output)
 
     $text = ($Output | ForEach-Object { [string]$_ }) -join [Environment]::NewLine
-    if ($text -match '(?i)(?:remove|rename|move): Access is denied|Access is denied.*Microsoft\\WinGet\\Packages|0x80070020|process cannot access the file because it is being used by another process') {
+    if ($text -match '(?i)(?:remove|rename|move|WinGet package replacement): Access is denied|Access is denied.*Microsoft\\WinGet\\Packages|0x80070020|process cannot access the file because it is being used by another process') {
         return 'Winget could not replace installed package files because they are in use or access was denied.'
     }
 
@@ -9937,6 +9937,10 @@ try {
         'Package command exit unavailable; inspect command receipt.'
     } elseif ($result.ExitCode -eq 0 -and $result.Output -match 'restart the application to complete') {
         'Restart the application to complete the upgrade.'
+    } elseif ($result.ExitCode -ne 0 -and $result.Output -match '0x80070020|being used by another process') {
+        'The process cannot access the file because it is being used by another process.'
+    } elseif ($result.ExitCode -ne 0 -and $result.Output -match '(?:remove|rename|move): Access is denied|Access is denied.*Microsoft\\WinGet\\Packages') {
+        'WinGet package replacement: Access is denied.'
     } elseif ($result.ExitCode -ne 0 -and $result.Output -match 'installer hash does not match|0x8a150011') {
         'Installer SHA-256 mismatch (HRESULT 0x8A150011). WinGet rejected the download. Wait for a corrected package.'
     } else {
@@ -10994,7 +10998,10 @@ function Invoke-ReparoCommandStep {
                     }
                     else {
                         $workerReason = Get-ReparoWingetWorkerFailureReason -Result $nonElevatedResult
-                        $workerBucket = if ($null -ne $nonElevatedResult.ExitCode) { 'Failed' } else { 'Skipped' }
+                        $workerBucket = if ($null -eq $nonElevatedResult.ExitCode -or
+                            $workerReason -match 'files are in use|access was denied|privileges required|not applicable|manual uninstall|non-elevated user session required') {
+                            'Skipped'
+                        } else { 'Failed' }
                         Add-ReparoSummaryRecord -Bucket $workerBucket -Software $nonElevatedUpdate[0].Software -CurrentVersion $nonElevatedUpdate[0].CurrentVersion -Version $nonElevatedUpdate[0].Version -Method $nonElevatedUpdate[0].Method -PackageId $packageId -Reason $workerReason
                     }
                 }
@@ -11027,7 +11034,10 @@ function Invoke-ReparoCommandStep {
                         }
                         if (-not (Get-ReparoWingetNotApplicableReason -Output $nonElevatedResult.Output)) {
                             $workerReason = Get-ReparoWingetWorkerFailureReason -Result $nonElevatedResult
-                            $workerBucket = if ($null -ne $nonElevatedResult.ExitCode) { 'Failed' } else { 'Skipped' }
+                            $workerBucket = if ($null -eq $nonElevatedResult.ExitCode -or
+                                $workerReason -match 'files are in use|access was denied|privileges required|not applicable|manual uninstall|non-elevated user session required') {
+                                'Skipped'
+                            } else { 'Failed' }
                             Add-ReparoSummaryRecord -Bucket $workerBucket -Software $notApplicableUpdate[0].Software -CurrentVersion $notApplicableUpdate[0].CurrentVersion -Version $notApplicableUpdate[0].Version -Method $notApplicableUpdate[0].Method -PackageId $packageId -Reason $workerReason
                             continue
                         }
