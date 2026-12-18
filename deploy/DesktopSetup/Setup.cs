@@ -72,10 +72,13 @@ internal static class Setup
         if (pid!=parent || !String.Equals(image,shell,StringComparison.OrdinalIgnoreCase)) return false;
         string executable=Regex.Escape(shell);
         string target="(?:"+Regex.Escape(Target+@"\")+"|"+Regex.Escape(Relocation.Legacy+@"\")+")";
-        string prefix="\\A(?:\""+executable+"\"|"+executable+") ";
-        string desktop="-NoProfile (?:-NoLogo -NonInteractive|-NonInteractive -NoLogo) -ExecutionPolicy Bypass -File \""+
+        string prefix="\\A(?:\""+executable+"\"|"+executable+")";
+        // Maintenance starts with -NoLogo. The direct desktop launchers start with -NoProfile.
+        string desktop=" (?:-NoLogo -NoProfile -NonInteractive|-NoProfile (?:-NoLogo -NonInteractive|-NonInteractive -NoLogo))"+
+            " -ExecutionPolicy Bypass -File \""+
             target+"Update-ReparoPreview\\.ps1\" -Mode Desktop -Approval [0-9A-F]{64} -Ticket [0-9a-f]{32} -Owner S-1-5-21-[0-9-]{7,80}";
-        string edge="-NoProfile -ExecutionPolicy Bypass -File \""+target+@"(?:Route|(?:bin\\\.\.\\)?Reparo)\.ps1"" -n";
+        // cmd.exe can leave two spaces after the executable in the raw command line.
+        string edge=" {1,2}-NoProfile -ExecutionPolicy Bypass -File \""+target+@"(?:Route|(?:bin\\\.\.\\)?Reparo)\.ps1"" -n";
         return Regex.IsMatch(command,prefix+"(?:"+desktop+"|"+edge+")\\z",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
     }
 
