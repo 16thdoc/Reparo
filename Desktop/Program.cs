@@ -293,7 +293,7 @@ internal sealed class Host : IDisposable
                 if (!updating && previous!=null && !window.CatchUpActive)
                 {
                     var file=previous.Session+(File.Exists(previous.Session+"_FAILED.log")?"_FAILED.log":"_COMPLETE.log");
-                    failed=previous.Failed>0 || !File.Exists(file) || file.EndsWith("_FAILED.log");
+                    failed=previous.Failed>0 || !File.Exists(file) || file.EndsWith("_FAILED.log") || RunDetails.Read(file)?.Status!=ActivityState.Finished;
                     resultFile=File.Exists(file)?file:null;
                     results="Diagnostic ID    "+previous.Trace+"\n\n"+previous.Counts;
                     try { results+="\n\n"+Journal.Report(file); }
@@ -514,7 +514,7 @@ internal sealed class Host : IDisposable
             Draw();
             var outcome=await Engine.Run(request,trace,OfferOnce);
             failed=!outcome.Success;
-            DiagnosticLog.Current.Record(ActivityKind.Update,failed?ActivityState.Failed:ActivityState.Finished,clock,request:request,trace:trace);
+            DiagnosticLog.Current.Record(ActivityKind.Update,outcome.Status,clock,request:request,trace:trace);
             window.Results.Content="View results";
             resultFile=outcome.File;
             results=outcome.Summary;

@@ -14,8 +14,8 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Reparo Setup")]
 [assembly: AssemblyProduct("Reparo")]
-[assembly: AssemblyFileVersion("2.0.1.2")]
-[assembly: AssemblyInformationalVersion("2.0.0-preview.20")]
+[assembly: AssemblyFileVersion("2.0.1.4")]
+[assembly: AssemblyInformationalVersion("2.0.0-preview.22")]
 
 internal static class Setup
 {
@@ -72,10 +72,13 @@ internal static class Setup
         if (pid!=parent || !String.Equals(image,shell,StringComparison.OrdinalIgnoreCase)) return false;
         string executable=Regex.Escape(shell);
         string target="(?:"+Regex.Escape(Target+@"\")+"|"+Regex.Escape(Relocation.Legacy+@"\")+")";
-        string prefix="\\A(?:\""+executable+"\"|"+executable+") ";
-        string desktop="-NoProfile (?:-NoLogo -NonInteractive|-NonInteractive -NoLogo) -ExecutionPolicy Bypass -File \""+
+        string prefix="\\A(?:\""+executable+"\"|"+executable+")";
+        // Maintenance starts with -NoLogo. The direct desktop launchers start with -NoProfile.
+        string desktop=" (?:-NoLogo -NoProfile -NonInteractive|-NoProfile (?:-NoLogo -NonInteractive|-NonInteractive -NoLogo))"+
+            " -ExecutionPolicy Bypass -File \""+
             target+"Update-ReparoPreview\\.ps1\" -Mode Desktop -Approval [0-9A-F]{64} -Ticket [0-9a-f]{32} -Owner S-1-5-21-[0-9-]{7,80}";
-        string edge="-NoProfile -ExecutionPolicy Bypass -File \""+target+@"(?:Route|(?:bin\\\.\.\\)?Reparo)\.ps1"" -n";
+        // cmd.exe can leave two spaces after the executable in the raw command line.
+        string edge=" {1,2}-NoProfile -ExecutionPolicy Bypass -File \""+target+@"(?:Route|(?:bin\\\.\.\\)?Reparo)\.ps1"" -n";
         return Regex.IsMatch(command,prefix+"(?:"+desktop+"|"+edge+")\\z",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
     }
 
@@ -324,7 +327,7 @@ internal sealed class Wizard : Form
         heading.ForeColor=Color.FromArgb(106,28,39);
         heading.Text="Reparo";
         Controls.Add(heading);
-        Controls.Add(new Label {Text="2.0.1 RC3   ·   Windows x64",Bounds=new Rectangle(145,76,440,24)});
+        Controls.Add(new Label {Text="2.0.1 RC4   ·   Windows x64",Bounds=new Rectangle(145,76,440,24)});
         Controls.Add(new Panel {BackColor=Color.FromArgb(190,150,85),Bounds=new Rectangle(26,120,560,1)});
         description.SetBounds(30,137,553,143);
         description.Text="Includes the desktop app, Start menu shortcut, reparo CLI and .NET runtime. Use reparo -N for manual upgrades. Force on WSUS clients requests public Windows Update. The weekly stable self-update moves to Friday at 11 AM.\n\n"+

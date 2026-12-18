@@ -15,6 +15,32 @@ if($login.Invoke($null,@($old)) -cne $fresh -or $login.Invoke($null,@($fresh)) -
 'PASS Only an exact previous sign-in entry moves'
 $sid='S-1-5-21-1111111111-2222222222-3333333333-1001'
 $shell=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+# Test the installer entry points before and after moving Program Files.
+# These are the raw command lines Setup sees, including cmd.exe's extra space.
+$controller=$dll.GetType('Setup',$true).GetMethod('Controller',[Reflection.BindingFlags]'NonPublic,Static')
+function Test-ReparoSetupParent([string]$Line,[uint32]$Worker=10,[string]$Image=$shell) {
+    return $controller.Invoke($null,@([uint32]10,$Worker,$Image,$Line))
+}
+foreach($folder in $legacy,$target) {
+    $exe='"'+$shell+'"'
+    $desktop=' -ExecutionPolicy Bypass -File "'+$folder+'\Update-ReparoPreview.ps1" -Mode Desktop -Approval '+('A'*64)+' -Ticket '+('b'*32)+' -Owner '+$sid
+    $service=$exe+' -NoLogo -NoProfile -NonInteractive'+$desktop
+    $manual=$exe+'  -NoProfile -ExecutionPolicy Bypass -File "'+$folder+'\Route.ps1" -N'
+    foreach($line in $service,$manual,($exe+' -NoProfile -NoLogo -NonInteractive'+$desktop),
+            ($exe+' -NoProfile -NonInteractive -NoLogo'+$desktop),$manual.Replace('  -NoProfile',' -NoProfile')) {
+        if(!(Test-ReparoSetupParent $line)){throw "Rejected self-update in $folder with command $line"}
+        if((Test-ReparoSetupParent $line 11) -or (Test-ReparoSetupParent $line 10 'other.exe') -or
+            (Test-ReparoSetupParent ($line+' -Extra'))){
+            throw 'Accepted another process, image or extra argument'
+        }
+    }
+    foreach($line in $manual.Replace('  -NoProfile','   -NoProfile'),$manual.Replace('" -N','" -New'),
+            $manual.Replace('Route.ps1','CatchUp.ps1'),$service.Replace('-NonInteractive ',''),
+            $service.Replace('-Mode Desktop','-Mode Edge'),$service.Replace($folder,'Other')) {
+        if(Test-ReparoSetupParent $line){throw 'Accepted an unrelated updater command'}
+    }
+    "PASS Only the expected CLI and desktop self-update parents may run from $folder"
+}
 $xml=@"
 <Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
 <RegistrationInfo><Description>Reparo Desktop Preview / Reparo-Daily-$sid / $sid</Description></RegistrationInfo>

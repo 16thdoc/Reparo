@@ -357,7 +357,14 @@ internal static class Engine
         return start;
     }
 
-    internal static async Task<(bool Success,string Summary,string? File)> Run(Request run,Guid? trace=null,Func<bool>? offerOnce=null)
+    internal static ActivityState ClassifyUpdate(RunDetails? details,bool selected,bool restartSkipped,bool complete)
+    {
+        if(!complete || details is null || details.Status==ActivityState.Failed) return ActivityState.Failed;
+        if(restartSkipped || (selected && details.Rows.Any(row=>row.Group=="Skipped"))) return ActivityState.Partial;
+        return details.Status;
+    }
+
+    internal static async Task<(bool Success,string Summary,string? File,ActivityState Status)> Run(Request run,Guid? trace=null,Func<bool>? offerOnce=null)
     {
         var began=DateTime.UtcNow.AddSeconds(-2);
         bool elevated=true;
@@ -366,7 +373,7 @@ internal static class Engine
         if (reply=="UNAVAILABLE")
         {
             elevated=offerOnce?.Invoke()==true;
-            if (!elevated && AdminAction(run) is string reason) return (false,reason,null);
+            if (!elevated && AdminAction(run) is string reason) return (false,reason,null,ActivityState.Skipped);
             var start=elevated?Once(run):Worker(run);
             if (!elevated) start.Environment["REPARO_USER_ONLY"]="1";
             try
@@ -376,7 +383,7 @@ internal static class Engine
                 pid=process.Id;code=process.ExitCode;
             }
             catch(System.ComponentModel.Win32Exception ex) when(ex.NativeErrorCode==1223)
-            { return (false,"Approval cancelled. No update started.",null); }
+            { return (false,"Approval cancelled. No update started.",null,ActivityState.Cancelled); }
         }
         else (pid,code)=Receipt(reply);
         DiagnosticLog.Current.Record(ActivityKind.Update,ActivityState.WorkerExited,request:run,trace:trace,exit:code,pid:pid);
@@ -386,7 +393,8 @@ internal static class Engine
             var description=job?.Summary??"No active Catch Up job.";
             if (run.Target==Scope.Cancel && code==0 && job?.Active==true)
                 description="Cancellation requested. The current pass can finish.\n"+description;
-            return (code==0 && (run.Target==Scope.Cancel || (job!=null && job.State!="Stopped")),description,null);
+            bool ok=code==0 && (run.Target==Scope.Cancel || (job!=null && job.State!="Stopped"));
+            return (ok,description,null,ok?ActivityState.Finished:ActivityState.Failed);
         }
         var root=Path.Combine(elevated?Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData):Local,"Reparo","Logs");
         try
@@ -396,17 +404,15 @@ internal static class Engine
             if (files.Length==1)
             {
                 var report=Journal.Report(files[0].FullName);
-                bool needsReview=report=="No final report in this log." ||
-                    report.Contains("administrator privileges required",StringComparison.OrdinalIgnoreCase) ||
-                    report.Contains("prompt-free",StringComparison.OrdinalIgnoreCase) ||
-                    report.Contains("Open Parsec locally",StringComparison.OrdinalIgnoreCase) ||
-                    report.Contains("Remote access protected",StringComparison.OrdinalIgnoreCase) ||
-                    (run.Target==Scope.Selected && Regex.IsMatch(report,@"(?im)^Skipped\s*\r?\n[ \t]+(?!None\b|-{2,})\S"));
+                var details=RunDetails.Read(files[0].FullName);
+                var state=ClassifyUpdate(details,run.Target==Scope.Selected,run.Reboot && !elevated,
+                    code==0 && files[0].Name.EndsWith("_COMPLETE.log",StringComparison.OrdinalIgnoreCase)
+                    && report!="No final report in this log.");
                 if (run.Reboot && !elevated) report+="\n\nSkipped automatic restart. Administrator privileges required.";
-                return (!needsReview && (!run.Reboot || elevated) && code==0 && files[0].Name.EndsWith("_COMPLETE.log",StringComparison.OrdinalIgnoreCase),Journal.WithTrace(files[0].FullName,report),files[0].FullName);
+                return (state==ActivityState.Finished,Journal.WithTrace(files[0].FullName,report),files[0].FullName,state);
             }
         }
         catch(Exception) { /* Never repeat a run when its result is inaccessible. */ }
-        return (false,$"Worker {pid} exited with code {code}. Result unverified. Inspect {root} before retrying.",null);
+        return (false,$"Worker {pid} exited with code {code}. Result unverified. Inspect {root} before retrying.",null,ActivityState.Failed);
     }
 }

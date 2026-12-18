@@ -71,6 +71,11 @@ function Invoke-ReparoManagedRow {
         elseif ($shell) {
             Write-ReparoActivity 'Applications' 'Verifying the PowerShell 7 runtime'
             $reason=Invoke-ReparoManagedShell $Row
+            if ($reason -like 'PowerShell * already active on the machine PATH.*') {
+                Write-ReparoLog "[MANAGED] Current Microsoft.PowerShell $reason"
+                Add-ReparoSummaryNote $reason
+                return
+            }
             if (!$reason) {
                 $state='Updated'
                 $reason='Verified stable PowerShell ZIP on the machine PATH. Start a fresh session to use it. Existing MSI, open shells and explicit paths are unchanged.'
@@ -344,4 +349,98 @@ function Invoke-ReparoAgentUpdate($Row) {
             }
         }
     } finally { $wrapper.Dispose() }
+}
+
+# WinGet and npm can independently own different opencode binaries. Never
+# replace the active WinGet path with a global npm shim.
+function Get-ReparoNpmOpenCode {
+    $prefix=Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'npm'
+    $manifest=Join-Path $prefix 'node_modules\@opencode\cli\package.json'
+    if (!(Test-Path -LiteralPath $manifest)) { return }
+    foreach($leaf in 'node_modules','node_modules\@opencode','node_modules\@opencode\cli','node_modules\@opencode\cli\bin',
+        'node_modules\@opencode\cli\package.json','node_modules\@opencode\cli\bin\opencode.exe','opencode.cmd') {
+        if ((Get-Item -LiteralPath (Join-Path $prefix $leaf) -Force -ErrorAction Stop).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw 'Redirected npm OpenCode installation.'
+        }
+    }
+    $package=Get-Content -LiteralPath $manifest -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+    if ($package.name -cne '@opencode/cli' -or $package.version -notmatch '^\d+\.\d+\.\d+$' -or
+        $package.bin.opencode -notmatch '^(\./)?bin/opencode\.exe$' -or
+        (Get-Content -LiteralPath "$prefix\opencode.cmd" -Raw -ErrorAction Stop) -notmatch 'node_modules[\\/]@opencode[\\/]cli[\\/]bin[\\/]opencode\.exe') {
+        throw 'Unknown npm OpenCode shim. Verify the owning package before repair.'
+    }
+    return @{Prefix=$prefix;Version=$package.version;Exe=(Join-Path $prefix 'node_modules\@opencode\cli\bin\opencode.exe')}
+}
+
+function Invoke-ReparoNpmOpenCodeUser {
+    $ErrorActionPreference='Stop'
+    $who=[Security.Principal.WindowsIdentity]::GetCurrent()
+    if ([Security.Principal.WindowsPrincipal]::new($who).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) -or
+        [Diagnostics.Process]::GetCurrentProcess().SessionId -le 0) { return 30 }
+    if (Get-Process opencode,opencode2 -ErrorAction SilentlyContinue) { return 31 }
+    $owner=Get-ReparoNpmOpenCode
+    if (!$owner) { return 32 }
+    $npm=(Get-Command npm.cmd -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+    $ErrorActionPreference='Continue'
+    $path=(& $npm config get prefix 2>$null | Out-String).Trim()
+    if ($LASTEXITCODE -or $path.TrimEnd('\') -ine $owner.Prefix) {return 32}
+    $version=(& $npm view '@opencode/cli@latest' version 2>$null | Out-String).Trim()
+    if ($LASTEXITCODE -or $version -notmatch '^\d+\.\d+\.\d+$') { return 33 }
+    if ([version]$version -gt [version]$owner.Version) {
+        if (Get-Process opencode,opencode2 -ErrorAction SilentlyContinue) { return 31 }
+        # Same narrow package-script policy as the dedicated npm owner.
+        & $npm install --global --prefix $path "@opencode/cli@$version" '--allow-scripts=@opencode/cli' '--ignore-scripts=false' 2>&1 | Out-Null
+        if ($LASTEXITCODE) { return 34 }
+    } else { $version=$owner.Version }
+    $ErrorActionPreference='Stop'
+    $after=Get-ReparoNpmOpenCode
+    if (!$after -or $after.Version -cne $version) {return 35}
+    $ErrorActionPreference='Continue'
+    $actual=(& $after.Exe --version 2>$null | Out-String).Trim()
+    if ($LASTEXITCODE -or $actual -notmatch ('^(?:opencode\s+)?v?'+[regex]::Escape($version)+'(\s|$)')) {return 36}
+    return 0
+}
+
+function Update-ReparoNpmOpenCode([string[]]$Locks) {
+    $record=@{Software='OpenCode CLI (npm)';Method='npm';PackageId='@opencode/cli'}
+    try {
+        $before=Get-ReparoNpmOpenCode
+        if (!$before) { return }
+        $record.CurrentVersion=$before.Version
+        if ($Locks -contains '@opencode/cli') { Add-ReparoSummaryRecord @record -Bucket Skipped -Reason 'Version locked.';return }
+        Write-ReparoActivity 'Applications' 'Checking the separate npm copy of OpenCode'
+        if (Test-ReparoCurrentProcessElevated) {
+            $shell=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+            $file=Join-Path $PSScriptRoot 'ManagedApps.ps1'
+            $argsText='-NoProfile -NonInteractive -Command ". '''+$file.Replace("'","''")+'''; exit (Invoke-ReparoNpmOpenCodeUser)"'
+            $proc=Start-ReparoProcessWithExplorerToken -ApplicationPath $shell -Arguments $argsText
+            $child=Get-Process -Id $proc.Id -ErrorAction Stop
+            try {
+                [void]$child.Handle
+                if ($child.StartTime.ToUniversalTime().Ticks -ne ([datetime]$proc.CreatedUtc).ToUniversalTime().Ticks) { throw 'OpenCode user worker changed.' }
+                if (!$child.WaitForExit(300000)) { throw 'npm still running. Check the user receipt before retrying.' }
+                $code=$child.ExitCode
+            } finally { $child.Dispose() }
+        } else { $code=Invoke-ReparoNpmOpenCodeUser }
+        if ($code -eq 31) { Add-ReparoSummaryRecord @record -Bucket Skipped -Reason 'OpenCode is in use. Close its clients before retrying.';return }
+        if ($code -ne 0) {
+            $reason=switch ($code) {
+                30 {'Standard signed-in session required.'}
+                32 {'Global npm prefix and registered shim differ.'}
+                33 {'npm could not resolve an exact published version.'}
+                34 {'npm install failed. Check the npm debug log in the user cache.'}
+                35 {'npm version verification failed.'}
+                36 {'The installed OpenCode binary did not report its expected version.'}
+                default {'Check the user worker and npm debug log.'}
+            }
+            throw "OpenCode npm worker exit $code. $reason"
+        }
+        $after=Get-ReparoNpmOpenCode
+        if (!$after -or [version]$after.Version -lt [version]$before.Version) {throw 'OpenCode npm verification failed.'}
+        if ($after.Version -eq $before.Version) { Add-ReparoSummaryNote "OpenCode npm binary already current at $($after.Version).";return }
+        Add-ReparoOutcome -Backend npm -Package $record.Software -Identity $record.PackageId -Outcome changed -Reason 'Manifest and binary verified.' -OldVersion $before.Version -NewVersion $after.Version -Effect version-change
+        Add-ReparoSummaryRecord @record -Version $after.Version -Bucket Updated -Reason 'Manifest and binary verified.' -OutcomeAlreadyRecorded
+    } catch {
+        Add-ReparoSummaryRecord @record -Bucket Failed -Reason $_.Exception.Message
+    }
 }

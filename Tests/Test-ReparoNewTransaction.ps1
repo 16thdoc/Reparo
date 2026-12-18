@@ -32,7 +32,7 @@ try {
     if (-not (Test-Path -LiteralPath (Join-Path $installRoot 'Reparo.ps1') -PathType Leaf)) { throw 'Offline -Install did not create the runtime.' }
     $shim=Join-Path $installRoot 'bin\reparo.cmd'
     $version=@(& $shim -v)
-    if ($LASTEXITCODE -or $version[0] -ne 'Reparo 2.0.1.2' -or $version[2] -ne "Source: $installRoot\Reparo.ps1") {
+    if ($LASTEXITCODE -or $version[0] -ne 'Reparo 2.0.1.4' -or $version[2] -ne "Source: $installRoot\Reparo.ps1") {
         throw 'Staged standalone shim did not resolve the candidate.'
     }
     Invoke-ReparoNewTest -CandidatePath $sourcePath
