@@ -363,3 +363,438 @@ function Select-ReparoPublisherUpdates {
         Add-ReparoSummaryRecord -Bucket $outcome[0] -Software $plan.Name -CurrentVersion $row.CurrentVersion -Version $version -Method 'publisher' -PackageId $row.Id -Reason $outcome[1]
     }
 }
+
+# Only registered app identities may use an interactive update. The provider
+# owns discovery, closure, installation and verification as one operation.
+function Assert-ReparoAppFile([string]$Path,[string]$Publisher) {
+    $file=Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+    if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected application redirect.' }
+    $sig=Get-AuthenticodeSignature -LiteralPath $Path -ErrorAction Stop
+    if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.GetNameInfo('SimpleName',$false) -cne $Publisher) {
+        throw "Expected a valid $Publisher signature."
+    }
+}
+
+function Get-ReparoInteractiveState([string]$Id) {
+    $ErrorActionPreference='Stop'
+    $programs=[Environment]::GetFolderPath('ProgramFiles')
+    switch ($Id) {
+        'Microsoft.Edge' {
+            $client=Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{56EB18F8-B008-4CBD-B6D2-8C97FE7E9062}'
+            $path=Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft\Edge\Application\msedge.exe'
+            if ($client.name -ne 'Microsoft Edge' -or $client.pv -notmatch '^\d+(\.\d+){3}$') { throw 'Edge Stable registration missing.' }
+            Assert-ReparoAppFile $path 'Microsoft Corporation'
+            if ([Diagnostics.FileVersionInfo]::GetVersionInfo($path).ProductVersion -ne $client.pv) {
+                throw 'Edge registration and executable differ. Finish the current Edge restart and check again.'
+            }
+            return @{Version=$client.pv;Image=$path;Launch=$path;Arguments='--restore-last-session'}
+        }
+        'Spotify.Spotify' {
+            $client=Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Spotify'
+            $dir=Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'Spotify'
+            $path=Join-Path $dir 'Spotify.exe'
+            if ($client.Publisher -ne 'Spotify AB' -or $client.InstallLocation.TrimEnd('\') -ine $dir -or
+                $client.DisplayVersion -notmatch '^(\d+(?:\.\d+){3})(?:\.g[a-f0-9]{7,40})?$') { throw 'Unrecognized Spotify user registration.' }
+            $number=$Matches[1]
+            Assert-ReparoAppFile $path 'Spotify AB'
+            if ([Diagnostics.FileVersionInfo]::GetVersionInfo($path).ProductVersion -ne $number) { throw 'Spotify file and user registration disagree.' }
+            return @{Version=$client.DisplayVersion;Image=$path;Launch=$path;Arguments=' '}
+        }
+        'Plex.Plexamp' {
+            $client=Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Plexamp'
+            $dir=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Plexamp'
+            $path=Join-Path $dir 'Plexamp.exe'
+            if ($client.Publisher -ne 'plex' -or $client.InstallLocation.Trim('"').TrimEnd('\') -ine $dir -or
+                $client.DisplayVersion -notmatch '^\d+\.\d+\.\d+$') { throw 'Plexamp user registration does not match.' }
+            Assert-ReparoAppFile $path 'Plex, Inc.'
+            if ([Diagnostics.FileVersionInfo]::GetVersionInfo($path).ProductVersion -ne $client.DisplayVersion) { throw 'Plexamp file and registration disagree.' }
+            return @{Version=$client.DisplayVersion;Image=$path;Launch=$path;Arguments=' '}
+        }
+        'OpenAI.ChatGPT' {
+            $name='OpenAI.Codex'; $family='OpenAI.Codex_2p2nqsd0c76g0'; $appId='App'; $exe='app\ChatGPT.exe'
+        }
+        'Microsoft.Teams' {
+            $name='MSTeams'; $family='MSTeams_8wekyb3d8bbwe'; $appId='MSTeams'; $exe='ms-teams.exe'
+        }
+        default { throw 'Unsupported interactive application.' }
+    }
+    $app=@(Get-AppxPackage -Name $name | Where-Object {
+        $_.PackageFamilyName -ceq $family -and $_.Status -eq 'Ok' -and
+        $_.InstallLocation -ieq (Join-Path $programs "WindowsApps\$($_.PackageFullName)")
+    })
+    if ($app.Count -ne 1) { throw "Missing or ambiguous signed-in $Id package." }
+    $applications=(Get-AppxPackageManifest -Package $app[0].PackageFullName).Package.Applications.Application
+    $helper=$null
+    if ($Id -eq 'OpenAI.ChatGPT') {
+        # The native messaging host has its own app ID. It can remain open
+        # and block registration after the main window exits (AppX event 638).
+        $hostExe='app\resources\plugins\openai-bundled\plugins\chrome\extension-host\windows\x64\extension-host.exe'
+        $entry=@($applications | Where-Object { $_.Id -ceq 'CodexChromeNativeHost' -and $_.Executable.Replace('/','\') -ieq $hostExe })
+        if ($entry.Count -eq 1) { $helper=Join-Path $app[0].InstallLocation $hostExe }
+    }
+    $target=@($applications |
+        Where-Object { $_.Id -ceq $appId -and $_.Executable.Replace('/','\') -ieq $exe })
+    $path=Join-Path $app[0].InstallLocation $exe
+    if ($target.Count -ne 1 -or !(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Could not verify $Id app identity." }
+    return @{Version=[string]$app[0].Version;Name=$name;Family=$family;SignatureKind=$app[0].SignatureKind;Architecture=$app[0].Architecture
+        Image=$path;Helper=$helper;Launch="$env:windir\explorer.exe";Arguments="shell:AppsFolder\$family!$appId"}
+}
+
+function Test-ReparoInteractiveManifest($Id,$Type,$Version,[string]$Manifest) {
+    if ($Version -cnotmatch '\A\d+(?:\.\d+){2,3}(?:\.g[a-f0-9]{7,40})?\z') { return $false }
+    if ($Id -eq 'Spotify.Spotify') {
+        if ($Type -ne 'exe') { return $false }
+        $publisher='Spotify AB'
+        $url='https://download.scdn.co/SpotifyFullSetupX64.exe'
+    } elseif ($Id -eq 'Plex.Plexamp') {
+        if ($Type -ne 'nullsoft' -or $Version -notmatch '^\d+\.\d+\.\d+$') { return $false }
+        $publisher='Plex, Inc.'
+        $url="https://plexamp.plex.tv/desktop/Plexamp-$Version-x86_64-setup.exe"
+    } elseif ($Id -eq 'OpenAI.ChatGPT') {
+        if ($Type -ne 'msix') { return $false }
+        $publisher='OpenAI'
+        $url="https://persistent.oaistatic.com/codex-app-prod/releases/$Version/ChatGPT-x64.msix"
+    } elseif ($Id -eq 'Microsoft.Teams') {
+        if ($Type -ne 'msix') { return $false }
+        $publisher='Microsoft Corporation'
+        $url="https://teamsinstaller.public.onecdn.static.microsoft/production-windows-x64/$Version/MSTeams-x64.msix"
+    } else { return $false }
+    foreach ($key in 'Version','Publisher','Installer Type','Installer Url','Installer SHA256') {
+        $fields=[regex]::Matches($Manifest,"(?im)^[ \t]*$key\:\s*([^\r\n]+)\r?$")
+        if ($fields.Count -ne 1) { return $false }
+        $value=$fields[0].Groups[1].Value.Trim()
+        switch ($key) {
+            'Version'          { if ($value -cne $Version) {return $false} }
+            'Publisher'        { if ($value -cne $publisher) {return $false} }
+            'Installer Type'   { if ($value -ine $Type) {return $false} }
+            'Installer Url'    { if ($value -cne $url) {return $false} }
+            'Installer SHA256' { if ($value -notmatch '^[a-f0-9]{64}$') {return $false} }
+        }
+    }
+    $current=Get-ReparoInteractiveState $Id
+    return [bool]$current.Version
+}
+
+function Assert-ReparoEdgePolicy {
+    if (![Environment]::Is64BitProcess -or $env:PROCESSOR_ARCHITECTURE -ne 'AMD64') { throw 'Edge Stable requires the x64 adapter.' }
+    $guid='{56EB18F8-B008-4CBD-B6D2-8C97FE7E9062}'
+    foreach ($key in 'HKLM:\SOFTWARE\Policies\Microsoft\EdgeUpdate','HKLM:\SOFTWARE\WOW6432Node\Policies\Microsoft\EdgeUpdate') {
+        if (!(Test-Path -LiteralPath $key -ErrorAction Stop)) { continue }
+        $policy=Get-ItemProperty -LiteralPath $key -ErrorAction Stop
+        foreach ($item in $policy.PSObject.Properties) {
+            if (($item.Name -in 'UpdateDefault',"Update$guid" -and $item.Value -ne 1) -or
+                ($item.Name -in "TargetVersionPrefix$guid","TargetChannel$guid","RollbackToTargetVersion$guid" -and $item.Value) -or
+                $item.Name -like 'UpdatesSuppressed*') { throw 'Managed Edge Update policy controls this installation.' }
+        }
+    }
+    $pins=Invoke-ReparoPackageProbe 'pin list --id Microsoft.Edge --exact --source winget'
+    if (!$pins -or $pins -match '(?i)\bMicrosoft\.Edge\b' -or $pins -notmatch '(?i)no pins|no (?:installed )?package found') {
+        throw 'Edge WinGet pin state is locked or unverified.'
+    }
+}
+
+function Get-ReparoEdgeArtifact([string]$Version,[string]$Manifest,$Products) {
+    if ($Version -notmatch '^\d+(\.\d+){3}$' -or $Manifest -notmatch '(?im)^Version:\s*(\S+)\s*$' -or $Matches[1] -cne $Version -or
+        $Manifest -notmatch '(?im)^Publisher:\s*Microsoft Corporation\s*$' -or $Manifest -notmatch '(?im)^\s*Installer Type:\s*msi\s*$') {
+        throw 'WinGet Edge Stable MSI offer changed.'
+    }
+    $hashes=[regex]::Matches($Manifest,'(?im)^\s*Installer SHA256:\s*([a-f0-9]{64})\s*$')
+    $stable=@($Products | Where-Object Product -ceq Stable)
+    if ($hashes.Count -ne 1 -or $stable.Count -ne 1) { throw 'Ambiguous Edge release metadata.' }
+    $release=@($stable[0].Releases | Where-Object { $_.Platform -eq 'Windows' -and $_.Architecture -eq 'x64' -and $_.ProductVersion -ceq $Version })
+    if ($release.Count -ne 1) { throw 'No matching Windows x64 Edge Stable release.' }
+    $assets=@($release[0].Artifacts | Where-Object ArtifactName -eq 'msi')
+    if ($assets.Count -ne 1 -or $assets[0].HashAlgorithm -ne 'SHA256' -or
+        $assets[0].Hash -ine $hashes[0].Groups[1].Value -or
+        ([long]$assets[0].SizeInBytes -le 0 -or [long]$assets[0].SizeInBytes -gt 1GB) -or
+        $assets[0].Location -cnotmatch '\Ahttps://msedge\.sf\.dl\.delivery\.mp\.microsoft\.com/filestreamingservice/files/[a-fA-F0-9-]{36}/MicrosoftEdgeEnterpriseX64\.msi\z') {
+        throw 'Edge URL, architecture, size or SHA-256 disagrees with the trusted release.'
+    }
+    return $assets[0]
+}
+
+function Save-ReparoEdgeMsi([string]$Version,[string]$File) {
+    $ErrorActionPreference='Stop'
+    $ProgressPreference='SilentlyContinue'
+    Assert-ReparoEdgePolicy
+    $manifest=Invoke-ReparoPackageProbe "show --id Microsoft.Edge --exact --source winget --architecture x64 --version $Version"
+    $products=Invoke-RestMethod -UseBasicParsing -Uri 'https://edgeupdates.microsoft.com/api/products?view=enterprise' -TimeoutSec 30 -MaximumRedirection 0
+    $asset=Get-ReparoEdgeArtifact $Version $manifest $products
+    Invoke-WebRequest -UseBasicParsing -Uri $asset.Location -TimeoutSec 300 -MaximumRedirection 0 -OutFile $File
+    if ((Get-Item -LiteralPath $File).Length -ne $asset.SizeInBytes -or (Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash -ine $asset.Hash) {
+        throw 'Edge installer size or SHA-256 mismatch.'
+    }
+    Assert-ReparoAppFile $File 'Microsoft Corporation'
+    Write-ReparoLog "[EDGE] Microsoft and WinGet agree on Edge $Version SHA-256 $($asset.Hash). Microsoft signature valid."
+}
+
+function Test-ReparoImageRunning([string]$Image,[switch]$AnySession) {
+    $session=[Diagnostics.Process]::GetCurrentProcess().SessionId
+    $name=[IO.Path]::GetFileNameWithoutExtension($Image)
+    foreach ($p in @(Get-Process -Name $name -ErrorAction SilentlyContinue)) {
+        try {
+            if (!$p.HasExited -and ($AnySession -or $p.SessionId -eq $session) -and $p.Path -ieq $Image) { return $true }
+        } finally { $p.Dispose() }
+    }
+    return $false
+}
+
+function Restart-ReparoInteractiveApp($Id,$Before) {
+    $state=try { Get-ReparoInteractiveState $Id } catch { $Before }
+    if (!(Test-ReparoImageRunning $state.Image)) {
+        if ($Id -eq 'Plex.Plexamp') { Assert-ReparoAppFile $state.Image 'Plex, Inc.' }
+        if ($Id -eq 'Spotify.Spotify') { Assert-ReparoAppFile $state.Image 'Spotify AB' }
+        if ($Id -eq 'Microsoft.Edge') { Assert-ReparoAppFile $state.Image 'Microsoft Corporation' }
+        if (Test-ReparoCurrentProcessElevated) {
+            $null=Start-ReparoProcessWithExplorerToken -ApplicationPath $state.Launch -Arguments $state.Arguments
+        } else {
+            $start=New-Object Diagnostics.ProcessStartInfo
+            $start.FileName=$state.Launch
+            $start.Arguments=$state.Arguments
+            $start.UseShellExecute=$false
+            $proc=[Diagnostics.Process]::Start($start)
+            if ($proc) { $proc.Dispose() }
+        }
+    }
+    for ($i=0;$i -lt 30;$i++) {
+        Start-Sleep -Milliseconds 500
+        if ((Test-ReparoImageRunning $state.Image)) {
+            Write-ReparoLog "[APP-REOPEN] $Id running in the original session. Version $($state.Version)."
+            return
+        }
+    }
+    throw 'Could not confirm the original application reopened in the signed-in session.'
+}
+
+function Invoke-ReparoInteractiveWorker($Row,[string]$Installer) {
+    if (Test-ReparoCurrentProcessElevated) {
+        return Invoke-ReparoNonElevatedWingetUpdate -Id $Row.Id -Source winget -ExpectedVersion $Row.Version -TimeoutSeconds $WingetTimeoutSeconds
+    }
+    $flags=Get-ReparoUserInstallerFlags -Type $Installer
+    $command='& winget upgrade --id '+(ConvertTo-ReparoPowerShellLiteral $Row.Id)+' --exact --source winget --accept-source-agreements --accept-package-agreements --disable-interactivity --silent'+$flags+'; exit $LASTEXITCODE'
+    return Invoke-ReparoTimedCommand -ShellPath (Resolve-ReparoShell) -Command $command -Section WingetUser -TimeoutSeconds $WingetTimeoutSeconds
+}
+
+# WinGet can be behind the Store. Register only the existing trusted family,
+# never a manifest extracted from a download or a user-writable file.
+function Find-ReparoStagedPackage($Packages,$Before,[string]$Target) {
+    if (!$Before.Family -or $Before.SignatureKind -ne 'Store' -or $Target -notmatch '^\d+(\.\d+){3}$') { return }
+    $qualified=@($Packages | Where-Object {
+        $_.PackageFamilyName -ceq $Before.Family -and $_.SignatureKind -eq 'Store' -and
+        $_.Architecture -eq $Before.Architecture -and $_.Status -in 'Ok','Servicing' -and
+        $_.PackageUserInformation.InstallState -contains 'Staged' -and
+        [version]$_.Version -ge [version]$Target -and [version]$_.Version -gt [version]$Before.Version -and
+        $_.PackageFullName -ceq ('{0}_{1}_{2}__{3}' -f $Before.Name,$_.Version,([string]$Before.Architecture).ToLowerInvariant(),$Before.Family.Split('_')[-1]) -and
+        $_.InstallLocation -ieq (Join-Path ([Environment]::GetFolderPath('ProgramFiles')) "WindowsApps\$($_.PackageFullName)")
+    })
+    if ($qualified.Count -gt 1) { throw 'Multiple staged Store builds. Wait for Windows to finish registration.' }
+    if ($qualified.Count -eq 1) { return $qualified[0] }
+}
+
+function Complete-ReparoStagedPackage($Before,[string]$Target,[string]$Id) {
+    if ($Id -notin 'OpenAI.ChatGPT','Microsoft.Teams' -or !(Test-ReparoCurrentProcessElevated)) { return }
+    $candidate=Find-ReparoStagedPackage @(Get-AppxPackage -AllUsers -Name $Before.Name -ErrorAction Stop) $Before $Target
+    if (!$candidate) { return }
+    $pins=Invoke-ReparoPackageProbe "pin list --id $Id --exact --source winget"
+    if (!$pins -or $pins -notmatch '(?i)no pins|no (?:installed )?package found' -or $pins -match [regex]::Escape($Id)) {
+        throw 'Store activation stopped. Verify the WinGet pin.'
+    }
+    $session=[Diagnostics.Process]::GetCurrentProcess().SessionId
+    if ($session -le 0 -or @(Get-Process explorer -ErrorAction Stop | Where-Object SessionId -ne $session).Count) {
+        throw 'Another desktop is signed in. Store activation deferred.'
+    }
+    $root=[IO.Path]::GetDirectoryName($Before.Image)
+    if ($Id -eq 'OpenAI.ChatGPT') { $root=[IO.Path]::GetDirectoryName($root) }
+    $root+='\'
+    $protected=@(Get-ReparoProtectedProcessIds)
+    $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    foreach ($p in @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object {
+        $_.ExecutablePath -and $_.ExecutablePath.StartsWith($root,[StringComparison]::OrdinalIgnoreCase) -and $_.SessionId -gt 0
+    })) {
+        $owner=Invoke-CimMethod -InputObject $p -MethodName GetOwnerSid -ErrorAction Stop
+        if ($p.ProcessId -in $protected -or $p.SessionId -ne $session -or $owner.ReturnValue -ne 0 -or $owner.Sid -ne $sid) {
+            throw 'Protected or different user process still holds this package.'
+        }
+    }
+    $live=Get-ReparoInteractiveState $Id
+    if ($live.Version -cne $Before.Version) { return }
+    Write-ReparoLog "[ACTIVATE] $Id registering signed Store build $($candidate.Version) for this account. WinGet offered $Target."
+    try {
+        Add-AppxPackage -RegisterByFamilyName -MainPackage $candidate.PackageFullName -ForceTargetApplicationShutdown -ErrorAction Stop
+    } catch {
+        $code=[regex]::Match($_.Exception.Message,'(?i)0x[0-9a-f]{8}').Value
+        throw "Store activation failed $code. Review Windows AppXDeploymentServer events for $Id."
+    }
+    return [string]$candidate.Version
+}
+
+function Test-ReparoInteractiveVersion($Id,[string]$Actual,[string]$Target) {
+    if ($Actual -ceq $Target) { return $true }
+    return ($Id -in 'OpenAI.ChatGPT','Microsoft.Teams' -and $Actual -match '^\d+(\.\d+){3}$' -and [version]$Actual -gt [version]$Target)
+}
+
+function Invoke-ReparoInteractiveUpdate($Row,[switch]$ForceUpdate) {
+    $ErrorActionPreference='Stop'
+    $id=$Row.Id
+    $version=$Row.Version
+    $wasOpen=$false
+    $before=$stage=$msi=$guard=$lock=$null
+    $step='ownership'
+    $edge=$id -eq 'Microsoft.Edge'
+    $result=@{Bucket='Skipped';Reason='Update preflight did not complete.';Code=$null;Changed=$false}
+    try {
+        if ($Row.Source -ne 'winget' -or $version -cnotmatch '\A\d+(?:\.\d+){2,3}(?:\.g[a-f0-9]{7,40})?\z') { throw 'Expected an exact WinGet version.' }
+        if ([Diagnostics.Process]::GetCurrentProcess().SessionId -le 0) { throw 'A signed-in user session is required.' }
+        $before=Get-ReparoInteractiveState $id
+        if ($before.Version -ceq $version) {
+            $result.Bucket='Current'; $result.Reason='Already current at verification.'
+            return $result
+        }
+        if ($before.Version -cne $Row.CurrentVersion -or [version]($before.Version -replace '\.g.*$','') -ge [version]($version -replace '\.g.*$','')) {
+            throw "Inventory changed. Registered $($before.Version), offered $version. Refresh the app list."
+        }
+        if (!$ForceUpdate -and ((Test-ReparoImageRunning $before.Image -AnySession:$edge) -or
+            ($before.Helper -and (Test-ReparoImageRunning $before.Helper)))) {
+            $result.Reason='App open. Quit it or select Force to close and reopen it.'
+            return $result
+        }
+        $step='installer verification'
+        Write-ReparoActivity 'Applications' "Verifying $($Row.Software) $version"
+        if ($edge) {
+            if (!(Test-ReparoCurrentProcessElevated)) { throw 'Administrator privileges required. Check the maintenance service.' }
+            $stage=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) ('Reparo-Edge-'+[guid]::NewGuid().ToString('N'))
+            $null=New-Item -ItemType Directory -Path $stage
+            $msi=Join-Path $stage 'MicrosoftEdgeEnterpriseX64.msi'
+            Save-ReparoEdgeMsi $version $msi
+            $lock=[IO.File]::Open($msi,'Open','Read','Read')
+            Assert-ReparoEdgePolicy
+        } else {
+            $installer=Get-ReparoUserInstaller -Id $id -Source winget -Check ([ref]$guard) -ExpectedVersion $version
+            if (!$installer -or $installer -cnotlike 'interactive-*') { throw "User installer rejected. $guard" }
+        }
+        $step='app closure'
+        $current=Get-ReparoInteractiveState $id
+        if ($current.Version -cne $before.Version -or $current.Image -ine $before.Image) { throw 'App changed during preflight. Refresh inventory.' }
+        if ($ForceUpdate) {
+            if (Test-ReparoCurrentProcessElevated) {
+                $null=Start-ReparoProcessWithExplorerToken -ApplicationPath $before.Launch -Arguments $before.Arguments -CheckWorker
+            }
+            Close-ReparoDesktopPackage -PackageId $id -Software $Row.Software -VerifiedImages @($before.Image) -WasOpen ([ref]$wasOpen)
+            if ($before.Helper -and (Test-ReparoImageRunning $before.Helper)) {
+                Close-ReparoDesktopPackage -PackageId $id -Software $Row.Software -VerifiedImages @($before.Helper)
+                if (Test-ReparoImageRunning $before.Helper) { throw 'Chrome native host still in use by the signed-in app.' }
+            }
+        }
+        if (Test-ReparoImageRunning $before.Image -AnySession:$edge) { throw 'App is still in use. Check other sessions and retry.' }
+        $step='install'
+        Write-ReparoActivity 'Applications' "Installing $($Row.Software) $version"
+        # AppX can commit a staged update on the final process exit.
+        if ($wasOpen -and !$edge) { Start-Sleep -Seconds 2 }
+        $current=Get-ReparoInteractiveState $id
+        $store=$id -in 'OpenAI.ChatGPT','Microsoft.Teams'
+        $registered=$null
+        if ($store -and $ForceUpdate -and $current.Version -ceq $before.Version) {
+            $registered=Complete-ReparoStagedPackage $before $version $id
+            $current=Get-ReparoInteractiveState $id
+        }
+        if ($registered -or (Test-ReparoInteractiveVersion $id $current.Version $version)) {
+            Write-ReparoLog "[ACTIVATE] $id staged update activated on close."
+        } elseif ($current.Version -cne $before.Version) {
+            throw 'App changed after closure. Refresh inventory.'
+        } elseif ($edge) {
+            $log=Join-Path $stage 'edge-msi.log'
+            Write-ReparoLog "[EDGE] In-place update, automatic restart suppressed. MSI log $log"
+            $proc=Start-Process -FilePath "$env:windir\System32\msiexec.exe" -WindowStyle Hidden -PassThru -ArgumentList ('/i "'+$msi+'" /qn /norestart REBOOT=ReallySuppress /L*v "'+$log+'"')
+            try { $proc.WaitForExit(); $result.Code=$proc.ExitCode } finally { $proc.Dispose() }
+            if ($result.Code -notin 0,3010) { throw "Microsoft Edge MSI exited $($result.Code). See the local MSI log." }
+            if ($result.Code -eq 3010) { Add-ReparoSummaryNote 'Edge MSI requested a Windows restart (3010). No reboot was initiated.' }
+        } else {
+            Write-ReparoLog "[USER] $id installing $version with signed-in WinGet ($installer)."
+            $worker=Invoke-ReparoInteractiveWorker $Row $installer
+            $result.Code=$worker.ExitCode
+            # The Store can stage a newer version while WinGet waits for
+            # AppX registration. Never reinstall, downgrade or use an arbitrary path.
+            if ($store -and $ForceUpdate) {
+                for ($probe=0;$probe -lt 4;$probe++) {
+                    if ($probe) { Start-Sleep -Milliseconds 800 }
+                    $live=Get-ReparoInteractiveState $id
+                    if (Test-ReparoInteractiveVersion $id $live.Version $version) { $registered=$live.Version; break }
+                    $registered=Complete-ReparoStagedPackage $before $version $id
+                    if ($registered) { break }
+                }
+                if ($registered -and $worker.ExitCode -ne 0) {
+                    Write-ReparoLog "[ACTIVATE] $id WinGet exit $($worker.ExitCode). Verifying superseding Store registration $registered."
+                    $result.Code=0
+                }
+            }
+            if (!$registered -and ($null -eq $worker.ExitCode -or $worker.ExitCode -ne 0)) {
+                $reason=if ($null -eq $worker.ExitCode) { 'no verified exit' } else { '0x{0:X8}' -f ([long]$worker.ExitCode -band 4294967295L) }
+                if ($worker.Output -match '0x8a150011|hash does not match|SHA-256 mismatch') { $reason+=' installer SHA-256 mismatch' }
+                if ($worker.Output -match '0x80073D02|used by another process') { $reason+=' app files still in use' }
+                if ($worker.PSObject.Properties['SkippedBeforeLaunch']) { $reason+=' '+$worker.Output[0] }
+                throw "Signed-in WinGet returned $reason. Check the local worker receipt."
+            }
+        }
+        $step='installed version verification'
+        $observed='unavailable'
+        for ($attempt=0;$attempt -lt 16;$attempt++) {
+            if ($attempt) { Start-Sleep -Seconds 1 }
+            try { $observed=(Get-ReparoInteractiveState $id).Version } catch { $observed=$_.Exception.Message }
+            if (Test-ReparoInteractiveVersion $id $observed $version) { break }
+        }
+        if (!(Test-ReparoInteractiveVersion $id $observed $version)) { throw "Expected $version, observed $observed. Installer success unconfirmed." }
+        $result.Version=$observed
+        $result.Bucket='Updated'
+        $result.Changed=$true
+        $result.Reason="Verified installed version $observed."
+    } catch {
+        $result.Bucket='Failed'
+        $result.Reason="$step failed. $($_.Exception.Message)"
+        Write-ReparoLog ("[APP-ERROR] {0} {1} at line {2}. {3}" -f $id,$step,$_.InvocationInfo.ScriptLineNumber,$_.Exception.Message)
+    } finally {
+        if ($lock) { $lock.Dispose() }
+        if ($msi) {
+            Remove-Item -LiteralPath $msi -Force -ErrorAction SilentlyContinue
+            if ($result.Changed) { Remove-Item -LiteralPath (Join-Path $stage 'edge-msi.log') -Force -ErrorAction SilentlyContinue }
+            try { [IO.Directory]::Delete($stage,$false) } catch { Write-ReparoLog "[EDGE] Retained diagnostic directory $stage" }
+        }
+        if ($wasOpen) {
+            try {
+                Restart-ReparoInteractiveApp $id $before
+                $result.Reason+=' Reopened in the signed-in session.'
+            } catch {
+                $result.Reason+=" Reopen failed. $($_.Exception.Message)"
+                if ($result.Changed) { $result.Bucket='Pending' }
+            }
+        }
+    }
+    return $result
+}
+
+function Select-ReparoInteractiveUpdates {
+    param([object[]]$Rows,[string[]]$ExcludedIds,[switch]$ForceUpdate,[switch]$PreviewOnly)
+    $handled=@{}
+    foreach ($row in $Rows) {
+        $id=$row.Id
+        if ($id -notin 'Microsoft.Edge','Spotify.Spotify','Plex.Plexamp','OpenAI.ChatGPT','Microsoft.Teams') { $row; continue }
+        if ($handled[$id]) { continue }
+        $handled[$id]=$true
+        $record=@{Software=$row.Software;PackageId=$id;CurrentVersion=$row.CurrentVersion;Version=$row.Version;Method=$row.Method}
+        if ($id -in $ExcludedIds) { $why='Version locked.' }
+        elseif (@($Rows | Where-Object Id -eq $id).Count -ne 1) { $why='Ambiguous WinGet offer. Refresh inventory.' }
+        elseif ($PreviewOnly) { $why='Preview only. No app or package changes.' }
+        else { $why=Get-ReparoProtectedPackageExclusion -Id $id -Software $row.Software }
+        if ($why) { Add-ReparoSummaryRecord @record -Bucket Skipped -Reason $why; continue }
+        $result=Invoke-ReparoInteractiveUpdate $row -ForceUpdate:$ForceUpdate
+        if ($result.Changed) { $record.Version=$result.Version }
+        Write-ReparoLog ("[APP] {0} {1} {2} -> {3} exit={4} {5}" -f $result.Bucket,$id,$row.CurrentVersion,$record.Version,$result.Code,$result.Reason)
+        if ($result.Bucket -eq 'Current') { Add-ReparoSummaryNote "$id already current at $($row.Version)."; continue }
+        $recorded=$result.Changed -or $result.Bucket -eq 'Failed'
+        if ($recorded) {
+            $outcome=if ($result.Changed) { 'changed' } else { 'failed' }
+            $effect=if ($result.Changed) { 'version-change' } else { 'unknown' }
+            Add-ReparoOutcome -Backend $row.Method -Package $row.Software -Identity $id -Outcome $outcome -Reason $result.Reason -OldVersion $row.CurrentVersion -NewVersion $record.Version -Effect $effect -ExitCode $result.Code
+        }
+        Add-ReparoSummaryRecord @record -Bucket $result.Bucket -Reason $result.Reason -OutcomeAlreadyRecorded:$recorded
+    }
+}

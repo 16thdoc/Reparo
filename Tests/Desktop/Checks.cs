@@ -38,15 +38,15 @@ internal static class Checks
         var window = new Dashboard();
         string Offer(string state,string version)=>System.Text.Json.JsonSerializer.Serialize(new {
             channel="desktop-edge",installed=DesktopOffer.Version,available="2.0.0-preview."+version,state,approval=new string('A',64)});
-        string offered=Offer("Available","21");
+        string offered=Offer("Available","22");
         var newer=DesktopOffer.Parse(offered,DesktopOffer.Version);
-        var same=DesktopOffer.Parse(Offer("Current","20"),DesktopOffer.Version);
+        var same=DesktopOffer.Parse(Offer("Current","21"),DesktopOffer.Version);
         var older=DesktopOffer.Parse(Offer("Ahead","7"),DesktopOffer.Version);
         Expect(newer.CanInstall && !same.CanInstall && !older.CanInstall,"desktop offer uses numeric order and never downgrades");
         foreach(string invalidOffer in new[]{offered.Replace("desktop-edge","stable"),Offer("Available","7"),
-            Offer("Current","21"),Offer("Available","018"),Offer("Available","65536"),
+            Offer("Current","22"),Offer("Available","018"),Offer("Available","65536"),
             offered.Replace(new string('A',64),"file.exe"),offered.Replace("}",",\"path\":\"bad\"}"),
-            offered.Replace("preview.20","preview.19")})
+            offered.Replace("preview.21","preview.20")})
         {
             bool rejected=false;
             try { DesktopOffer.Parse(invalidOffer,DesktopOffer.Version); } catch(InvalidDataException) { rejected=true; }
@@ -85,7 +85,7 @@ internal static class Checks
             !Engine.HealthDue(true,null,null,"1",null) && !Engine.HealthDue(true,null,null,null,"1"),
             "per-build health check respects all sharing opt-outs and skips repeats");
         var updateDialog=new DesktopUpdate(window);
-        Expect(window.Title=="Reparo" && updateDialog.Current.Text=="2.0.1 RC3" &&
+        Expect(window.Title=="Reparo" && updateDialog.Current.Text=="2.0.1 RC4" &&
             !window.DesktopVersion.Text.Contains("preview"),"public name and build use the file version");
         foreach (var offer in new[]{older,same,newer})
         {
@@ -289,6 +289,22 @@ internal static class Checks
             File.Delete(Path.Combine(cli.FullName,"pwsh.cmd"));
             cli.Delete();
         }
+        var reportPath=Path.Combine(folder,"update_COMPLETE.log");
+        ActivityState ReadState(int failed,int blocked,int pending,int gaps,bool selected=false)
+        {
+            var sample=new {
+                counts=new {failed,blocked,pending_unknown=pending,evidence_gaps=gaps},
+                desktop_report=new {Skipped=new[]{new {Software="Demo",Reason="prompt-free user worker"}}},
+                attention=new[]{new {backend="syslog",outcome="warning"}}
+            };
+            File.WriteAllText(RunDetails.Receipt(reportPath),System.Text.Json.JsonSerializer.Serialize(sample));
+            return Engine.ClassifyUpdate(RunDetails.Read(reportPath),selected,false,true);
+        }
+        Expect(ReadState(0,0,0,0)==ActivityState.Finished,"telemetry warning and prose independent from installation");
+        Expect(ReadState(0,1,0,0)==ActivityState.Partial && ReadState(0,0,1,0)==ActivityState.Partial &&
+               ReadState(0,0,0,1)==ActivityState.Partial && ReadState(0,0,0,0,true)==ActivityState.Partial,"partial work remains visible");
+        Expect(ReadState(1,0,0,0)==ActivityState.Failed && Engine.ClassifyUpdate(null,false,false,true)==ActivityState.Failed,"failed packages and missing receipt cannot succeed");
+        File.Delete(RunDetails.Receipt(reportPath));
         var local=new DiagnosticLog(folder);
         string log=Path.Combine(folder,"diagnostics.jsonl");
         File.WriteAllText(log,new string('x',DiagnosticLog.MaxBytes));

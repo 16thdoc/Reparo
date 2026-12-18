@@ -187,14 +187,14 @@ function Initialize-ReparoHostModulePath {
 }
 Initialize-ReparoHostModulePath
 
-$script:ReparoVersion = '2.0.1.2'
+$script:ReparoVersion = '2.0.1.3'
 $script:ReparoSourcePath = $PSCommandPath
 $script:ReparoBoundParameters = $PSBoundParameters
 
 function Start-ReparoProcessWithExplorerToken {
     param(
         [Parameter(Mandatory)][string]$ApplicationPath,
-        [Parameter(Mandatory)][string]$Arguments, [switch]$CheckOnly, [switch]$ObserveStartup
+        [Parameter(Mandatory)][string]$Arguments, [switch]$CheckOnly, [switch]$ObserveStartup, [switch]$CheckWorker
     )
 
     if (-not ('ReparoExplorerTokenLauncherV1448' -as [type])) {
@@ -226,6 +226,15 @@ public static class ReparoExplorerTokenLauncherV1448
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint desiredAccess, bool inheritHandle, int processId);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool CloseHandle(IntPtr handle);
     [DllImport("kernel32.dll")] static extern uint WTSGetActiveConsoleSessionId();
+    [DllImport("user32.dll")] static extern IntPtr GetShellWindow();
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
+    static uint ShellPid() {
+        uint pid;
+        IntPtr window = GetShellWindow();
+        if (window == IntPtr.Zero || GetWindowThreadProcessId(window, out pid) == 0 || pid == 0)
+            throw new InvalidOperationException("Unable to verify the signed-in desktop shell.");
+        return pid;
+    }
 
     [DllImport("advapi32.dll", SetLastError = true)] static extern bool GetTokenInformation(IntPtr token, int type, IntPtr buffer, int length, out int needed);
     static int TokenInt(IntPtr token, int type) {
@@ -250,31 +259,32 @@ public static class ReparoExplorerTokenLauncherV1448
     public static bool CurrentIdentityMatches(string expectedSid, int expectedSession) {
         using (var identity = WindowsIdentity.GetCurrent()) { return identity.User != null && IdentityMatches(expectedSid, expectedSession, identity.User.Value, TokenInt(identity.Token, 12), TokenInt(identity.Token, 20), Integrity(identity.Token)); }
     }
-    public static LaunchReceipt Start(string applicationPath, string arguments, int sessionId, bool checkOnly = false, bool observeStartup = false)
+    public static LaunchReceipt Start(string applicationPath, string arguments, int sessionId, bool checkOnly = false, bool observeStartup = false, bool checkWorker = false)
     {
         if (sessionId <= 0) throw new InvalidOperationException("User workers require a verified same-user interactive session; SYSTEM/cross-session launch is unsupported.");
         if ((checkOnly || observeStartup) && WTSGetActiveConsoleSessionId() != (uint)sessionId)
             throw new InvalidOperationException("Local console session required.");
         string expectedSid = WindowsIdentity.GetCurrent().User.Value;
-        Process explorer = null;
-        foreach (var candidate in Process.GetProcessesByName("explorer")) {
-            if (candidate.SessionId != sessionId) { candidate.Dispose(); continue; }
-            if (explorer != null) { candidate.Dispose(); explorer.Dispose(); throw new InvalidOperationException("Ambiguous Explorer identity in intended session; worker blocked."); }
-            explorer = candidate;
-        }
-        if (explorer == null) throw new InvalidOperationException("No Explorer in the intended session; worker blocked.");
+        // Packaged-app activation can start another Explorer. Use only the desktop shell.
+        uint shellPid = ShellPid();
+        Process explorer = Process.GetProcessById(checked((int)shellPid));
         IntPtr processHandle = IntPtr.Zero, token = IntPtr.Zero, primaryToken = IntPtr.Zero;
         try {
             // Process.Handle retains the exact process instance, preventing PID reuse.
             processHandle = explorer.Handle;
             if (processHandle == IntPtr.Zero) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "Unable to open the Explorer process.");
+            if (explorer.SessionId != sessionId || shellPid != ShellPid() ||
+                !String.Equals(explorer.MainModule.FileName, System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Unexpected shell image or session; worker blocked.");
             if (!OpenProcessToken(processHandle, TOKEN_ASSIGN_PRIMARY | TOKEN_DUPLICATE | TOKEN_QUERY, out token)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "Unable to open the Explorer token.");
             using (var identity = new WindowsIdentity(token)) {
                 if (identity.User == null || !IdentityMatches(expectedSid, sessionId, identity.User.Value, TokenInt(token, 12), TokenInt(token, 20), Integrity(token)))
                     throw new InvalidOperationException("Explorer SID/session/integrity/elevation mismatch; worker blocked.");
             }
             if (!DuplicateTokenEx(token, TOKEN_ALL_ACCESS, IntPtr.Zero, SecurityImpersonation, TokenPrimary, out primaryToken)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "Unable to duplicate the Explorer token.");
-            if (checkOnly) return new LaunchReceipt();
+            // Parsec's CheckOnly and ObserveStartup remain console-only. Ordinary
+            // worker preflight validates the exact same identity as worker launch.
+            if (checkOnly || checkWorker) return new LaunchReceipt();
             var startupInfo = new STARTUPINFO(); startupInfo.cb = Marshal.SizeOf(startupInfo);
             PROCESS_INFORMATION processInformation;
             var commandLine = "\"" + applicationPath + "\" " + arguments;
@@ -296,7 +306,7 @@ public static class ReparoExplorerTokenLauncherV1448
     }
 
     $sessionId = (Get-Process -Id $PID -ErrorAction Stop).SessionId
-    return [ReparoExplorerTokenLauncherV1448]::Start($ApplicationPath, $Arguments, $sessionId, [bool]$CheckOnly, [bool]$ObserveStartup)
+    return [ReparoExplorerTokenLauncherV1448]::Start($ApplicationPath, $Arguments, $sessionId, [bool]$CheckOnly, [bool]$ObserveStartup, [bool]$CheckWorker)
 }
 
 # The MSI supplies extra Windows capabilities. Both forms run the same engine.
@@ -736,6 +746,7 @@ function Get-ReparoVersionFlavor {
     # On every runtime version bump, add a fresh Quote/Source pair here instead
     # of reusing the previous version's quote.
     $versionFlavors = @{
+        '2.0.1.3' = [pscustomobject]@{ Quote = 'This is a new day, a new beginning.'; Source = 'Ahsoka Tano, StarWars.com - 15 Star Wars Quotes to Use in Everyday Life'; Art = '  (* )============  AHSOKA  ========( *)' }
         '2.0.1.2' = [pscustomobject]@{ Quote = 'Constant vigilance!'; Source = 'J. K. Rowling, Harry Potter and the Goblet of Fire, chapter 14'; Art = '  .-=====-.   <( @ )>   MAD-EYE   <( @ )>   .-=====-.' }
         '2.0.1.1' = [pscustomobject]@{ Quote = 'I solemnly swear that I am up to no good.'; Source = 'J. K. Rowling, Harry Potter and the Prisoner of Azkaban, chapter 10'; Art = '  /~~|~~|~~/  .: .: .:  HOGWARTS  .: .: .:  /~~|~~|~~/' }
         '2.0.1.0' = [pscustomobject]@{ Quote = 'Mischief managed.'; Source = 'J. K. Rowling, Harry Potter and the Prisoner of Azkaban, chapter 10'; Art = '  .--.  .--.  .--.  | . .> | <. . | . >. |  THE MARAUDER''S MAP' }
@@ -908,7 +919,7 @@ if ($RemainingInclude -and $RemainingInclude.Count -gt 0 -and -not ($Search -or 
 
 function Write-ReparoVersionOutput {
     Write-Host "Reparo $script:ReparoVersion"
-    Write-Host 'Release candidate 3'
+    Write-Host 'Release candidate 4'
     Write-Host "Source: $PSCommandPath"
     $flavor = Get-ReparoVersionFlavor
     Write-Host ('  "{0}"' -f $flavor.Quote)
@@ -6771,17 +6782,19 @@ function Close-ReparoDesktopProcesses {
             continue
         }
         # The retained process handle identifies the original instance even after PID reuse.
-        try { $app.Kill() } catch [InvalidOperationException] { if (-not $app.HasExited) { throw } }
+        try { $app.Kill() } catch { if (-not $app.HasExited -and -not $app.WaitForExit(500)) { throw } }
         if (-not $app.WaitForExit(5000)) { throw "Could not confirm $Package process $($app.Id) exited." }
         Write-ReparoLog ("[APP-CLOSE] {0}: force-closed PID {1} after the grace period." -f $Package, $app.Id)
     }
 }
 
 function Close-ReparoDesktopPackage {
-    param([string]$PackageId, [string]$Software)
+    param([string]$PackageId, [string]$Software, [string[]]$VerifiedImages, [ref]$WasOpen)
     if (-not $Force -or $Preview -or -not $script:ReparoIsWindows) { return }
-    $images = @(Get-ReparoDesktopPackageImages -PackageId $PackageId -Software $Software |
-        Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Sort-Object -Unique)
+    $images = @(if ($VerifiedImages) { $VerifiedImages } else {
+        Get-ReparoDesktopPackageImages -PackageId $PackageId -Software $Software
+    })
+    $images = @($images | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Sort-Object -Unique)
     if (-not $images.Count) { return }
     $names = @($images | ForEach-Object { [Management.Automation.WildcardPattern]::Escape([IO.Path]::GetFileNameWithoutExtension($_)) } | Sort-Object -Unique)
     $targets = New-Object 'System.Collections.Generic.List[Diagnostics.Process]'
@@ -6811,6 +6824,7 @@ function Close-ReparoDesktopPackage {
             }
         }
         if ($targets.Count) {
+            if ($WasOpen) { $WasOpen.Value = $true }
             Write-Info ("Closing {0} for its update. Apps still open after five seconds will be force-closed." -f $PackageId)
             Close-ReparoDesktopProcesses -Processes $targets.ToArray() -Package $PackageId -GraceMilliseconds 5000
         }
@@ -7362,6 +7376,12 @@ function Get-ReparoUserInstaller {
         if ($types.Count -ne 1) { return }
         $type = $types[0].Groups[1].Value.Trim().ToLowerInvariant()
         if ($Check) { $Check.Value = 'Installer type is outside the verified unattended list. Review the publisher package.' }
+        if ($Source -eq 'winget' -and $Id -in 'Spotify.Spotify','Plex.Plexamp','OpenAI.ChatGPT','Microsoft.Teams') {
+            if ($Check) { $Check.Value='Signed-in app ownership or exact installer manifest did not match the offer.' }
+            if (!(Get-Command Test-ReparoInteractiveManifest -CommandType Function -ErrorAction SilentlyContinue)) { return }
+            if (!(Test-ReparoInteractiveManifest $Id $type $target $manifest)) { return }
+            return "interactive-$($type):$target"
+        }
         if ($Source -eq 'msstore' -and $type -eq 'msstore') { return 'msstore' }
         if ($Source -eq 'winget' -and $type -in @('msix','portable')) { return $type }
     } catch { return }
@@ -7391,6 +7411,9 @@ function Get-ReparoUserInstallerFlags {
     param([string]$Type)
     if ($Type -cmatch '\Aportable-zip:([A-Za-z0-9][A-Za-z0-9._+-]{0,127})\z') {
         return " --scope user --installer-type portable --version $($Matches[1]) --skip-dependencies --authentication-mode silent"
+    }
+    if ($Type -cmatch '\Ainteractive-(exe|msix|nullsoft):(\d+(?:\.\d+){2,3}(?:\.g[a-f0-9]{7,40})?)\z') {
+        return " --scope user --installer-type $($Matches[1]) --version $($Matches[2]) --skip-dependencies --authentication-mode silent"
     }
     if ($Type -cnotin @('msstore','msix','portable')) { throw 'No verified prompt-free installer.' }
     return " --scope user --installer-type $Type --skip-dependencies --authentication-mode silent"
@@ -9889,7 +9912,7 @@ function New-ReparoWingetWorkerScript {
         (Get-Command $name -CommandType Function -ErrorAction Stop).ScriptBlock.ToString().Insert(0, "function $name {") + "`n}"
     }
     $userFlags = if ($UserInstaller) { Get-ReparoUserInstallerFlags -Type $UserInstaller } else { '' }
-    $command = '& winget upgrade --id ' + (ConvertTo-ReparoPowerShellLiteral $Id) + ' --exact --source ' + (ConvertTo-ReparoPowerShellLiteral $Source) + ' --include-unknown --accept-source-agreements --accept-package-agreements --disable-interactivity --silent' + $userFlags + $(if ($UserInstaller -cnotlike 'portable-zip:*' -and (Get-Variable -Name Force -ValueOnly -ErrorAction SilentlyContinue)) { ' --force' }) + '; exit $LASTEXITCODE'
+    $command = '& winget upgrade --id ' + (ConvertTo-ReparoPowerShellLiteral $Id) + ' --exact --source ' + (ConvertTo-ReparoPowerShellLiteral $Source) + ' --include-unknown --accept-source-agreements --accept-package-agreements --disable-interactivity --silent' + $userFlags + $(if ($UserInstaller -cnotlike 'portable-zip:*' -and $UserInstaller -cnotlike 'interactive-*' -and (Get-Variable -Name Force -ValueOnly -ErrorAction SilentlyContinue)) { ' --force' }) + '; exit $LASTEXITCODE'
     $launcher = (Get-Command Start-ReparoProcessWithExplorerToken -CommandType Function).ScriptBlock.Ast
     $identityType = $launcher.Find({param($node) $node -is [Management.Automation.Language.StringConstantExpressionAst] -and $node.Value -like '*public static class ReparoExplorerTokenLauncherV1448*'}, $true).Value
     $settings = @{
@@ -10872,7 +10895,19 @@ function Invoke-ReparoCommandStep {
             return
         }
 
+        if ($Section -eq 'Npm') {
+            foreach ($line in $output) {
+                if ($line -match '^\[SKIP\] Npm link: ([a-z0-9@._~/-]+)\. (.+)$') {
+                    Add-ReparoSummaryRecord -Bucket Skipped -Software $Matches[1] -Method 'npm' -PackageId $Matches[1] -Reason $Matches[2]
+                }
+            }
+        }
         if ($Section -eq 'Opencode' -and $exitCode -eq 0) {
+            if ($output -match '^\[OWNER\] OpenCode .+ belongs to WinGet') {
+                Add-ReparoSummaryNote 'The active OpenCode CLI is managed by WinGet (Anomaly.OpenCode).'
+                if ($script:ReparoDesktopPreview) { Update-ReparoNpmOpenCode -Locks $lockedNpmIds }
+                return
+            }
             $opencodeSkip = @($output | ForEach-Object {
                 if ([string]$_ -match '^\[SKIP\] Opencode: (?<Reason>.+)$') { $matches.Reason }
             })
@@ -10945,6 +10980,8 @@ function Invoke-ReparoCommandStep {
             $packageId = $receipt.Groups['Id'].Value
             $failedUpdate = @($pendingUpdates | Where-Object { $_.Id -ieq $packageId } | Select-Object -First 1)
             if ($failedUpdate.Count -eq 0) { continue }
+            # The queue already recorded the actual exception at launch.
+            if ($receipt.Groups['Reason'].Value -eq 'launch') { continue }
             $reason = if ($receipt.Groups['Reason'].Value -eq 'hash') {
                 'Installer SHA-256 mismatch (HRESULT 0x8A150011). WinGet rejected the download. Wait for a corrected package.'
             } elseif ($receipt.Groups['Reason'].Value -eq 'timeout') {
@@ -11388,12 +11425,13 @@ if ($runWingetSections) {
             if ($script:ReparoDesktopPreview -and $wingetPendingUpdates.Count) {
                 $wingetPendingUpdates = @(Select-ReparoManagedUpdates -Rows $wingetPendingUpdates -Locks $lockedWingetIds)
             }
-            if ($script:ReparoDesktopPreview -and ($script:ReparoTargets -or $Force) -and $wingetPendingUpdates.Count) {
+            if ($script:ReparoDesktopPreview -and $wingetPendingUpdates.Count) {
                 $adapters=Join-Path $PSScriptRoot 'Publisher.ps1'
                 if (Test-Path -LiteralPath $adapters -PathType Leaf) {
                     . $adapters
+                    $wingetPendingUpdates=@(Select-ReparoInteractiveUpdates -Rows $wingetPendingUpdates -ExcludedIds $lockedWingetIds -ForceUpdate:$Force -PreviewOnly:$Preview)
                     $wingetPendingUpdates=@(Select-ReparoPublisherUpdates -Rows $wingetPendingUpdates -Explicit:([bool]$script:ReparoTargets) -ForceUpdate:$Force -PreviewOnly:$Preview -ExcludedIds $lockedWingetIds)
-                } elseif ($wingetPendingUpdates.Id -contains 'Parsec.Parsec') {
+                } elseif (@($wingetPendingUpdates | Where-Object { $_.Id -in 'Parsec.Parsec','Microsoft.Edge','Spotify.Spotify','Plex.Plexamp','OpenAI.ChatGPT','Microsoft.Teams' }).Count) {
                     throw 'Publisher adapter missing. Repair the desktop installation.'
                 }
             }
@@ -12092,7 +12130,13 @@ if (-not [string]::IsNullOrWhiteSpace(`$jsonText)) {
             `$rootExit = `$LASTEXITCODE
             `$root = (`$rootOutput | Select-Object -First 1)
             if (`$rootExit -ne 0 -or [string]::IsNullOrWhiteSpace(`$root)) { throw 'npm owning root is unverified; update blocked.' }
+            if (`$property.Name -notmatch '^(?:@[a-z0-9._~-]+/)?[a-z0-9][a-z0-9._~-]*`$') { throw 'Invalid global npm package identity.' }
             `$packagePath = Join-Path `$root `$property.Name
+            `$packageItem = Get-Item -LiteralPath `$packagePath -Force -ErrorAction SilentlyContinue
+            if (`$packageItem -and (`$packageItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                Write-Host "[SKIP] Npm link: `$(`$property.Name). Linked workspace or missing target. Repair the original link before updating."
+                continue
+            }
             if (`$env:OS -eq 'Windows_NT') {
                 try { `$consumers = @(Get-CimInstance Win32_Process -ErrorAction Stop) } catch { throw 'Process visibility unavailable; npm mutation blocked.' }
                 if (@(`$consumers | Where-Object { `$_.Name -match '^(node|npm|codex|opencode)(\.exe)?$' -and -not `$_.CommandLine }).Count) { throw 'Relevant process ownership is inaccessible; npm mutation blocked.' }
@@ -12176,6 +12220,19 @@ if ($opencode) {
     # Only update an npm installation proven to own the active shim. Never force
     # npm onto a standalone, curl, or another package manager's executable.
     $commandDir = Split-Path -Parent $opencode.Source
+    if ($env:OS -eq 'Windows_NT') {
+        $source='Microsoft.Winget.Source_8wekyb3d8bbwe'
+        $leaf="Anomaly.OpenCode_$source"
+        $known=Join-Path $env:LOCALAPPDATA "Microsoft\WinGet\Packages\$leaf\opencode.exe"
+        if ($opencode.Source -ieq $known) {
+            $entry=Get-ItemProperty -LiteralPath "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$leaf" -ErrorAction SilentlyContinue
+            if ($entry.WinGetSourceIdentifier -eq $source -and $entry.WinGetInstallerType -eq 'portable' -and
+                $entry.DisplayVersion -match '^\d+\.\d+\.\d+$') {
+                Write-Host "[OWNER] OpenCode $($entry.DisplayVersion) belongs to WinGet (Anomaly.OpenCode). Use the WinGet package result. No npm replacement."
+                exit 0
+            }
+        }
+    }
     $prefix = if ($env:OS -eq 'Windows_NT') { $commandDir } else { Split-Path -Parent $commandDir }
     $moduleRoot = if ($env:OS -eq 'Windows_NT') { Join-Path $prefix 'node_modules' } else { Join-Path $prefix 'lib/node_modules' }
     $shim = if ($opencode.Source -match '\.(cmd|ps1)$') { Get-Content -LiteralPath $opencode.Source -Raw } else { '' }

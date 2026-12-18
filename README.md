@@ -1,14 +1,21 @@
 # Reparo
 
-## Reparo 2.0.1 RC3
+## Reparo 2.0.1 RC4
 
-RC3 separates verified WinGet updates from pending activation, blocked
+RC4 adds verified in-place Microsoft Edge updates and signed-in Spotify,
+Plexamp, Teams and ChatGPT upgrades. Force closes verified app processes
+after a five-second grace period and reopens the apps that were running.
+Save your work first. The results separate verified changes, pending activation, blocked
 packages and unavailable tools. [Windows verification and pilot checks](Desktop/README.md#verified-app-updates)
 describe the scope. This development build leaves the stable channel alone.
 
+The WinGet, MSIX, MSI and desktop-session changes apply to Windows.
+Native Linux keeps its existing package managers and OpenCode owner checks.
+Both runners skip linked global npm workspaces and report the reason.
+
 The [Windows installer](Desktop/README.md) includes the command-line engine
 and optional app. Windows x64 Setup installs into `C:\Program Files\Reparo`. Open a fresh terminal after an upgrade. Use `reparo -v` to verify
-Reparo 2.0.1.2, release candidate 3, and the running script path. `reparo2` is
+Reparo 2.0.1.3, release candidate 4, and the running script path. `reparo2` is
 a compatibility alias. Both commands run the same engine. CLI-only Windows
 and native Linux use the same numeric release and quotation.
 

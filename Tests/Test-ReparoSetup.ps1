@@ -12,7 +12,7 @@ param(
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 $legacy='Reparo Validation 01a26ec3'
-$title='Reparo Validation RC3 01a26ec3'
+$title='Reparo Validation RC4 01a26ec3'
 $programs=[Environment]::GetFolderPath('ProgramFiles')
 $dir=Join-Path $programs $title
 $priorDir=Join-Path $programs $legacy
@@ -43,7 +43,7 @@ function Read-TestPackage([string]$Path,[string]$Version) {
     return $manifest
 }
 $first=Read-TestPackage $Previous '2.0.1'
-$last=Read-TestPackage $Current '2.0.1.2'
+$last=Read-TestPackage $Current '2.0.1.3'
 function Invoke-SetupProcess($File,$Arguments,$Label,$Expected=0) {
     $process=Start-Process -FilePath $File -ArgumentList $Arguments -WindowStyle Hidden -PassThru
     if(-not $process.WaitForExit(300000)){throw 'Installer still active. Review before proceeding.'}
@@ -145,7 +145,7 @@ Remove-Item -LiteralPath $leasePath
 Test-ValidationClient '--request -WindowsUpdate' 21
 Assert-SetupResult (-not (Get-ScheduledTask -TaskName "$service-*" -ErrorAction SilentlyContinue)) 'One-time worker removed'
 $version=@(& $shim -Version)
-Assert-SetupResult ($LASTEXITCODE -eq 0 -and $version[0] -eq 'Reparo 2.0.1.2' -and $version[1] -eq 'Release candidate 3') 'Installed CLI version'
+Assert-SetupResult ($LASTEXITCODE -eq 0 -and $version[0] -eq 'Reparo 2.0.1.3' -and $version[1] -eq 'Release candidate 4') 'Installed CLI version'
 $primary=Join-Path "$dir\bin" 'reparo-route-validation-01a26ec3.cmd'
 Assert-SetupResult ((Get-FileHash $primary).Hash -eq (Get-FileHash $shim).Hash) 'Both installed shims contain the same launcher'
 $primaryVersion=@(& $primary -v)

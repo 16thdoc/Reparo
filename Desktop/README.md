@@ -1,8 +1,39 @@
-# Reparo 2.0.1 RC3
+# Reparo 2.0.1 RC4
 
 ## Verified app updates
 
-RC3 checks the user registration, exact WinGet offer and installer metadata
+RC4 verifies the registered version after an update. A zero exit code alone
+cannot mark these packages current. Both the CLI and GUI use the same handlers.
+
+* Edge Stable x64 uses Microsoft's enterprise MSI in place. Reparo checks the
+  registered client, file signature, applicable Edge policy, WinGet pins, the
+  exact version and matching SHA-256 in WinGet and the [Microsoft release feed](https://edgeupdates.microsoft.com/api/products?view=enterprise).
+  Setup runs silently with automatic reboot suppressed. Reparo checks the
+  registered version and the actual executable. It never removes the browser.
+* Spotify and Plexamp use the signed-in account's registered installation,
+  matching signed binary and exact user-scoped WinGet manifest. The standard
+  worker checks user, session and token integrity. WinGet verifies the hash.
+  Separate machine or legacy copies remain in place.
+* ChatGPT and Teams use their registered Windows package family. If a newer
+  Store release is already staged, Force can finish [registration for the current account](https://learn.microsoft.com/en-us/powershell/module/appx/add-appxpackage?view=windows-11)
+  through Windows, after checking the matching signed family, architecture,
+  path, version, active desktop and pins. An old or unreadable registration
+  remains a failure. The log records the version Windows actually registered.
+* Normal runs defer an open app. With Force, save work and end calls first.
+  Reparo requests a graceful close, waits five seconds, and can close verified
+  remaining processes in the same account and session. This includes the
+  ChatGPT Chrome native host identified by its package manifest. Reparo leaves
+  the browser and unrelated extensions alone during a ChatGPT-only update.
+  It tries to reopen previously running apps even on installation failure.
+  A missing relaunch stays visible. A new app window cannot guarantee recovery
+  of unsaved work.
+* A separate npm OpenCode CLI installation is checked independently of WinGet.
+  The user worker validates the npm prefix, shim, manifest and binary. Linked
+  global npm workspaces stay outside automatic mutation.
+* The desktop reads package counts from the run receipt. Blocked, unverified
+  and failed work stays visible. Telemetry warnings remain available in the log.
+
+Reparo checks the user registration, exact WinGet offer and installer metadata
 for portable ZIP upgrades. The constrained offer must match its HTTPS ZIP URL,
 version and SHA-256. The standard user worker runs the [WinGet upgrade](https://learn.microsoft.com/windows/package-manager/winget/upgrade)
 with that exact ID, source, version, user scope and portable type. WinGet owns
@@ -44,7 +75,7 @@ With sharing enabled, the first normal launch of each installed build sends a
 health check. Its evidence value covers the maintenance service at that time.
 Complete means running, degraded means registered but not running, and
 unavailable means the status could not be read. The preview field identifies
-the compatibility build number (20 for RC3). The reported engine version is 2.0.1.2. A health check
+the compatibility build number (21 for RC4). The reported engine version is 2.0.1.3. A health check
 does not prove that an update succeeded. Raw MSI and startup logs stay local.
 The optional Windows Reparo.Map module provides the private management
 console. Run `mmap -Help` for offline help or `lumos mmap` in CyberShell.
@@ -57,7 +88,7 @@ npm script policy and active consumers.
 
 
 Reparo for Windows provides one CLI and an optional WPF app. In a fresh
-terminal, `reparo -v` and `reparo2 -Version` identify the same 2.0.1.2 engine,
+terminal, `reparo -v` and `reparo2 -Version` identify the same 2.0.1.3 engine,
 release candidate 2. The second spelling remains a compatibility alias. Older
 open shells may need a fresh machine PATH. Use `Get-Command reparo -All` to
 check which command wins. The source line should point into Program Files.
@@ -191,12 +222,15 @@ attempt. If setup fails, only a verified original or approved installation
 can reopen automatically. Use the retained installer for local repair if
 verification fails.
 
-The public label is 2.0.1 RC3, Windows FileVersion and CLI are 2.0.1.2,
-and the MSI registration uses 2.0.1.2. The compatibility channel uses
-`2.0.0-preview.20` because existing updaters validate that exact grammar.
+The public label is 2.0.1 RC4, Windows FileVersion and CLI are 2.0.1.3,
+and the MSI registration uses 2.0.1.3. The compatibility channel uses
+`2.0.0-preview.21` because existing updaters validate that exact grammar.
 The setup ProductVersion must match the legacy channel version verbatim.
 Build verification checks it before generating a manual offer. Build 15 had
 an incompatible ProductVersion and must be installed directly or superseded.
+
+RC4 pairs two lightsabers with Ahsoka Tano's line from [StarWars.com](https://www.starwars.com/news/15-star-wars-quotes-to-use-in-everyday-life).
+Windows and Linux use the same quote and artwork.
 
 RC3 pairs the magical eye with “Constant vigilance!” from J. K. Rowling,
 *Harry Potter and the Goblet of Fire*, chapter 14. [Quote reference](https://www.hp-lexicon.org/thing/constant-vigilance/).
@@ -450,7 +484,7 @@ and an automatic restart cannot start late.
 
 ## Installer and rollback
 
-Run Reparo-2.0.1-RC3-Setup-x64.exe on Windows x64. Close the app and
+Run Reparo-2.0.1-RC4-Setup-x64.exe on Windows x64. Close the app and
 exit the seal first. The unsigned EXE requires administrator approval, carries
 a self-contained .NET desktop app and installs its embedded MSI. A recognized
 unmanaged Preview 2 is backed up before migration. Unknown contents block

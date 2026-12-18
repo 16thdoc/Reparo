@@ -163,3 +163,5 @@ foreach ($bad in @(@{App='winget:*'},@{App='winget:A';Update=$true},@{ThirdParty
     try { & $guard @bad } catch { $failed=$_.Exception.Message -match 'Use a comma|Scoped updates|separately' }
     Assert-PreviewCheck $failed 'reject mixed or malformed scope before any action'
 }
+
+& "$PSScriptRoot\Test-ReparoInteractiveUpdates.ps1"

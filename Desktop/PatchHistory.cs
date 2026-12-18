@@ -63,7 +63,7 @@ internal record PatchRow(string Group,string Name,string Id,string Method,string
     public string Explanation=>Group=="Updated" && Reason.Equals("updated",StringComparison.OrdinalIgnoreCase) ? "" : State.Reason.Length>0 ? State.Reason : Reason;
 }
 
-internal record RunDetails(PatchRow[] Rows,string[] Notes,string Restart)
+internal record RunDetails(PatchRow[] Rows,string[] Notes,string Restart,ActivityState Status=ActivityState.Partial)
 {
     internal static readonly string[] Groups=["Failed","Pending","Skipped","Updated"];
     internal static string Receipt(string log)=>log[..log.LastIndexOf('_')]+"_repair.json";
@@ -107,7 +107,17 @@ internal record RunDetails(PatchRow[] Rows,string[] Notes,string Restart)
                 ?n.EnumerateArray().Where(s=>s.ValueKind==JsonValueKind.String).Select(s=>s.ToString()).ToArray():[];
             string reboot=root.TryGetProperty("consequences",out var c) && c.ValueKind==JsonValueKind.Object &&
                 c.TryGetProperty("os_reboot",out var r)?r.ToString():"";
-            return new(rows.ToArray(),notes,reboot);
+            var state=ActivityState.Partial;
+            if(root.TryGetProperty("counts",out var counts) && counts.ValueKind==JsonValueKind.Object)
+            {
+                int Count(string key)=>counts.TryGetProperty(key,out var v) && v.ValueKind==JsonValueKind.Number &&
+                    v.TryGetInt32(out int value) && value>=0 ? value : -1;
+                if(Count("failed")>0 || rows.Any(r=>r.Group=="Failed")) state=ActivityState.Failed;
+                else if(Count("failed")==0 && Count("blocked")==0 && Count("pending_unknown")==0 &&
+                        Count("evidence_gaps")==0 && !rows.Any(r=>r.Group=="Pending"))
+                    state=ActivityState.Finished;
+            }
+            return new(rows.ToArray(),notes,reboot,state);
         } catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or ArgumentException){return null;}
     }
 }
