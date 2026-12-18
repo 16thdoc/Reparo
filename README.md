@@ -1,10 +1,14 @@
 # Reparo
 
-## Reparo 2.0.1 RC2
+## Reparo 2.0.1 RC3
+
+RC3 separates verified WinGet updates from pending activation, blocked
+packages and unavailable tools. [Windows verification and pilot checks](Desktop/README.md#verified-app-updates)
+describe the scope. This development build leaves the stable channel alone.
 
 The [Windows installer](Desktop/README.md) includes the command-line engine
 and optional app. Windows x64 Setup installs into `C:\Program Files\Reparo`. Open a fresh terminal after an upgrade. Use `reparo -v` to verify
-Reparo 2.0.1.1, release candidate 2, and the running script path. `reparo2` is
+Reparo 2.0.1.2, release candidate 3, and the running script path. `reparo2` is
 a compatibility alias. Both commands run the same engine. CLI-only Windows
 and native Linux use the same numeric release and quotation.
 

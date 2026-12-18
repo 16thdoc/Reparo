@@ -105,6 +105,9 @@
         <WrapPanel x:Name="FilterBar" Margin="0,0,0,11">
           <RadioButton x:Name="All" Tag="All" IsChecked="True"/>
           <RadioButton x:Name="Issues" Tag="Issues"/>
+          <RadioButton x:Name="Blocked" Tag="Blocked"/>
+          <RadioButton x:Name="RestartApp" Tag="Restart app"/>
+          <RadioButton x:Name="Unavailable" Tag="Unavailable"/>
           <RadioButton x:Name="Updated" Tag="Updated"/>
           <RadioButton x:Name="Skipped" Tag="Skipped"/>
           <RadioButton x:Name="Pending" Tag="Pending"/>

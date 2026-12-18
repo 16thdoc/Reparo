@@ -54,8 +54,8 @@ try {
     $version=@(& $cli -v)
     $rc=$LASTEXITCODE
     $second=@(& $alias -Version)
-    Check-Command ($rc -eq 0 -and $LASTEXITCODE -eq 0 -and $version[0] -eq 'Reparo 2.0.1.1' -and
-        $version[1] -eq 'Release candidate 2' -and $version[2] -eq "Source: $temp\Reparo.ps1" -and
+    Check-Command ($rc -eq 0 -and $LASTEXITCODE -eq 0 -and $version[0] -eq 'Reparo 2.0.1.2' -and
+        $version[1] -eq 'Release candidate 3' -and $version[2] -eq "Source: $temp\Reparo.ps1" -and
         @($version|Where-Object {$_ -match '^Reparo [0-9]'}).Count -eq 1 -and
         ($version -join '|') -ceq ($second -join '|')) 'one version and source for both launcher names'
     $help=@(& $cli -Help)

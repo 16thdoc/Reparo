@@ -136,7 +136,14 @@ internal static class StatusChecks
         expect(viewer.Rows.Items.Count==6 && viewer.Restart.Text=="Restart pending" && viewer.Copy.Visibility==Visibility.Visible &&
             viewer.Retry.Visibility==Visibility.Visible && viewer.Technical.Text.Contains("146.0 → 146.0.1"),"structured report, diagnostic ID, eligible retry and version changes");
         viewer.Issues.IsChecked=true;
-        expect(viewer.Rows.Items.Count==3,"attention isolates errors and blocked items");
+        expect(viewer.Rows.Items.Count==1,"failed filter isolates installer errors");
+        viewer.Blocked.IsChecked=true;
+        expect(viewer.Rows.Items.Count==2,"blocked items separate from errors");
+        var staged=windows with {Reason="Application restart required. Fully quit and reopen the app, then check again."};
+        var absent=terminal with {Reason="optional executable absent in this context"};
+        expect(ResultsWindow.Category(staged)=="Restart app" && ResultsWindow.Category(absent)=="Unavailable" &&
+            ResultsWindow.Summary([agent,firefox,zip,staged,absent]).Contains("1 failed"),"separate pending activation and missing tools");
+        expect(window.RetryTargets([firefox with {Reason="Installer SHA-256 mismatch (HRESULT 0x8A150011)."}]).Length==0,"no blind retry after hash mismatch");
         viewer.Skipped.IsChecked=true;
         expect(viewer.Rows.Items.Count==1,"skipped filter separates actionable blockers");
         viewer.Details.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));

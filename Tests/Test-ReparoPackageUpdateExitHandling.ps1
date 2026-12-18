@@ -152,7 +152,7 @@ foreach ($required in @(
     'REPARO-WINGET-SKIP protected\s*(?<Id>\S+)',
     'Reparo version lock configured',
     'no Winget execution receipt was returned; inspect the section log',
-    'REPARO-WINGET-FAILED\s+(?<Reason>timeout|exit-code|launch)'
+    'REPARO-WINGET-FAILED\s+(?<Reason>timeout|exit-code|launch|hash)'
 )) {
     if (-not $commandStep.Value.Contains($required)) {
         throw "WinGet package receipt accounting is absent: $required"

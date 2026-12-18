@@ -11,10 +11,10 @@ internal record PatchState(string Label,string Reason="",int Attempts=0,string? 
 {
     public string Badge=>Attempts>1 ? $"{Label}  ×{Attempts}" : Label;
     public string Ink=>Label switch {
-        "Error" or "Blocked"=>"#822235", "Skipped" or "Check again"=>"#805011",
+        "Error" or "Blocked"=>"#822235", "Skipped" or "Check again" or "Restart app"=>"#805011",
         "Locked"=>"#644316", "Excluded"=>"#63585D", "New"=>"#325D32", "Updated"=>"#235845", _=>"#34556C" };
     public string Paper=>Label switch {
-        "Error" or "Blocked"=>"#F7DDDA", "Skipped" or "Check again"=>"#F8EAC7",
+        "Error" or "Blocked"=>"#F7DDDA", "Skipped" or "Check again" or "Restart app"=>"#F8EAC7",
         "Locked"=>"#F4E4BC", "Excluded"=>"#EDE6E1", "New"=>"#E0EED3", "Updated"=>"#DBEBDC", _=>"#E1ECF0" };
 }
 
@@ -33,13 +33,17 @@ internal record PatchRow(string Group,string Name,string Id,string Method,string
     public PatchState State {
         get {
             if(Group=="Updated") return new("Updated");
+            if(Group=="Pending" && Has("Application restart required")) return new("Restart app",Reason);
+            if(Group=="Pending" && Has("Installed version unverified")) return new("Check again",Reason);
+            if(Group=="Skipped" && Has("optional executable absent")) return new("Unavailable","Optional tool unavailable in this session.");
+            if(Has("SHA-256 mismatch")) return new("Error",Reason);
             if(Key.Equals("winget:Microsoft.PowerShell",StringComparison.OrdinalIgnoreCase) &&
               (Has("Runtime host protected") || Has("PowerShell deferred upgrade blocked")))
                 return new("Blocked","Reparo protects its PowerShell runtime. Check the installer and channel before upgrading separately.");
             if(Has("No verified prompt-free user installer"))
             {
                 if(Has("Portable ZIP requires separate validation"))
-                    return new("Blocked","WinGet offered a portable ZIP archive. Reparo cannot validate it for unattended installation. Review the publisher’s package.");
+                    return new("Blocked","WinGet offered a portable ZIP archive. Verify the user installation, package version and publisher hash.");
                 if(Has("User inventory did not return"))
                     return new("Blocked","The user inventory did not identify one exact upgrade. Check the package ID and source in the signed-in account.");
                 if(Has("User manifest did not return"))
@@ -79,8 +83,25 @@ internal record RunDetails(PatchRow[] Rows,string[] Notes,string Restart)
                 {
                     if(row.ValueKind!=JsonValueKind.Object) continue;
                     string Field(string key)=>row.TryGetProperty(key,out var v) && v.ValueKind==JsonValueKind.String ? v.GetString()!.Trim() : "";
+                    if(Field("Method")=="wsl/apt" && Field("Reason").StartsWith("apt commands succeeded",StringComparison.OrdinalIgnoreCase)) continue;
                     rows.Add(new(group,Field("Software"),Field("PackageId"),Field("Method"),Field("CurrentVersion"),Field("Version"),Field("Reason")));
                 }
+            }
+            if(root.TryGetProperty("records",out var raw) && raw.ValueKind==JsonValueKind.Object)
+            {
+                var distros=new Dictionary<string,int>(StringComparer.OrdinalIgnoreCase);
+                foreach(var item in raw.EnumerateObject())
+                {
+                    var entry=item.Value;
+                    if(entry.ValueKind!=JsonValueKind.Object || !entry.TryGetProperty("backend",out var b) || b.ValueKind!=JsonValueKind.String ||
+                       b.GetString() is not string key || !key.StartsWith("WslApt:",StringComparison.OrdinalIgnoreCase) ||
+                       !entry.TryGetProperty("outcome",out var o) || !o.ValueEquals("changed") ||
+                       !entry.TryGetProperty("delta",out var d) || d.ValueKind!=JsonValueKind.Object ||
+                       !d.TryGetProperty("effect",out var effect) || !effect.ValueEquals("version-change")) continue;
+                    distros[key[7..]]=distros.GetValueOrDefault(key[7..])+1;
+                }
+                foreach(var (name,count) in distros.OrderBy(p=>p.Key))
+                    rows.Add(new("Updated",name,"","WSL","","",$"{count} dependency updates verified"));
             }
             string[] notes=report.TryGetProperty("Notes",out var n) && n.ValueKind==JsonValueKind.Array
                 ?n.EnumerateArray().Where(s=>s.ValueKind==JsonValueKind.String).Select(s=>s.ToString()).ToArray():[];
