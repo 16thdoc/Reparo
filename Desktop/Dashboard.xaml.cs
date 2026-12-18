@@ -132,7 +132,7 @@ public partial class Dashboard : Window
         var keys=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach(var row in rows)
         {
-            if(row.Group!="Failed" || row.State.Label!="Error" ||
+            if(row.Group!="Failed" || row.State.Label!="Error" || row.Reason.Contains("SHA-256 mismatch",StringComparison.OrdinalIgnoreCase) ||
                 !PatchRow.Known(row.Installed) || !PatchRow.Known(row.Available)) continue;
             var matches=apps.Where(a=>a.Selectable && a.Patch.Label!="Blocked" &&
                 a.Key.Equals(row.Key,StringComparison.OrdinalIgnoreCase) &&
@@ -160,7 +160,7 @@ public partial class Dashboard : Window
             if (hides && p.HasRule) return false;
             if (query.Length!=0 && !new[]{p.Name,p.Key,p.Label,p.Installed,p.Available,p.Patch.Label}.Any(t=>t.Contains(query,StringComparison.OrdinalIgnoreCase))) return false;
             return choice switch {
-                "Needs attention"=>p.Patch.Label is "Blocked" or "Error" or "Check again",
+                "Needs attention"=>p.Patch.Label is "Blocked" or "Error" or "Check again" or "Restart app",
                 "Ready"=>p.Selectable && p.Patch.Label is "Pending" or "New",
                 "Excluded"=>p.HasRule, "Locked"=>p.LockedVersion!=null,
                 "All"=>true, _=>choice==p.Patch.Label
@@ -239,7 +239,7 @@ public partial class Dashboard : Window
         }
         emptyText=result.Issues.Length>0 ? "No selectable apps found. Some checks were incomplete." : "No app updates available.";
         ApplyFilter();
-        int attention=apps.Count(p=>p.Patch.Label is "Blocked" or "Error" or "Check again");
+        int attention=apps.Count(p=>p.Patch.Label is "Blocked" or "Error" or "Check again" or "Restart app");
         Count.Text=$"{apps.Length} app update{(apps.Length==1?"":"s")}"+
             (attention>0?$"  ·  {attention} need{(attention==1?"s":"")} attention":"")+
             (result.Issues.Length>0 ? "  ·  partial check" : "");

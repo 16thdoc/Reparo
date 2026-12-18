@@ -11,11 +11,11 @@
     <Property Id="REBOOT" Value="ReallySuppress"/>
     <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable"/>
     <!-- Windows Installer compares only the first three version fields. Allow
-         RC1 to move to RC2, but refuse to replace another build in this line. -->
+         RC1 or RC2 to move to RC3, but refuse to replace another build in this line. -->
     <Property Id="REPAROPRIORBUILD">
       <RegistrySearch Id="ExistingBuild" Root="HKLM" Key="Software\Reparo\$(Registration)" Name="Build" Type="raw" Bitness="always64"/>
     </Property>
-    <Launch Condition="Installed OR NOT REPAROPRIORBUILD OR REPAROPRIORBUILD &lt; 19"
+    <Launch Condition="Installed OR NOT REPAROPRIORBUILD OR REPAROPRIORBUILD &lt; 20"
             Message="This build of Reparo is already installed or has been superseded."/>
     <Icon Id="Reparo.ico" SourceFile="$(Icon)"/>
     <Property Id="ARPPRODUCTICON" Value="Reparo.ico"/>

@@ -71,8 +71,10 @@ $retryBlock=$ast.Find({ param($n) $n -is [System.Management.Automation.Language.
 if (-not $retryBlock) { throw 'Applicability retry block was not found' }
 function Test-ReparoCurrentProcessElevated { $true }
 function Get-ReparoWingetInstallerOverride { param($Id) $null }
+$script:ReparoDesktopPreview=$false
 function Invoke-ReparoNonElevatedWingetUpdate {
-    param($Id,$Source,$TimeoutSeconds,$Action='upgrade',$InstallerOverride)
+    param($Id,$Source,$TimeoutSeconds,$Action='upgrade',$InstallerOverride,$ExpectedVersion)
+    if ($ExpectedVersion -ne '2') { throw 'Worker target version lost' }
     [void]$script:attempts.Add($Action)
     if ($Action -eq 'install') { throw 'A generic applicability retry must not migrate an installation.' }
     if ($script:retryCase -eq 'unknown') { return [pscustomobject]@{ ExitCode=$null; Output=@('Worker ended without a terminal receipt.') } }

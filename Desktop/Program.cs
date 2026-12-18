@@ -444,7 +444,9 @@ internal sealed class Host : IDisposable
             var notice=settings.Notification(last,current);
             last=current;
             window.Display(current);
-            if (failed) window.Status.Text="Last update needs attention. View results before retrying.  "+string.Join(" ",current.Issues);
+            if (resultFile!=null && RunDetails.Read(resultFile) is {Rows.Length: >0} run)
+                window.Status.Text="Last run   ·   "+ResultsWindow.Summary(run.Rows)+"  "+string.Join(" ",current.Issues);
+            else if (failed) window.Status.Text="Last update needs attention. View results before retrying.  "+string.Join(" ",current.Issues);
             if (tray.Visible && notice.Length>0) tray.ShowBalloonTip(8000,"Reparo",notice,Forms.ToolTipIcon.Info);
             try
             {

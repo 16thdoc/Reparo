@@ -1,4 +1,33 @@
-# Reparo 2.0.1 RC2
+# Reparo 2.0.1 RC3
+
+## Verified app updates
+
+RC3 checks the user registration, exact WinGet offer and installer metadata
+for portable ZIP upgrades. The constrained offer must match its HTTPS ZIP URL,
+version and SHA-256. The standard user worker runs the [WinGet upgrade](https://learn.microsoft.com/windows/package-manager/winget/upgrade)
+with that exact ID, source, version, user scope and portable type. WinGet owns
+archive extraction and hash validation. Even Force leaves those checks in place.
+Ambiguous metadata and unsupported installers stay blocked.
+
+After a WinGet command succeeds, Reparo checks the installed version. An
+unchanged or unreadable version stays pending. An application restart is
+separate from a Windows reboot. Force can close the signed-in user's registered
+Teams package after the normal grace period. Save work and finish calls first.
+If activation remains pending, fully quit and reopen the affected app.
+
+For a hash mismatch, wait for a matching installer and package manifest.
+History excludes integrity failures from quick retry. The private report carries
+the numeric WinGet error and category without the package name or raw output.
+The .NET tool inventory reads its warning stream separately. Results group
+verified WSL dependency changes by distribution and separate absent optional tools.
+
+The WinGet, MSIX, Windows PowerShell and WPF changes apply to the installed
+Windows runner. Native Linux retains its package verification and scheduling
+paths and shares the version, quote and art. Run Test-ReparoAppOutcomes.ps1
+in Windows PowerShell and PowerShell 7, then the desktop viewer checks and
+the isolated installer upgrade before deploying.
+
+## Activity and reporting
 
 The activity strip follows a live process and its creation timestamp. Click the
 progress bar or Activity for recent steps and a diagnostic ID. The bar counts
@@ -15,7 +44,7 @@ With sharing enabled, the first normal launch of each installed build sends a
 health check. Its evidence value covers the maintenance service at that time.
 Complete means running, degraded means registered but not running, and
 unavailable means the status could not be read. The preview field identifies
-the compatibility build number (19 for RC2). The reported engine version is 2.0.1.1. A health check
+the compatibility build number (20 for RC3). The reported engine version is 2.0.1.2. A health check
 does not prove that an update succeeded. Raw MSI and startup logs stay local.
 The optional Windows Reparo.Map module provides the private management
 console. Run `mmap -Help` for offline help or `lumos mmap` in CyberShell.
@@ -28,7 +57,7 @@ npm script policy and active consumers.
 
 
 Reparo for Windows provides one CLI and an optional WPF app. In a fresh
-terminal, `reparo -v` and `reparo2 -Version` identify the same 2.0.1.1 engine,
+terminal, `reparo -v` and `reparo2 -Version` identify the same 2.0.1.2 engine,
 release candidate 2. The second spelling remains a compatibility alias. Older
 open shells may need a fresh machine PATH. Use `Get-Command reparo -All` to
 check which command wins. The source line should point into Program Files.
@@ -162,12 +191,15 @@ attempt. If setup fails, only a verified original or approved installation
 can reopen automatically. Use the retained installer for local repair if
 verification fails.
 
-The public label is 2.0.1 RC2, Windows FileVersion and CLI are 2.0.1.1,
-and the MSI registration uses 2.0.1.1. The compatibility channel uses
-`2.0.0-preview.19` because existing updaters validate that exact grammar.
+The public label is 2.0.1 RC3, Windows FileVersion and CLI are 2.0.1.2,
+and the MSI registration uses 2.0.1.2. The compatibility channel uses
+`2.0.0-preview.20` because existing updaters validate that exact grammar.
 The setup ProductVersion must match the legacy channel version verbatim.
 Build verification checks it before generating a manual offer. Build 15 had
 an incompatible ProductVersion and must be installed directly or superseded.
+
+RC3 pairs the magical eye with “Constant vigilance!” from J. K. Rowling,
+*Harry Potter and the Goblet of Fire*, chapter 14. [Quote reference](https://www.hp-lexicon.org/thing/constant-vigilance/).
 
 RC2 shows a trail across Hogwarts and “I solemnly swear that I am up to no good” from
 J. K. Rowling, *Harry Potter and the Prisoner of Azkaban*, chapter 10.
@@ -418,7 +450,7 @@ and an automatic restart cannot start late.
 
 ## Installer and rollback
 
-Run Reparo-2.0.1-RC2-Setup-x64.exe on Windows x64. Close the app and
+Run Reparo-2.0.1-RC3-Setup-x64.exe on Windows x64. Close the app and
 exit the seal first. The unsigned EXE requires administrator approval, carries
 a self-contained .NET desktop app and installs its embedded MSI. A recognized
 unmanaged Preview 2 is backed up before migration. Unknown contents block

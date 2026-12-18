@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -69,7 +70,16 @@ public partial class ResultsWindow : Window
         if(show){Technical.ScrollToHome();Technical.Focus();}
     }
 
-    internal static string Category(PatchRow row)=>row.Group=="Failed" || row.State.Label=="Blocked" ? "Issues" : row.Group;
+    internal static string Category(PatchRow row)=>row.State.Label switch {
+        "Blocked"=>"Blocked", "Restart app"=>"Restart app", "Unavailable"=>"Unavailable",
+        _=>row.Group=="Failed"?"Issues":row.Group };
+
+    internal static string Summary(IEnumerable<PatchRow> rows)
+    {
+        var counts=rows.GroupBy(Category).ToDictionary(g=>g.Key,g=>g.Count());
+        return string.Join("   ·   ",new[]{"Updated","Issues","Blocked","Restart app","Pending","Skipped","Unavailable"}
+            .Where(counts.ContainsKey).Select(key=>$"{counts[key]} {(key=="Issues"?"failed":key.ToLowerInvariant())}"));
+    }
     private void Filter()
     {
         ShowDetails(false);
@@ -114,7 +124,7 @@ public partial class ResultsWindow : Window
             .TakeWhile(t=>t.StartsWith(' ')).Select(t=>t.Trim()).Where(t=>t.Length>0 && t!="None");
         var notes=data?.Notes??[];
         rows=(data?.Rows??[]).OrderByDescending(r=>focus!=null && r.Key.Equals(focus.Key,StringComparison.OrdinalIgnoreCase))
-            .ThenBy(r=>Category(r) switch {"Issues"=>0,"Pending"=>1,"Skipped"=>2,_=>3}).ToArray();
+            .ThenBy(r=>Category(r) switch {"Issues"=>0,"Blocked"=>1,"Restart app"=>2,"Pending"=>3,"Skipped"=>4,"Unavailable"=>6,_=>5}).ToArray();
         string? advice=interrupted?"Interrupted run. Check availability again before retrying.":
             report.Contains("Skipped automatic restart.",StringComparison.Ordinal)?"Automatic restart skipped. Administrator privileges required.":
             focus?.Patch.Reason??notes.FirstOrDefault(n=>n.StartsWith("Policy blocks") || n.StartsWith("Could not read Windows Update policy") ||
@@ -130,10 +140,13 @@ public partial class ResultsWindow : Window
             string.Join("\n",notes),report,file}.Where(s=>!string.IsNullOrWhiteSpace(s)));
         FilterBar.Visibility=rows.Length>0?Visibility.Visible:Visibility.Collapsed;
         All.Content=$"All   {rows.Length}";
-        Issues.Content=$"Needs attention   {rows.Count(r=>Category(r)=="Issues")}";
-        Updated.Content=$"Updated   {rows.Count(r=>Category(r)=="Updated")}";
-        Skipped.Content=$"Skipped   {rows.Count(r=>Category(r)=="Skipped")}";
-        Pending.Content=$"Pending   {rows.Count(r=>Category(r)=="Pending")}";
+        foreach(var button in FilterBar.Children.OfType<RadioButton>().Where(b=>b!=All))
+        {
+            string key=(string)button.Tag;
+            int count=rows.Count(r=>Category(r)==key);
+            button.Content=$"{(key=="Issues"?"Failed":key)}   {count}";
+            button.Visibility=count==0?Visibility.Collapsed:Visibility.Visible;
+        }
         All.IsChecked=true;
         Filter();
         candidates=interrupted?[]:rows.Where(r=>focus==null || r.Key.Equals(focus.Key,StringComparison.OrdinalIgnoreCase)).ToArray();

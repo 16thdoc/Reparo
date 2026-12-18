@@ -187,7 +187,7 @@ function Initialize-ReparoHostModulePath {
 }
 Initialize-ReparoHostModulePath
 
-$script:ReparoVersion = '2.0.1.1'
+$script:ReparoVersion = '2.0.1.2'
 $script:ReparoSourcePath = $PSCommandPath
 $script:ReparoBoundParameters = $PSBoundParameters
 
@@ -736,6 +736,7 @@ function Get-ReparoVersionFlavor {
     # On every runtime version bump, add a fresh Quote/Source pair here instead
     # of reusing the previous version's quote.
     $versionFlavors = @{
+        '2.0.1.2' = [pscustomobject]@{ Quote = 'Constant vigilance!'; Source = 'J. K. Rowling, Harry Potter and the Goblet of Fire, chapter 14'; Art = '  .-=====-.   <( @ )>   MAD-EYE   <( @ )>   .-=====-.' }
         '2.0.1.1' = [pscustomobject]@{ Quote = 'I solemnly swear that I am up to no good.'; Source = 'J. K. Rowling, Harry Potter and the Prisoner of Azkaban, chapter 10'; Art = '  /~~|~~|~~/  .: .: .:  HOGWARTS  .: .: .:  /~~|~~|~~/' }
         '2.0.1.0' = [pscustomobject]@{ Quote = 'Mischief managed.'; Source = 'J. K. Rowling, Harry Potter and the Prisoner of Azkaban, chapter 10'; Art = '  .--.  .--.  .--.  | . .> | <. . | . >. |  THE MARAUDER''S MAP' }
         '1.4.4.15' = [pscustomobject]@{ Quote = 'I''m one with the Force. The Force is with me.'; Source = 'Rogue One: A Star Wars Story (2016), Chirrut Imwe'; Art = '  o=========o  CHIRRUT''S STAFF' }
@@ -907,7 +908,7 @@ if ($RemainingInclude -and $RemainingInclude.Count -gt 0 -and -not ($Search -or 
 
 function Write-ReparoVersionOutput {
     Write-Host "Reparo $script:ReparoVersion"
-    Write-Host 'Release candidate 2'
+    Write-Host 'Release candidate 3'
     Write-Host "Source: $PSCommandPath"
     $flavor = Get-ReparoVersionFlavor
     Write-Host ('  "{0}"' -f $flavor.Quote)
@@ -2968,7 +2969,9 @@ function Get-ReparoDiagnosticSnapshot {
                 $build = [int]$Matches[1]
             }
         } catch {}
-        $channel = Get-ReparoChannelDiagnostic -Directory (Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Reparo Preview Updates')
+        $history = Get-ReparoChannelDiagnostic -Directory (Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Reparo Preview Updates')
+        # Do not serialize Windows PowerShell's AutomationNull sentinel as {}.
+        if ($history -is [Collections.IDictionary]) { $channel = $history }
     }
     $records = @($View.records.PSObject.Properties | ForEach-Object { $_.Value })
     $groups = @{}
@@ -3014,10 +3017,11 @@ function Get-ReparoDiagnosticSnapshot {
             '^(80070020|80073D02|00000652) |in use|running|busy|process lock' {'busy'; break}
             'excluded|\blocked\b|protected|not selected|ignore|opt.out|automatic updates disabled' {'excluded'; break}
             'missing|absent|not found|not installed' {'missing'; break}
+            'Application restart required' {'busy'; break}
             'reboot|restart required' {'reboot'; break}
             'download failed' {'network'; break}
             'cancel|declin' {'cancelled'; break}
-            'verif|receipt|integrity|hash|compiler|local desktop' {'verification'; break}
+            '^8A150011 |verif|receipt|integrity|hash|SHA-256 mismatch|compiler|local desktop' {'verification'; break}
             'unsupported|not applicable' {'unsupported'; break}
             default { if ($code) {'exit-code'} else {'unknown'} }
         }
@@ -4124,6 +4128,7 @@ function Add-ReparoLegacyOutcome {
     # It establishes a reported command success, never an independently observed delta.
     $outcome = switch ($Bucket) { Updated { 'command-success' }; Failed { 'failed' }; Pending { 'pending' }; default { 'coverage' } }
     if ($Reason -match 'worker status:') { return }
+    elseif ($Bucket -eq 'Skipped' -and $Reason -like 'No verified prompt-free user installer*') { $outcome = 'blocked' }
     elseif ($Bucket -eq 'Skipped' -and $Reason -like 'Version locked*') { $outcome = 'skipped' }
     elseif ($Bucket -eq 'Skipped' -and $Reason -match '(?i)denied|blocked|manual|in use|cannot|could not|privilege|sudo|elevat|lock|protected|unconfirmed') { $outcome = 'blocked' }
     Add-ReparoOutcome -Backend $Method -Package $Software -Identity $PackageId -Outcome $outcome -Reason $Reason
@@ -4270,7 +4275,8 @@ function Get-ReparoRunReport {
         $id = if ($row.package_id) { $row.package_id } else { $row.package }
         $key = "$($row.backend)|$id"
         if ($row.phase -eq 'package') { $names[$key] = $row.package }
-        if ($row.phase -eq 'worker' -or -not $packages.ContainsKey($key)) { $packages[$key] = $row }
+        # A reconciled package result outranks a worker's process exit.
+        if ($row.phase -eq 'package' -or -not $packages.ContainsKey($key)) { $packages[$key] = $row }
     }
     foreach ($row in $records | Where-Object phase -EQ 'command') {
         if ($row.outcome -eq 'command-success') { continue }
@@ -4281,7 +4287,7 @@ function Get-ReparoRunReport {
         }
         if (-not $packages.ContainsKey($key)) { $packages[$key] = $row }
     }
-    $groups = [ordered]@{ Updated=@(); Failed=@(); Skipped=@(); 'Pending or unverified'=@() }
+    $groups = [ordered]@{ Updated=@(); Failed=@(); Blocked=@(); 'Restart app'=@(); 'Unavailable tools'=@(); Skipped=@(); 'Pending or unverified'=@() }
     $distros = @{}
     $actions = @{}
     foreach ($key in @($packages.Keys | Sort-Object)) {
@@ -4299,14 +4305,20 @@ function Get-ReparoRunReport {
             $groups.Updated += "$name  (reported by updater)"
             continue
         }
+        if ($row.backend -eq 'wsl/apt' -and $why -like 'apt commands succeeded*') { continue }
         $group = switch ($row.outcome) {
             failed { 'Failed' }
-            blocked { 'Skipped' }
-            coverage { 'Skipped' }
+            blocked { 'Blocked' }
+            coverage { if ($why -like 'optional executable absent*') { 'Unavailable tools' } else { 'Skipped' } }
+            skipped { 'Skipped' }
+            pending { if ($why -like 'Application restart required*') { 'Restart app' } else { 'Pending or unverified' } }
             default { 'Pending or unverified' }
         }
         $groups[$group] += "$name  -  $why"
         $action = switch -Regex ($why) {
+            'SHA-256 mismatch' { 'Wait for a matching publisher download and WinGet manifest. Keep hash verification on.'; break }
+            'Application restart required' { 'Fully quit and reopen the app, then check again.'; break }
+            'Installed version unverified' { 'Refresh inventory before retrying.'; break }
             'non-elevated|user scope' { 'Run in the signed-in user session.'; break }
             'Select Parsec individually' { 'Choose Parsec in the dashboard or run reparo -App winget:Parsec.Parsec.'; break }
             'Open Parsec locally' { 'Verify the build in Parsec settings.'; break }
@@ -4333,7 +4345,7 @@ function Get-ReparoRunReport {
     }
     "Pending reboot  |  $reboot"
     foreach ($label in $groups.Keys) {
-        if ($label -eq 'Pending or unverified' -and -not $groups[$label]) { continue }
+        if ($label -notin 'Updated','Failed','Skipped' -and -not $groups[$label]) { continue }
         $label
         if (-not $groups[$label]) { '  None' }
         foreach ($line in $groups[$label]) { "  $line" }
@@ -6692,7 +6704,7 @@ function Get-ReparoWingetBlockedReason {
     param([object[]]$Output)
 
     $text = ($Output | ForEach-Object { [string]$_ }) -join [Environment]::NewLine
-    if ($text -match '(?i)(?:remove|rename|move): Access is denied|Access is denied.*Microsoft\\WinGet\\Packages|0x80070020|process cannot access the file because it is being used by another process') {
+    if ($text -match '(?i)(?:remove|rename|move|WinGet package replacement): Access is denied|Access is denied.*Microsoft\\WinGet\\Packages|0x80070020|process cannot access the file because it is being used by another process') {
         return 'Winget could not replace installed package files because they are in use or access was denied.'
     }
 
@@ -6702,6 +6714,17 @@ function Get-ReparoWingetBlockedReason {
 function Get-ReparoDesktopPackageImages {
     param([string]$PackageId, [string]$Software)
 
+    if ($PackageId -eq 'Microsoft.Teams') {
+        # Resolve the installed package for this account, never a process-name
+        # wildcard or a machine-wide package inventory from a different user.
+        try {
+            $app = @(Get-AppxPackage -Name MSTeams -ErrorAction Stop |
+                Where-Object { $_.PackageFamilyName -eq 'MSTeams_8wekyb3d8bbwe' -and
+                    $_.InstallLocation -ieq (Join-Path $env:ProgramFiles "WindowsApps\$($_.PackageFullName)") })
+            if ($app.Count -eq 1) { Join-Path $app[0].InstallLocation 'ms-teams.exe' }
+        } catch { Write-ReparoLog '[APP-CLOSE] Could not verify the Teams package. Leaving it running.' }
+        return
+    }
     if ($PackageId -eq 'EpicGames.EpicGamesLauncher') { $Software = 'Epic Games Launcher' }
     $names = @($PackageId, $Software) | Where-Object { $_ } |
         ForEach-Object { $_ -replace '[^\p{L}\p{Nd}]', '' }
@@ -6798,6 +6821,7 @@ function Close-ReparoDesktopPackage {
 
 function Get-ReparoWingetWorkerFailureReason {
     param([Parameter(Mandatory)][object]$Result)
+    if ($Result.Output -match 'Installer SHA-256 mismatch') { return 'Installer SHA-256 mismatch (HRESULT 0x8A150011). WinGet rejected the download. Wait for a corrected package.' }
 
     $text = (@($Result.Output) | ForEach-Object { [string]$_ }) -join [Environment]::NewLine
     if ($Result.PSObject.Properties['SkippedBeforeLaunch'] -and $Result.SkippedBeforeLaunch) { return $text }
@@ -7272,8 +7296,42 @@ function Invoke-ReparoPackageProbe {
     } finally { $p.Dispose() }
 }
 
+function Test-ReparoPortableOwner {
+    param([string]$Id, [string]$Installed)
+    if ($Id -cnotmatch '\A[A-Za-z0-9][A-Za-z0-9._+-]{0,159}\z' -or !$Installed) { return $false }
+    $source = 'Microsoft.Winget.Source_8wekyb3d8bbwe'
+    $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$($Id)_$source"
+    try {
+        $entry = Get-ItemProperty -LiteralPath $key -ErrorAction Stop
+        return ($entry.WinGetSourceIdentifier -eq $source -and $entry.WinGetInstallerType -eq 'portable' -and
+            $entry.DisplayVersion -ceq $Installed)
+    } catch { return $false }
+}
+
+function Test-ReparoPortableManifest {
+    param([string]$Offer, [string]$Exact, [string]$Version)
+    # Compare the unconstrained offer with the constrained package. Keep the
+    # WinGet archive scanner, nested-file policy and SHA-256 verification on.
+    $first = $null
+    foreach ($text in $Offer,$Exact) {
+        $fields = @{}
+        foreach ($m in [regex]::Matches($text,'(?im)^[ \t]*(Version|Installer Type|Installer Url|Installer SHA256):[ \t]*([^\r\n]*)')) {
+            $key = $m.Groups[1].Value
+            if ($fields.ContainsKey($key)) { return $false }
+            $fields[$key] = $m.Groups[2].Value.Trim()
+        }
+        if ($fields.Count -ne 4 -or $fields.Version -cne $Version -or $fields['Installer Type'] -ine 'portable (zip)' -or
+            $fields['Installer SHA256'] -notmatch '\A[0-9a-f]{64}\z' -or
+            $fields['Installer Url'] -notmatch '\Ahttps://[a-z0-9.-]+/[^?#\s]+\.zip\z') { return $false }
+        if ($first -and ($first['Installer SHA256'] -ine $fields['Installer SHA256'] -or
+                         $first['Installer Url'] -cne $fields['Installer Url'])) { return $false }
+        $first = $fields
+    }
+    return $true
+}
+
 function Get-ReparoUserInstaller {
-    param([string]$Id, [string]$Source, [ref]$Check)
+    param([string]$Id, [string]$Source, [ref]$Check, [string]$ExpectedVersion)
     if ($Check) { $Check.Value = 'User inventory did not return exactly one matching upgrade.' }
     if ($Id -cnotmatch '\A[A-Za-z0-9][A-Za-z0-9._+-]{0,159}\z' -or $Source -notin @('winget','msstore')) { return }
     $selector = "--id $Id --exact --source $Source"
@@ -7284,15 +7342,22 @@ function Get-ReparoUserInstaller {
         $matchesFound = @(ConvertFrom-ReparoWingetTable -Output ($inventory -split '\r?\n') -Method $method |
             Where-Object { $_.Id -ieq $Id -and $_.Source -eq $Source })
         if ($matchesFound.Count -ne 1) { return }
+        $target = [string]$matchesFound[0].Version
+        if ($ExpectedVersion -and $ExpectedVersion -cne $target) { return }
         if ($Check) { $Check.Value = 'User manifest did not return a single readable installer type.' }
         $manifest = Invoke-ReparoUserPackageProbe "show $selector"
         if (-not $manifest) { return }
-        # A nested portable archive needs separate validation. Record its
-        # shape without treating it as a verified plain portable installer.
+        # A ZIP is eligible only for an existing WinGet portable install owned by
+        # this account. Never extract/download it ourselves or run nested setup.
         $types = [regex]::Matches($manifest,'(?im)^[ \t]+Installer Type:[ \t]*([^\r\n]*)\r?$')
         if ($types.Count -eq 1 -and $types[0].Groups[1].Value.Trim() -ieq 'portable (zip)') {
-            if ($Check) { $Check.Value = 'Portable ZIP requires separate validation. Review the publisher package before retrying.' }
-            return
+            if ($Check) { $Check.Value = 'Portable ZIP requires separate validation. Check user ownership, version and publisher hash.' }
+            if ($Source -ne 'winget' -or $target -cnotmatch '\A[A-Za-z0-9][A-Za-z0-9._+-]{0,127}\z' -or
+                !($manifest -match '(?im)^Version:\s*([^\s]+)\s*$') -or $Matches[1] -cne $target) { return }
+            if (!(Test-ReparoPortableOwner $Id $matchesFound[0].CurrentVersion)) { return }
+            $exact = Invoke-ReparoUserPackageProbe "show $selector --version $target --installer-type portable"
+            if (!(Test-ReparoPortableManifest $manifest $exact $target)) { return }
+            return "portable-zip:$target"
         }
         if ($types.Count -ne 1) { return }
         $type = $types[0].Groups[1].Value.Trim().ToLowerInvariant()
@@ -7312,7 +7377,7 @@ function Select-ReparoUserUpdates {
         }
         if ($row.Id -in $ExcludedIds -or (Get-ReparoProtectedPackageExclusion -Id $row.Id -Software $row.Software)) { $row; continue }
         $guard = $null
-        $type = Get-ReparoUserInstaller -Id $row.Id -Source $Source -Check ([ref]$guard)
+        $type = Get-ReparoUserInstaller -Id $row.Id -Source $Source -Check ([ref]$guard) -ExpectedVersion $row.Version
         if (-not $type) {
             $reason = "No verified prompt-free user installer. $guard".Trim()
             Add-ReparoSummaryRecord -Bucket Skipped -Software $row.Software -CurrentVersion $row.CurrentVersion -Version $row.Version -Method $row.Method -PackageId $row.Id -Reason $reason
@@ -7324,6 +7389,9 @@ function Select-ReparoUserUpdates {
 
 function Get-ReparoUserInstallerFlags {
     param([string]$Type)
+    if ($Type -cmatch '\Aportable-zip:([A-Za-z0-9][A-Za-z0-9._+-]{0,127})\z') {
+        return " --scope user --installer-type portable --version $($Matches[1]) --skip-dependencies --authentication-mode silent"
+    }
     if ($Type -cnotin @('msstore','msix','portable')) { throw 'No verified prompt-free installer.' }
     return " --scope user --installer-type $Type --skip-dependencies --authentication-mode silent"
 }
@@ -7393,6 +7461,7 @@ function New-ReparoWingetUpgradeQueueCommand {
 
         $forceArgument = if (Get-Variable -Name Force -ValueOnly -ErrorAction SilentlyContinue) { ' --force' } else { '' }
         if ($update.PSObject.Properties['UserInstaller']) {
+            if ($update.UserInstaller -clike 'portable-zip:*') { $forceArgument = '' }
             $forceArgument += Get-ReparoUserInstallerFlags -Type $update.UserInstaller
         } elseif (Get-Variable -Name ReparoDesktopPreview -Scope Script -ValueOnly -ErrorAction SilentlyContinue) {
             if (Get-Variable -Name ReparoUserRun -Scope Script -ValueOnly -ErrorAction SilentlyContinue) {
@@ -7602,6 +7671,48 @@ function New-ReparoInventoryRecord {
     }
 }
 
+function Get-ReparoGlobalTools {
+    # NativeCommandError in Windows PowerShell can turn a stderr banner
+    # into a terminating error. Keep it separate from the inventory table.
+    $info = New-Object Diagnostics.ProcessStartInfo
+    $info.FileName = (Get-Command dotnet.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+    $info.Arguments = 'tool list --global'
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    $info.EnvironmentVariables['DOTNET_NOLOGO'] = '1'
+    $proc = [Diagnostics.Process]::Start($info)
+    try {
+        $stdout = $proc.StandardOutput.ReadToEndAsync()
+        $stderr = $proc.StandardError.ReadToEndAsync()
+        if (!$proc.WaitForExit(30000)) {
+            if (!$proc.HasExited) { $proc.Kill() }
+            throw 'Global .NET tool inventory timed out.'
+        }
+        if (!$stdout.Wait(2000) -or !$stderr.Wait(2000)) { throw 'Incomplete .NET inventory streams.' }
+        if ($stderr.Result.Trim()) { Write-Verbose -Verbose ('dotnet tool list --global stderr: ' + $stderr.Result.Trim()) }
+        if ($proc.ExitCode -ne 0) {
+            throw ('Global .NET tool inventory failed with exit code ' + $proc.ExitCode + '. Check SDK installation and local stderr.')
+        }
+        ConvertFrom-ReparoGlobalTools $stdout.Result
+    } finally { $proc.Dispose() }
+}
+
+function ConvertFrom-ReparoGlobalTools {
+    param([string]$Text)
+    $body = $false
+    foreach ($line in ($Text -split '\r?\n')) {
+        if ($line -match '^\s*-{3,}[- ]*\s*$') { $body = $true; continue }
+        if (!$body -or !$line.Trim()) { continue }
+        if ($line -notmatch '^\s*([A-Za-z0-9][A-Za-z0-9._-]*)\s+([0-9][A-Za-z0-9.+_-]*)\s+\S+.*$') {
+            throw 'Unrecognized .NET global tools table. No automatic update attempted.'
+        }
+        [pscustomobject]@{Id=$Matches[1];Version=$Matches[2]}
+    }
+    if (!$body) { throw 'Missing .NET global tools table.' }
+}
+
 function ConvertFrom-ReparoWingetInventoryTable {
     param([object[]]$Output)
 
@@ -7654,12 +7765,8 @@ function Get-ReparoForceInventory {
     }
 
     if (Test-ReparoExecutable -Name 'dotnet' -Arguments @('--version')) {
-        $output = @(dotnet tool list --global 2>&1)
-        foreach ($line in $output) {
-            $text = ([string]$line).Trim()
-            if ($text -match '^\s*(\S+)\s+(\S+)\s+(\S+)\s*$' -and $text -notmatch 'Package Id' -and $text -notmatch '^-+$') {
-                [void]$items.Add((New-ReparoInventoryRecord -Software $matches[1] -Id $matches[1] -Version $matches[2] -Method 'dotnet' -Source 'dotnet-tool'))
-            }
+        foreach ($tool in @(Get-ReparoGlobalTools)) {
+            [void]$items.Add((New-ReparoInventoryRecord -Software $tool.Id -Id $tool.Id -Version $tool.Version -Method 'dotnet' -Source 'dotnet-tool'))
         }
     }
 
@@ -9187,7 +9294,9 @@ function Write-ReparoSummary {
     if ($pendingCount -gt 0) {
         Write-ReparoLog ("[SUMMARY] Pending={0}" -f $pendingCount)
         Write-ReparoSummaryTable -Title 'Pending updates' -Rows $script:ReparoSummary['Pending'].ToArray() -IncludeReason
-        Write-Info 'Steam continues queued/download work after Reparo exits. Check Steam Downloads for unconfirmed requests before retrying.'
+        if ($script:ReparoSummary['Pending'].Method -like 'steam*') {
+            Write-Info 'Steam continues queued/download work after Reparo exits. Check Steam Downloads for unconfirmed requests before retrying.'
+        }
     }
     Write-ReparoNotUpdatedReport
 
@@ -9780,7 +9889,7 @@ function New-ReparoWingetWorkerScript {
         (Get-Command $name -CommandType Function -ErrorAction Stop).ScriptBlock.ToString().Insert(0, "function $name {") + "`n}"
     }
     $userFlags = if ($UserInstaller) { Get-ReparoUserInstallerFlags -Type $UserInstaller } else { '' }
-    $command = '& winget upgrade --id ' + (ConvertTo-ReparoPowerShellLiteral $Id) + ' --exact --source ' + (ConvertTo-ReparoPowerShellLiteral $Source) + ' --include-unknown --accept-source-agreements --accept-package-agreements --disable-interactivity --silent' + $userFlags + $(if (Get-Variable -Name Force -ValueOnly -ErrorAction SilentlyContinue) { ' --force' }) + '; exit $LASTEXITCODE'
+    $command = '& winget upgrade --id ' + (ConvertTo-ReparoPowerShellLiteral $Id) + ' --exact --source ' + (ConvertTo-ReparoPowerShellLiteral $Source) + ' --include-unknown --accept-source-agreements --accept-package-agreements --disable-interactivity --silent' + $userFlags + $(if ($UserInstaller -cnotlike 'portable-zip:*' -and (Get-Variable -Name Force -ValueOnly -ErrorAction SilentlyContinue)) { ' --force' }) + '; exit $LASTEXITCODE'
     $launcher = (Get-Command Start-ReparoProcessWithExplorerToken -CommandType Function).ScriptBlock.Ast
     $identityType = $launcher.Find({param($node) $node -is [Management.Automation.Language.StringConstantExpressionAst] -and $node.Value -like '*public static class ReparoExplorerTokenLauncherV1448*'}, $true).Value
     $settings = @{
@@ -9826,6 +9935,14 @@ try {
         'Package command could not start: ' + $result.Receipt.launch_error
     } elseif ($null -eq $result.ExitCode) {
         'Package command exit unavailable; inspect command receipt.'
+    } elseif ($result.ExitCode -eq 0 -and $result.Output -match 'restart the application to complete') {
+        'Restart the application to complete the upgrade.'
+    } elseif ($result.ExitCode -ne 0 -and $result.Output -match '0x80070020|being used by another process') {
+        'The process cannot access the file because it is being used by another process.'
+    } elseif ($result.ExitCode -ne 0 -and $result.Output -match '(?:remove|rename|move): Access is denied|Access is denied.*Microsoft\\WinGet\\Packages') {
+        'WinGet package replacement: Access is denied.'
+    } elseif ($result.ExitCode -ne 0 -and $result.Output -match 'installer hash does not match|0x8a150011') {
+        'Installer SHA-256 mismatch (HRESULT 0x8A150011). WinGet rejected the download. Wait for a corrected package.'
     } else {
         'Package command exited ' + $result.ExitCode + '; package version delta unverified.'
     }
@@ -9850,7 +9967,7 @@ finally {
 }
 
 function Start-ReparoWingetWorker {
-    param([string]$Id, [string]$Source = 'winget', [int]$ParentId = 0, [int]$WaitSeconds = 3600)
+    param([string]$Id, [string]$Source = 'winget', [int]$ParentId = 0, [int]$WaitSeconds = 3600, [string]$ExpectedVersion)
     if ($Id -eq 'Microsoft.PowerShell') {
         Add-ReparoOutcome -Backend winget -Package $Id -Phase worker -Outcome blocked -Reason 'PowerShell owner/channel/technology requires refreshed registration evidence; generic deferred upgrade not started. Preserve the active runtime and LTS channel.'
         $blocked = [InvalidOperationException]::new('PowerShell deferred upgrade blocked: owner/channel/technology is unverified; no automatic reinstall or migration.')
@@ -9861,7 +9978,7 @@ function Start-ReparoWingetWorker {
     $userInstaller = $null
     if (Get-Variable -Name ReparoDesktopPreview -Scope Script -ValueOnly -ErrorAction SilentlyContinue) {
         $guard = $null
-        $userInstaller = Get-ReparoUserInstaller -Id $Id -Source $Source -Check ([ref]$guard)
+        $userInstaller = Get-ReparoUserInstaller -Id $Id -Source $Source -Check ([ref]$guard) -ExpectedVersion $ExpectedVersion
         if (-not $userInstaller) {
             $blocked = [InvalidOperationException]::new("No verified prompt-free user installer. $guard".Trim())
             $blocked.Data['ReparoWorkerOutcome'] = 'prompt-free'
@@ -9905,9 +10022,9 @@ function Start-ReparoWingetWorker {
 
 function Invoke-ReparoNonElevatedWingetUpdate {
     param([Parameter(Mandatory)][string]$Id, [string]$Source='winget',
-          [ValidateSet('upgrade','install')][string]$Action='upgrade', [string]$InstallerOverride, [int]$TimeoutSeconds=0)
+          [ValidateSet('upgrade','install')][string]$Action='upgrade', [string]$InstallerOverride, [int]$TimeoutSeconds=0, [string]$ExpectedVersion)
     if ($Action -ne 'upgrade' -or $InstallerOverride) { throw 'Automatic reinstall/installer override is unavailable in the reliability worker; review package ownership first.' }
-    try { $worker = Start-ReparoWingetWorker -Id $Id -Source $Source }
+    try { $worker = Start-ReparoWingetWorker -Id $Id -Source $Source -ExpectedVersion $ExpectedVersion }
     catch {
         if ($_.Exception.Data['ReparoWorkerOutcome'] -ne 'prompt-free') { throw }
         return [pscustomobject]@{ ExitCode=$null; Output=@($_.Exception.Message); Elapsed=[TimeSpan]::Zero; SkippedBeforeLaunch=$true }
@@ -9937,6 +10054,56 @@ function Invoke-ReparoDeferredWingetUpdate {
     return Start-ReparoWingetWorker -Id $Id -Source $Source -ParentId $WaitForProcessId -WaitSeconds $wait
 }
 
+function Get-ReparoWingetVersionEvidence {
+    param($Row, [switch]$UserScope)
+    $id = [string]$Row.Id
+    $source = [string]$Row.Source
+    if ($id -cnotmatch '\A[A-Za-z0-9][A-Za-z0-9._+-]{0,159}\z' -or $source -notin 'winget','msstore') { return }
+    if ($id -eq 'Microsoft.Teams' -and $source -eq 'winget') {
+        $teams = @(Get-AppxPackage -Name MSTeams -ErrorAction Stop |
+            Where-Object { $_.PackageFamilyName -eq 'MSTeams_8wekyb3d8bbwe' -and $_.Status -eq 'Ok' })
+        if ($teams.Count -eq 1) { return [string]$teams[0].Version }
+        return
+    }
+    if ($UserScope -and $source -eq 'winget' -and (Test-ReparoPortableOwner $id $Row.Version)) {
+        return [string]$Row.Version
+    }
+    $argsText = "list --id $id --exact --source $source"
+    if ($UserScope) { $argsText += ' --scope user' }
+    $text = Invoke-ReparoPackageProbe $argsText
+    if (!$text) { return }
+    $rows = @(ConvertFrom-ReparoWingetListTable -Output ($text -split '\r?\n') |
+        Where-Object { $_.Id -ieq $id -and (!$_.Source -or $_.Source -ieq $source) })
+    if ($rows.Count -eq 1) { return $rows[0].Version }
+}
+
+function Complete-ReparoWingetPackage {
+    param($Row,[switch]$UserScope,[switch]$Activation)
+    $record = @{Software=$Row.Software; CurrentVersion=$Row.CurrentVersion; Version=$Row.Version; Method=$Row.Method; PackageId=$Row.Id}
+    $installed = $null
+    # Delayed AppX registration is common. Retry the read, never the installer.
+    for ($pass=0; $pass -lt 3; $pass++) {
+        if ($pass) { Start-Sleep -Milliseconds (500 * $pass) }
+        try { $installed = Get-ReparoWingetVersionEvidence -Row $Row -UserScope:$UserScope }
+        catch { $installed = $null }
+        if ($installed -and $installed -cnotin @('-','Unknown') -and $installed -cnotmatch '\s|…|\.\.\.' -and
+            $installed -ceq $Row.Version -and $installed -cne $Row.CurrentVersion) {
+            Write-ReparoLog ("[UPDATED] {0}: verified {1} -> {2}" -f $Row.Id,$Row.CurrentVersion,$installed)
+            Add-ReparoOutcome -Backend $Row.Method -Package $Row.Software -Identity $Row.Id -Outcome changed -Reason 'Installed version verified' -OldVersion $Row.CurrentVersion -NewVersion $installed -Effect version-change
+            Add-ReparoSummaryRecord @record -Bucket Updated -Reason 'Installed version verified' -OutcomeAlreadyRecorded
+            return
+        }
+    }
+    if ($Activation) {
+        (Get-ReparoOutcomeLedger).consequences.app_activation = 'pending'
+        $reason = 'Application restart required. Fully quit and reopen the app, then check again.'
+    } else {
+        $reason = 'Installed version unverified. Refresh the app inventory before retrying.'
+    }
+    Write-ReparoLog ("[VERIFY] {0} expected {1}, observed {2}. {3}" -f $Row.Id,$Row.Version,$installed,$reason)
+    Add-ReparoSummaryRecord @record -Bucket Pending -Reason $reason
+}
+
 function Invoke-ReparoWingetPackageQueue {
     param(
         [Parameter(Mandatory)][ValidateSet('Winget', 'Winget(msstore)')][string]$Section,
@@ -9950,6 +10117,17 @@ function Invoke-ReparoWingetPackageQueue {
     foreach ($update in @($PendingUpdates) | Where-Object { $null -ne $_ -and -not [string]::IsNullOrWhiteSpace([string]$_.Id) }) {
         $packageCommand = New-ReparoWingetUpgradeQueueCommand -Section $Section -ExcludedIds $ExcludedIds -PendingUpdates @($update)
         $packageSection = "{0}:{1}" -f $Section, $update.Id
+        $desktopRun = Get-Variable -Name ReparoDesktopPreview -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+        # Route an owned portable directly to the standard worker. Do not
+        # first ask an elevated WinGet to replace files in the user's profile.
+        if ($desktopRun -and !$Preview -and $Section -eq 'Winget' -and !$script:ReparoUserRun -and
+            $update.Id -notin $ExcludedIds -and $update.Id -notin @('Microsoft.PowerShell','SST.OpenCodeDesktop') -and
+            (Test-ReparoPortableOwner $update.Id $update.CurrentVersion) -and
+            !(Get-ReparoProtectedPackageExclusion -Id $update.Id -Software $update.Software)) {
+            [void]$queueOutput.Add("REPARO-WINGET-SKIP non-elevated $($update.Id)")
+            Write-ReparoLog "[USER] $($update.Id) requires the signed-in portable worker."
+            continue
+        }
         try {
         if ($Force -and -not $Preview -and $update.Id -notin $ExcludedIds -and $update.Id -notin @('Microsoft.PowerShell','SST.OpenCodeDesktop') -and
             -not (Get-ReparoProtectedPackageExclusion -Id $update.Id -Software $update.Software)) {
@@ -9958,11 +10136,20 @@ function Invoke-ReparoWingetPackageQueue {
         $packageResult = Invoke-ReparoTimedCommand -ShellPath (Resolve-ReparoShell) -Command $packageCommand -Section $packageSection -TimeoutSeconds $TimeoutSeconds -IgnoreTimeouts:$IgnoreTimeouts
         foreach ($line in @($packageResult.Output)) { [void]$queueOutput.Add([string]$line) }
         $success = @($packageResult.Output | Where-Object { $_ -match '^REPARO-WINGET-UPDATED\s+' })
-        if ($success.Count) { Add-ReparoSectionUpdates -Section $Section -PendingUpdates @($update) }
+        if ($success.Count -and !$packageResult.TimedOut -and $packageResult.ExitCode -eq 0) {
+            if ($desktopRun) {
+                $activate = [bool]($packageResult.Output -match 'restart the application to complete|0x80073D02|staged.*not.*registered')
+                Complete-ReparoWingetPackage -Row $update -UserScope:([bool]$script:ReparoUserRun) -Activation:$activate
+            } else { Add-ReparoSectionUpdates -Section $Section -PendingUpdates @($update) }
+        }
 
 
         if ($packageResult.TimedOut) {
             [void]$queueOutput.Add("REPARO-WINGET-FAILED timeout $($update.Id)")
+        }
+        elseif ($packageResult.ExitCode -ne 0 -and
+            ($packageResult.Output -match '(?i)installer hash does not match|package hash verification failed|0x8a150011\b')) {
+            [void]$queueOutput.Add("REPARO-WINGET-FAILED hash $($update.Id)")
         }
         elseif ($packageResult.ExitCode -ne 0) {
             [void]$queueOutput.Add("REPARO-WINGET-FAILED exit-code $($update.Id) $($packageResult.ExitCode)")
@@ -10654,7 +10841,7 @@ function Invoke-ReparoCommandStep {
         Write-ReparoDebug ("{0} output lines captured: {1}" -f $Section, $output.Count)
         if (Get-Command Add-ReparoOutcome -ErrorAction SilentlyContinue) {
             $activation = @($output | Where-Object { $_ -match '(?i)restart the application to complete|0x80073D02|staged.*not.*registered' })
-            if ($activation.Count) {
+            if ($activation.Count -and !($script:ReparoDesktopPreview -and $Section -in 'Winget','Winget(msstore)')) {
                 (Get-ReparoOutcomeLedger).consequences.app_activation = 'pending'
                 Add-ReparoOutcome -Backend $Section -Package $Section -Phase activation -Outcome staged -Reason ($activation -join '; ') -ExitCode $exitCode -Effect staged
             }
@@ -10750,7 +10937,7 @@ function Invoke-ReparoCommandStep {
         )
         $failedWingetReceipts = @(
             $output |
-                ForEach-Object { [regex]::Match([string]$_, 'REPARO-WINGET-FAILED\s+(?<Reason>timeout|exit-code|launch)\s+(?<Id>\S+)(?:\s+(?<ExitCode>-?\d+))?') } |
+                ForEach-Object { [regex]::Match([string]$_, 'REPARO-WINGET-FAILED\s+(?<Reason>timeout|exit-code|launch|hash)\s+(?<Id>\S+)(?:\s+(?<ExitCode>-?\d+))?') } |
                 Where-Object { $_.Success }
         )
         $failedWingetPackageIds = @($failedWingetReceipts | ForEach-Object { $_.Groups['Id'].Value } | Select-Object -Unique)
@@ -10758,7 +10945,9 @@ function Invoke-ReparoCommandStep {
             $packageId = $receipt.Groups['Id'].Value
             $failedUpdate = @($pendingUpdates | Where-Object { $_.Id -ieq $packageId } | Select-Object -First 1)
             if ($failedUpdate.Count -eq 0) { continue }
-            $reason = if ($receipt.Groups['Reason'].Value -eq 'timeout') {
+            $reason = if ($receipt.Groups['Reason'].Value -eq 'hash') {
+                'Installer SHA-256 mismatch (HRESULT 0x8A150011). WinGet rejected the download. Wait for a corrected package.'
+            } elseif ($receipt.Groups['Reason'].Value -eq 'timeout') {
                 "package timed out after ${TimeoutSeconds}s"
             }
             else {
@@ -10780,6 +10969,9 @@ function Invoke-ReparoCommandStep {
             $pendingUpdates = @($pendingUpdates | Where-Object { $manualWingetPackageIds -notcontains $_.Id })
         }
 
+        if ($nonElevatedWingetPackageIds.Count -and !$nonElevatedWingetReason) {
+            $nonElevatedWingetReason = 'Processing user packages in the signed-in desktop session.'
+        }
         if ($nonElevatedWingetReason) {
             Write-Warning $nonElevatedWingetReason
             Write-ReparoLog ("[WARN] {0}" -f $nonElevatedWingetReason)
@@ -10791,18 +10983,26 @@ function Invoke-ReparoCommandStep {
                         Add-ReparoSummaryRecord -Bucket Skipped -Software $nonElevatedUpdate[0].Software -Method $nonElevatedUpdate[0].Method -PackageId $packageId -Reason 'User-scope request was already non-elevated. Inspect installer requirements before retrying.'
                         continue
                     }
-                    $nonElevatedResult = Invoke-ReparoNonElevatedWingetUpdate -Id $packageId -Source $nonElevatedUpdate[0].Source -TimeoutSeconds $WingetTimeoutSeconds
+                    $nonElevatedResult = Invoke-ReparoNonElevatedWingetUpdate -Id $packageId -Source $nonElevatedUpdate[0].Source -TimeoutSeconds $WingetTimeoutSeconds -ExpectedVersion $nonElevatedUpdate[0].Version
                     if ($null -eq $nonElevatedResult.ExitCode -and -not $nonElevatedResult.PSObject.Properties['SkippedBeforeLaunch']) {
                         $workerReason = Get-ReparoWingetWorkerFailureReason -Result $nonElevatedResult
                         Add-ReparoSummaryRecord -Bucket Pending -Software $nonElevatedUpdate[0].Software -CurrentVersion $nonElevatedUpdate[0].CurrentVersion -Version $nonElevatedUpdate[0].Version -Method $nonElevatedUpdate[0].Method -PackageId $packageId -Reason $workerReason -OutcomeAlreadyRecorded
                         continue
                     }
                     if ($null -ne $nonElevatedResult.ExitCode -and $nonElevatedResult.ExitCode -eq 0) {
-                        Add-ReparoSummaryRecord -Bucket Updated -Software $nonElevatedUpdate[0].Software -CurrentVersion $nonElevatedUpdate[0].CurrentVersion -Version $nonElevatedUpdate[0].Version -Method $nonElevatedUpdate[0].Method -PackageId $packageId -Reason 'updated by non-elevated Explorer-shell worker'
+                        if ($script:ReparoDesktopPreview) {
+                            Complete-ReparoWingetPackage -Row $nonElevatedUpdate[0] -UserScope -Activation:([bool]($nonElevatedResult.Output -match "restart the application"))
+                        } else {
+                            Add-ReparoSummaryRecord -Bucket Updated -Software $nonElevatedUpdate[0].Software -CurrentVersion $nonElevatedUpdate[0].CurrentVersion -Version $nonElevatedUpdate[0].Version -Method $nonElevatedUpdate[0].Method -PackageId $packageId -Reason 'updated by non-elevated Explorer-shell worker'
+                        }
                     }
                     else {
                         $workerReason = Get-ReparoWingetWorkerFailureReason -Result $nonElevatedResult
-                        Add-ReparoSummaryRecord -Bucket Skipped -Software $nonElevatedUpdate[0].Software -CurrentVersion $nonElevatedUpdate[0].CurrentVersion -Version $nonElevatedUpdate[0].Version -Method $nonElevatedUpdate[0].Method -PackageId $packageId -Reason $workerReason
+                        $workerBucket = if ($null -eq $nonElevatedResult.ExitCode -or
+                            $workerReason -match 'files are in use|access was denied|privileges required|not applicable|manual uninstall|non-elevated user session required') {
+                            'Skipped'
+                        } else { 'Failed' }
+                        Add-ReparoSummaryRecord -Bucket $workerBucket -Software $nonElevatedUpdate[0].Software -CurrentVersion $nonElevatedUpdate[0].CurrentVersion -Version $nonElevatedUpdate[0].Version -Method $nonElevatedUpdate[0].Method -PackageId $packageId -Reason $workerReason
                     }
                 }
             }
@@ -10817,20 +11017,28 @@ function Invoke-ReparoCommandStep {
                 $notApplicableUpdate = @($pendingUpdates | Where-Object { $_.Id -ieq $packageId } | Select-Object -First 1)
                 if ($notApplicableUpdate.Count -gt 0) {
                     if (Test-ReparoCurrentProcessElevated) {
-                        $nonElevatedResult = Invoke-ReparoNonElevatedWingetUpdate -Id $packageId -Source $notApplicableUpdate[0].Source -TimeoutSeconds $WingetTimeoutSeconds
+                        $nonElevatedResult = Invoke-ReparoNonElevatedWingetUpdate -Id $packageId -Source $notApplicableUpdate[0].Source -TimeoutSeconds $WingetTimeoutSeconds -ExpectedVersion $notApplicableUpdate[0].Version
                         if ($null -eq $nonElevatedResult.ExitCode -and -not $nonElevatedResult.PSObject.Properties['SkippedBeforeLaunch']) {
                             $workerReason = Get-ReparoWingetWorkerFailureReason -Result $nonElevatedResult
                             Add-ReparoSummaryRecord -Bucket Pending -Software $notApplicableUpdate[0].Software -CurrentVersion $notApplicableUpdate[0].CurrentVersion -Version $notApplicableUpdate[0].Version -Method $notApplicableUpdate[0].Method -PackageId $packageId -Reason $workerReason -OutcomeAlreadyRecorded
                             continue
                         }
                         if ($null -ne $nonElevatedResult.ExitCode -and $nonElevatedResult.ExitCode -eq 0) {
-                            Add-ReparoSummaryRecord -Bucket Updated -Software $notApplicableUpdate[0].Software -CurrentVersion $notApplicableUpdate[0].CurrentVersion -Version $notApplicableUpdate[0].Version -Method $notApplicableUpdate[0].Method -PackageId $packageId -Reason 'updated by non-elevated Explorer-shell worker after elevated applicability retry'
+                            if ($script:ReparoDesktopPreview) {
+                                Complete-ReparoWingetPackage -Row $notApplicableUpdate[0] -UserScope -Activation:([bool]($nonElevatedResult.Output -match "restart the application"))
+                            } else {
+                                Add-ReparoSummaryRecord -Bucket Updated -Software $notApplicableUpdate[0].Software -CurrentVersion $notApplicableUpdate[0].CurrentVersion -Version $notApplicableUpdate[0].Version -Method $notApplicableUpdate[0].Method -PackageId $packageId -Reason 'updated by non-elevated Explorer-shell worker after elevated applicability retry'
+                            }
                             $updatedWingetPackageIds += $packageId
                             continue
                         }
                         if (-not (Get-ReparoWingetNotApplicableReason -Output $nonElevatedResult.Output)) {
                             $workerReason = Get-ReparoWingetWorkerFailureReason -Result $nonElevatedResult
-                            Add-ReparoSummaryRecord -Bucket Skipped -Software $notApplicableUpdate[0].Software -CurrentVersion $notApplicableUpdate[0].CurrentVersion -Version $notApplicableUpdate[0].Version -Method $notApplicableUpdate[0].Method -PackageId $packageId -Reason $workerReason
+                            $workerBucket = if ($null -eq $nonElevatedResult.ExitCode -or
+                                $workerReason -match 'files are in use|access was denied|privileges required|not applicable|manual uninstall|non-elevated user session required') {
+                                'Skipped'
+                            } else { 'Failed' }
+                            Add-ReparoSummaryRecord -Bucket $workerBucket -Software $notApplicableUpdate[0].Software -CurrentVersion $notApplicableUpdate[0].CurrentVersion -Version $notApplicableUpdate[0].Version -Method $notApplicableUpdate[0].Method -PackageId $packageId -Reason $workerReason
                             continue
                         }
                         Add-ReparoSummaryRecord -Bucket Skipped -Software $notApplicableUpdate[0].Software -Method $notApplicableUpdate[0].Method -PackageId $packageId -Reason 'blocked: upgrade not applicable; inspect owner/channel before a separately authorized repair'
@@ -10905,8 +11113,8 @@ function Invoke-ReparoCommandStep {
             Write-Fail "$Section failed with exit code $exitCode"
             Write-ReparoLog ("[ERROR] {0} failed with exit code {1}" -f $Section, $exitCode)
             $failureReason = "exit code $exitCode"
-            $workerError = @($output | Where-Object { $_ -match '^\[WORKER-ERROR\]' } | Select-Object -Last 1)
-            if ($workerError.Count) { $failureReason += '; ' + ($workerError[0] -replace '^\[WORKER-ERROR\] ', '') }
+            $workerError = @($output | Where-Object { $_ -match '^(?:\[CHILD-STDERR\]\s*)?\[WORKER-ERROR\]' } | Select-Object -Last 1)
+            if ($workerError.Count) { $failureReason += '; ' + ($workerError[0] -replace '^(?:\[CHILD-STDERR\]\s*)?\[WORKER-ERROR\] ', '') }
             if ($Section -eq 'WindowsUpdate' -and ($output -join "`n") -match '(?i)0x80070005|E_ACCESSDENIED') {
                 $failureReason += '; Windows Update denied this caller. From SSH/WinRM, rerun locally with reparo -Include WindowsUpdate -Headless; inspect the detached worker log for completion.'
             }
@@ -10926,7 +11134,9 @@ function Invoke-ReparoCommandStep {
             }
             $pendingUpdates = @()
         }
-        Add-ReparoSectionUpdates -Section $Section -PendingUpdates $pendingUpdates
+        if (!($script:ReparoDesktopPreview -and $Section -in 'Winget','Winget(msstore)')) {
+            Add-ReparoSectionUpdates -Section $Section -PendingUpdates $pendingUpdates
+        }
         foreach ($deferredUpdate in $deferredWingetUpdates) {
             try {
                 $deferredResult = Invoke-ReparoDeferredWingetUpdate -Id $deferredUpdate.Id -Source $deferredUpdate.Source -WaitForProcessId $PID -TimeoutSeconds $WingetTimeoutSeconds
@@ -10949,7 +11159,9 @@ function Invoke-ReparoCommandStep {
 
         Write-Done "$Section complete"
         Write-ReparoLog "[DONE] $Section complete"
-        Add-ReparoSectionUpdates -Section $Section -PendingUpdates $pendingUpdates
+        if (!($script:ReparoDesktopPreview -and $Section -in 'Winget','Winget(msstore)')) {
+            Add-ReparoSectionUpdates -Section $Section -PendingUpdates $pendingUpdates
+        }
     }
     catch {
         $message = $_.Exception.Message
@@ -12040,19 +12252,9 @@ if ($lockedDotNetIds.Count -gt 0) {
 Invoke-ReparoCommandStep -Section 'DotNet' -PresenceCmd 'dotnet' -Command @"
 `$ErrorActionPreference = 'Stop'
 `$lockedPackages = $dotNetLockLiteral
-`$tools = dotnet tool list --global 2>`$null
-if (`$LASTEXITCODE -ne 0) {
-    throw 'Unable to list global dotnet tools.'
-}
-
-`$toolIds = @()
-foreach (`$line in `$tools) {
-    if (`$line -match '^\s*(\S+)\s+(\S+)\s+(\S+)\s*$' -and `$line -notmatch 'Package Id' -and `$line -notmatch '^-+$') {
-        `$toolIds += `$matches[1]
-    }
-}
-
-`$toolIds = `$toolIds | Select-Object -Unique
+function ConvertFrom-ReparoGlobalTools { ${function:ConvertFrom-ReparoGlobalTools} }
+function Get-ReparoGlobalTools { ${function:Get-ReparoGlobalTools} }
+`$toolIds = @(Get-ReparoGlobalTools | Select-Object -ExpandProperty Id -Unique)
 if (-not `$toolIds -or `$toolIds.Count -eq 0) {
     Write-Host 'No global dotnet tools found.'
 }

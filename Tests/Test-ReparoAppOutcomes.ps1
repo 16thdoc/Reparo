@@ -1,0 +1,99 @@
+# Isolated RC3 regression suite. No live package actions, processes or app closures.
+$ErrorActionPreference='Stop'
+$tokens=$null; $errors=$null
+$path=Join-Path (Split-Path $PSScriptRoot -Parent) 'Reparo.ps1'
+$ast=[Management.Automation.Language.Parser]::ParseFile($path,[ref]$tokens,[ref]$errors)
+if ($errors) {throw ($errors|Out-String)}
+foreach ($name in 'Test-ReparoPortableManifest','Get-ReparoUserInstaller','Get-ReparoUserInstallerFlags',
+    'ConvertFrom-ReparoWingetTable','ConvertFrom-ReparoWingetListTable','Get-ReparoWingetVersionEvidence',
+    'Complete-ReparoWingetPackage','Invoke-ReparoWingetPackageQueue','Get-ReparoDiagnosticSnapshot',
+    'Get-ReparoRunReport','ConvertFrom-ReparoGlobalTools','Get-ReparoWingetWorkerFailureReason') {
+    $def=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true)
+    if(!$def){throw "Missing $name"}
+    . ([scriptblock]::Create($def.Extent.Text))
+}
+function Check($condition,$why){if(!$condition){throw "FAIL $why"};Write-Output "PASS $why"}
+function Test-ReparoPortableOwner {param($Id,$Installed) $script:owned -and $Installed -ceq $script:installed}
+function Invoke-ReparoUserPackageProbe {
+    param($Arguments)
+    if($Arguments -like 'list *'){return $script:inventory}
+    if($Arguments -like 'show * --version * --installer-type portable'){return $script:exact}
+    if($Arguments -like 'show *'){return $script:offer}
+    throw 'Unexpected probe'
+}
+$owned=$true;$installed='1.0';$inventory='Example Tool  Example.Tool  1.0  2.0 winget'
+$offer=@"
+Version: 2.0
+  Installer Type: portable (zip)
+  Installer Url: https://example.org/releases/tool.zip
+  Installer SHA256: $('a'*64)
+"@
+$exact=$offer
+$approved=Get-ReparoUserInstaller Example.Tool winget -ExpectedVersion '2.0'
+Check ($approved -ceq 'portable-zip:2.0') 'owned portable ZIP bound to an exact offer'
+$flags=Get-ReparoUserInstallerFlags $approved
+Check ($flags -eq ' --scope user --installer-type portable --version 2.0 --skip-dependencies --authentication-mode silent') 'no automatic nested EXE, override or dependency install'
+foreach ($bad in $offer.Replace('https:','http:'),$offer.Replace('.zip','.exe'),$offer.Replace('2.0','2.1'),
+    $offer.Replace('portable (zip)','exe (zip)'),$offer.Replace(('a'*64),('b'*64)),($offer+[Environment]::NewLine+'Installer Type: portable'),
+    $offer.Replace(('a'*64),'x'),$offer.Replace('example.org','user@example.org')) {
+    $exact=$bad
+    Check (!(Get-ReparoUserInstaller Example.Tool winget)) 'reject ambiguous, changed or unsafe portable metadata'
+}
+$exact=$offer;$owned=$false
+Check (!(Get-ReparoUserInstaller Example.Tool winget)) 'no upgrade without registered user ownership'
+$owned=$true
+Check (!(Get-ReparoUserInstaller Example.Tool winget -ExpectedVersion '1.9')) 'stale target rejected'
+$threw=$false
+try {Get-ReparoUserInstallerFlags 'portable-zip:2.0 --override'} catch {$threw=$true}
+Check $threw 'unsafe flags blocked'
+$tools=ConvertFrom-ReparoGlobalTools ("Welcome to .NET X"+[Environment]::NewLine+"Package Id  Version Commands"+[Environment]::NewLine+'-----------------------------'+[Environment]::NewLine+'example.tool  1.1.2  abc, def')
+Check ($tools.Id -eq 'example.tool' -and $tools.Version -eq '1.1.2') 'ignore SDK banners and accept multiple command names'
+Check (@(ConvertFrom-ReparoGlobalTools '----------------').Count -eq 0) 'empty inventory is successful'
+$threw=$false;try{ConvertFrom-ReparoGlobalTools 'System error occurred'}catch{$threw=$true}
+Check $threw 'missing table never treated as successful empty inventory'
+function Write-ReparoLog {}
+function Start-Sleep {}
+function Get-ReparoOutcomeLedger {return $script:ledger}
+function Add-ReparoOutcome {param($Outcome,$OldVersion,$NewVersion) $script:delta="$Outcome $OldVersion $NewVersion"}
+function Add-ReparoSummaryRecord {param($Bucket,$Reason) $script:bucket=$Bucket;$script:why=$Reason}
+function Invoke-ReparoPackageProbe {return $script:versionText}
+$ledger=@{consequences=@{}}
+$row=@(ConvertFrom-ReparoWingetTable @($inventory) winget)[0]
+$versionText="Name          Id           Version"+[Environment]::NewLine+"Example Tool  Example.Tool 1.0"
+Complete-ReparoWingetPackage $row
+Check ($bucket -eq 'Pending' -and $why -match 'unverified') 'no success for the old version'
+Complete-ReparoWingetPackage $row -Activation
+Check ($bucket -eq 'Pending' -and $why -match 'Application restart' -and $ledger.consequences.app_activation -eq 'pending') 'staged package needs an app restart'
+$versionText=$versionText.Replace('1.0','2.0')
+Complete-ReparoWingetPackage $row
+Check ($bucket -eq 'Updated' -and $delta -eq 'changed 1.0 2.0') 'fresh version proof'
+$installed='2.0';$versionText=''
+Complete-ReparoWingetPackage $row -UserScope
+Check ($bucket -eq 'Updated') 'verify the per-user registration'
+$script:ReparoDesktopPreview=$true; $script:ReparoUserRun=$false; $Force=$true;$Preview=$false
+function Resolve-ReparoShell {'test'}
+function Get-ReparoProtectedPackageExclusion {}
+function New-ReparoWingetUpgradeQueueCommand {'mock'}
+function Close-ReparoDesktopPackage { $script:closed=$true }
+function Invoke-ReparoTimedCommand {
+    $script:called=$true
+    [pscustomobject]@{Output=@('Installer hash does not match; this cannot be overridden when running as admin');ExitCode=1;TimedOut=$false}
+}
+$installed='1.0';$called=$false;$closed=$false
+$result=Invoke-ReparoWingetPackageQueue Winget @($row)
+Check (!$closed -and !$called -and $result.Output -contains 'REPARO-WINGET-SKIP non-elevated Example.Tool') 'no elevated attempt for a user portable'
+$owned=$false
+$result=Invoke-ReparoWingetPackageQueue Winget @($row)
+Check ($result.Output -contains 'REPARO-WINGET-FAILED hash Example.Tool') 'hash mismatch survives wrapper exit 1'
+$reason=Get-ReparoWingetWorkerFailureReason ([pscustomobject]@{Output=@('Installer SHA-256 mismatch');ExitCode=1})
+$view=[pscustomobject]@{records=[pscustomobject]@{
+    a=@{backend='winget';package='private-app';phase='package';outcome='failed';reason=$reason}
+    b=@{backend='winget';package='example';phase='package';outcome='pending';reason='Application restart required.'}
+    c=@{backend='composer';package='Composer';phase='package';outcome='coverage';reason='optional executable absent in this context'}
+};consequences=@{os_reboot='not-observed'};evidence_health='complete'}
+$d=Get-ReparoDiagnosticSnapshot $view 'SELECTED APPS' $true
+$wire=$d|ConvertTo-Json -Depth 8 -Compress
+Check ($wire -match '"channel":null' -and $wire -notmatch 'private-app' -and $d.issues[0].reason -eq 'verification' -and $d.issues[0].code -eq [Convert]::ToInt64('8A150011',16)) 'actionable Map HRESULT with privacy and explicit null'
+Check ($d.issues[1].reason -eq 'busy' -and $d.reboot -eq 'not-observed') 'application activation does not request OS reboot'
+$lines=@(Get-ReparoRunReport $view)
+Check ($lines -contains 'Unavailable tools' -and $lines -contains 'Restart app' -and $lines -match 'Keep hash verification') 'separate optional tools and app restarts in final report'
