@@ -38,15 +38,15 @@ internal static class Checks
         var window = new Dashboard();
         string Offer(string state,string version)=>System.Text.Json.JsonSerializer.Serialize(new {
             channel="desktop-edge",installed=DesktopOffer.Version,available="2.0.0-preview."+version,state,approval=new string('A',64)});
-        string offered=Offer("Available","22");
+        string offered=Offer("Available","23");
         var newer=DesktopOffer.Parse(offered,DesktopOffer.Version);
-        var same=DesktopOffer.Parse(Offer("Current","21"),DesktopOffer.Version);
+        var same=DesktopOffer.Parse(Offer("Current","22"),DesktopOffer.Version);
         var older=DesktopOffer.Parse(Offer("Ahead","7"),DesktopOffer.Version);
         Expect(newer.CanInstall && !same.CanInstall && !older.CanInstall,"desktop offer uses numeric order and never downgrades");
         foreach(string invalidOffer in new[]{offered.Replace("desktop-edge","stable"),Offer("Available","7"),
-            Offer("Current","22"),Offer("Available","018"),Offer("Available","65536"),
+            Offer("Current","23"),Offer("Available","018"),Offer("Available","65536"),
             offered.Replace(new string('A',64),"file.exe"),offered.Replace("}",",\"path\":\"bad\"}"),
-            offered.Replace("preview.21","preview.20")})
+            offered.Replace("preview.22","preview.21")})
         {
             bool rejected=false;
             try { DesktopOffer.Parse(invalidOffer,DesktopOffer.Version); } catch(InvalidDataException) { rejected=true; }

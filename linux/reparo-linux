@@ -9,7 +9,7 @@ umask 077
 # Interactive Esc cancellation is Windows-only: this POSIX runner does not own
 # a portable cooperative-cancel API for native package managers. No fake skip,
 # keyboard polling, or wrapper kill is substituted for installer completion.
-REPARO_LINUX_VERSION='2.0.1.3'
+REPARO_LINUX_VERSION='2.0.1.4'
 REPARO_VERSION_QUOTE="This is a new day, a new beginning."
 REPARO_VERSION_SOURCE='Ahsoka Tano, StarWars.com - 15 Star Wars Quotes to Use in Everyday Life'
 REPARO_VERSION_ART="  (* )============  AHSOKA  ========( *)"

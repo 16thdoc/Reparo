@@ -20,7 +20,8 @@ internal record DesktopOffer(string State,string Installed,string Available,stri
     // The existing updater signs off on the original version grammar. Keep
     // the wire identity separate from each release's public name.
     internal static string DisplayVersion(string value)=>value switch {
-        "2.0.0-preview.21"=>"2.0.1 RC4",
+        "2.0.0-preview.22"=>"2.0.1 RC4",
+        "2.0.0-preview.21"=>"2.0.1 RC4 (pilot)",
         "2.0.0-preview.20"=>"2.0.1 RC3",
         "2.0.0-preview.19"=>"2.0.1 RC2",
         "2.0.0-preview.18"=>"2.0.1 RC1",

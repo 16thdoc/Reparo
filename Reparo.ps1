@@ -187,7 +187,7 @@ function Initialize-ReparoHostModulePath {
 }
 Initialize-ReparoHostModulePath
 
-$script:ReparoVersion = '2.0.1.3'
+$script:ReparoVersion = '2.0.1.4'
 $script:ReparoSourcePath = $PSCommandPath
 $script:ReparoBoundParameters = $PSBoundParameters
 
@@ -746,7 +746,7 @@ function Get-ReparoVersionFlavor {
     # On every runtime version bump, add a fresh Quote/Source pair here instead
     # of reusing the previous version's quote.
     $versionFlavors = @{
-        '2.0.1.3' = [pscustomobject]@{ Quote = 'This is a new day, a new beginning.'; Source = 'Ahsoka Tano, StarWars.com - 15 Star Wars Quotes to Use in Everyday Life'; Art = '  (* )============  AHSOKA  ========( *)' }
+        '2.0.1.4' = [pscustomobject]@{ Quote = 'This is a new day, a new beginning.'; Source = 'Ahsoka Tano, StarWars.com - 15 Star Wars Quotes to Use in Everyday Life'; Art = '  (* )============  AHSOKA  ========( *)' }
         '2.0.1.2' = [pscustomobject]@{ Quote = 'Constant vigilance!'; Source = 'J. K. Rowling, Harry Potter and the Goblet of Fire, chapter 14'; Art = '  .-=====-.   <( @ )>   MAD-EYE   <( @ )>   .-=====-.' }
         '2.0.1.1' = [pscustomobject]@{ Quote = 'I solemnly swear that I am up to no good.'; Source = 'J. K. Rowling, Harry Potter and the Prisoner of Azkaban, chapter 10'; Art = '  /~~|~~|~~/  .: .: .:  HOGWARTS  .: .: .:  /~~|~~|~~/' }
         '2.0.1.0' = [pscustomobject]@{ Quote = 'Mischief managed.'; Source = 'J. K. Rowling, Harry Potter and the Prisoner of Azkaban, chapter 10'; Art = '  .--.  .--.  .--.  | . .> | <. . | . >. |  THE MARAUDER''S MAP' }

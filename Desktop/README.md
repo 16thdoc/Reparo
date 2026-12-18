@@ -75,7 +75,7 @@ With sharing enabled, the first normal launch of each installed build sends a
 health check. Its evidence value covers the maintenance service at that time.
 Complete means running, degraded means registered but not running, and
 unavailable means the status could not be read. The preview field identifies
-the compatibility build number (21 for RC4). The reported engine version is 2.0.1.3. A health check
+the compatibility build number (22 for RC4). The reported engine version is 2.0.1.4. A health check
 does not prove that an update succeeded. Raw MSI and startup logs stay local.
 The optional Windows Reparo.Map module provides the private management
 console. Run `mmap -Help` for offline help or `lumos mmap` in CyberShell.
@@ -88,7 +88,7 @@ npm script policy and active consumers.
 
 
 Reparo for Windows provides one CLI and an optional WPF app. In a fresh
-terminal, `reparo -v` and `reparo2 -Version` identify the same 2.0.1.3 engine,
+terminal, `reparo -v` and `reparo2 -Version` identify the same 2.0.1.4 engine,
 release candidate 2. The second spelling remains a compatibility alias. Older
 open shells may need a fresh machine PATH. Use `Get-Command reparo -All` to
 check which command wins. The source line should point into Program Files.
@@ -222,9 +222,12 @@ attempt. If setup fails, only a verified original or approved installation
 can reopen automatically. Use the retained installer for local repair if
 verification fails.
 
-The public label is 2.0.1 RC4, Windows FileVersion and CLI are 2.0.1.3,
-and the MSI registration uses 2.0.1.3. The compatibility channel uses
-`2.0.0-preview.21` because existing updaters validate that exact grammar.
+The public label is 2.0.1 RC4, Windows FileVersion and CLI are 2.0.1.4,
+and the MSI registration uses 2.0.1.4. The compatibility channel uses
+`2.0.0-preview.22` because existing updaters validate that exact grammar.
+Internal pilot 21 used 2.0.1.3. Build 22 also handles WinGet clients that
+return a full pin list even for exact package queries. Matching or unreadable
+pins still block that operation. Use build 22 for acceptance testing.
 The setup ProductVersion must match the legacy channel version verbatim.
 Build verification checks it before generating a manual offer. Build 15 had
 an incompatible ProductVersion and must be installed directly or superseded.

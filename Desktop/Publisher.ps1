@@ -475,6 +475,29 @@ function Test-ReparoInteractiveManifest($Id,$Type,$Version,[string]$Manifest) {
     return [bool]$current.Version
 }
 
+function Assert-ReparoPinClear([string]$Id) {
+    if ($Id -notin 'Microsoft.Edge','OpenAI.ChatGPT','Microsoft.Teams') { throw 'Unknown package pin query.' }
+    # Some clients return the whole pin table even with --id and --exact.
+    # Only a parsed, complete Id column can rule out a matching pin.
+    $text=Invoke-ReparoPackageProbe "pin list --id $Id --exact --source winget"
+    if (!$text) { throw "WinGet pin inventory unavailable for $Id." }
+    $rows=@($text -split '\r?\n' | Where-Object { $_.Trim() })
+    if ($rows.Count -eq 1 -and $rows[0].Trim() -match '^(?:There are no pins configured|No pins (?:configured|found)|No (?:installed )?package found(?: matching input criteria)?)\.?$') { return }
+    if ($rows.Count -lt 3 -or $rows[0] -notmatch '^Name\s+(?<id>Id)\s+(?<ver>Version)\s+Source\s+Pin type(?:\s+Pinned version)?\s*$' -or
+        $rows[1] -notmatch '^-+\s*$') { throw "Unverified WinGet pin table for $Id." }
+    $start=$rows[0].IndexOf('Id',[StringComparison]::Ordinal)
+    $end=$rows[0].IndexOf('Version',[StringComparison]::Ordinal)
+    foreach ($line in $rows[2..($rows.Count-1)]) {
+        if ($line.Length -le $end -or $line[$start-1] -ne ' ' -or $line[$end-1] -ne ' ' -or
+            $line.Substring($end) -notmatch '^\S+\s+winget\s+(?:Gating|Blocking|Pinning|Pinned|Pin)(?:\s|$)') {
+            throw "Unverified WinGet pin row for $Id."
+        }
+        $key=$line.Substring($start,$end-$start).TrimEnd()
+        if ($key -like '*...*' -or $key -notmatch '^[a-z0-9][a-z0-9._+-]*$') { throw "Incomplete WinGet pin identity for $Id." }
+        if ($key -ieq $Id) { throw "$Id is pinned in WinGet. No update attempted." }
+    }
+}
+
 function Assert-ReparoEdgePolicy {
     if (![Environment]::Is64BitProcess -or $env:PROCESSOR_ARCHITECTURE -ne 'AMD64') { throw 'Edge Stable requires the x64 adapter.' }
     $guid='{56EB18F8-B008-4CBD-B6D2-8C97FE7E9062}'
@@ -487,10 +510,7 @@ function Assert-ReparoEdgePolicy {
                 $item.Name -like 'UpdatesSuppressed*') { throw 'Managed Edge Update policy controls this installation.' }
         }
     }
-    $pins=Invoke-ReparoPackageProbe 'pin list --id Microsoft.Edge --exact --source winget'
-    if (!$pins -or $pins -match '(?i)\bMicrosoft\.Edge\b' -or $pins -notmatch '(?i)no pins|no (?:installed )?package found') {
-        throw 'Edge WinGet pin state is locked or unverified.'
-    }
+    Assert-ReparoPinClear 'Microsoft.Edge'
 }
 
 function Get-ReparoEdgeArtifact([string]$Version,[string]$Manifest,$Products) {
@@ -595,10 +615,7 @@ function Complete-ReparoStagedPackage($Before,[string]$Target,[string]$Id) {
     if ($Id -notin 'OpenAI.ChatGPT','Microsoft.Teams' -or !(Test-ReparoCurrentProcessElevated)) { return }
     $candidate=Find-ReparoStagedPackage @(Get-AppxPackage -AllUsers -Name $Before.Name -ErrorAction Stop) $Before $Target
     if (!$candidate) { return }
-    $pins=Invoke-ReparoPackageProbe "pin list --id $Id --exact --source winget"
-    if (!$pins -or $pins -notmatch '(?i)no pins|no (?:installed )?package found' -or $pins -match [regex]::Escape($Id)) {
-        throw 'Store activation stopped. Verify the WinGet pin.'
-    }
+    Assert-ReparoPinClear $Id
     $session=[Diagnostics.Process]::GetCurrentProcess().SessionId
     if ($session -le 0 -or @(Get-Process explorer -ErrorAction Stop | Where-Object SessionId -ne $session).Count) {
         throw 'Another desktop is signed in. Store activation deferred.'

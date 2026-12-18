@@ -16,7 +16,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Win32.SafeHandles;
 
-[assembly: System.Reflection.AssemblyFileVersion("2.0.1.3")]
+[assembly: System.Reflection.AssemblyFileVersion("2.0.1.4")]
 
 internal static class MaintenancePlan
 {

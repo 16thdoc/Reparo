@@ -14,8 +14,8 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("Reparo Setup")]
 [assembly: AssemblyProduct("Reparo")]
-[assembly: AssemblyFileVersion("2.0.1.3")]
-[assembly: AssemblyInformationalVersion("2.0.0-preview.21")]
+[assembly: AssemblyFileVersion("2.0.1.4")]
+[assembly: AssemblyInformationalVersion("2.0.0-preview.22")]
 
 internal static class Setup
 {

@@ -143,3 +143,23 @@ if([Diagnostics.Process]::GetCurrentProcess().SessionId -gt 0){
     $result=Invoke-ReparoInteractiveUpdate $row -ForceUpdate
     Check ($result.Changed -and $worker -eq 1 -and $registered -eq 2 -and $result.Version -eq $staged.Version) 'late Store registration recovered from 0x80070002 and verified'
 }
+
+function Invoke-ReparoPackageProbe { return $script:pins }
+$script:pins='There are no pins configured.'
+Assert-ReparoPinClear 'Microsoft.Edge'
+$script:pins=@"
+Name            Id                    Version            Source Pin type Pinned version
+-------------------------------------------------------------------------------------------
+Hytale Launcher HypixelStudios.Hytale 2026.09.28-87cfbb7 winget Gating   2026.09.28-87cfbb7
+"@
+Assert-ReparoPinClear 'Microsoft.Edge'
+Assert-ReparoPinClear 'OpenAI.ChatGPT'
+$sample=$script:pins
+foreach ($bad in @('', 'WinGet unavailable', $sample.Replace('HypixelStudios.Hytale','Microsoft.Edge       '),
+        $sample.Replace('HypixelStudios.Hytale','Microsoft.E...       '),($sample+[char]10+'broken'))) {
+    $script:pins=$bad
+    $refused=$false
+    try { Assert-ReparoPinClear 'Microsoft.Edge' } catch { $refused=$true }
+    Check $refused 'block matching or unreadable pin rows'
+}
+'PASS unrelated gating pin leaves Edge and Store activation eligible'
