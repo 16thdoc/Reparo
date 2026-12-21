@@ -215,6 +215,15 @@ function Get-UpdateDecision($Installed,$Pin) {
     return 'Upgrade'
 }
 
+function Get-ReparoPayloadDigest([string]$Path) {
+    $sha=[Security.Cryptography.SHA256]::Create()
+    try {
+        $stream=[IO.File]::OpenRead($Path)
+        try { return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','') }
+        finally { $stream.Dispose() }
+    } finally { $sha.Dispose() }
+}
+
 function Get-PayloadDigest($Pin) {
     # Ordinal order is independent of PowerShell generation and Windows culture.
     [string[]]$payload=(Get-ChildItem -LiteralPath $app -File -Force).Name
@@ -223,15 +232,15 @@ function Get-PayloadDigest($Pin) {
     $lines=@(foreach($name in $payload){
         $file=Get-Item -LiteralPath (Join-Path $app $name) -Force
         if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) {throw 'Redirected preview component.'}
-        $file.Name+'='+(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
+        $file.Name+'='+(Get-ReparoPayloadDigest $file.FullName)
     })
     $shim=Join-Path $app 'bin\reparo2.cmd'
     Assert-LocalPath $shim
-    $lines+=('bin\reparo2.cmd='+(Get-FileHash -LiteralPath $shim -Algorithm SHA256).Hash)
+    $lines+=('bin\reparo2.cmd='+(Get-ReparoPayloadDigest $shim))
     if ((Get-PreviewNumber $Pin.version) -ge 5) {
         $route=Join-Path $app 'bin\reparo.cmd'
         Assert-LocalPath $route
-        $lines+=('bin\reparo.cmd='+(Get-FileHash -LiteralPath $route -Algorithm SHA256).Hash)
+        $lines+=('bin\reparo.cmd='+(Get-ReparoPayloadDigest $route))
     }
     $sha=[Security.Cryptography.SHA256]::Create()
     try {$digest=[BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(($lines -join [char]10)))).Replace('-','')}
@@ -285,7 +294,7 @@ function Invoke-PreviewSetup([string]$File,[ValidateSet('--verify','--quiet')][s
 
 function Confirm-PreviewDownload([string]$File,$Pin) {
     $item=Get-Item -LiteralPath $File
-    if ($item.Length -ne $Pin.bytes -or (Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash -cne $Pin.sha256) {
+    if ($item.Length -ne $Pin.bytes -or (Get-ReparoPayloadDigest $File) -cne $Pin.sha256) {
         throw 'Preview size or SHA-256 mismatch.'
     }
     if ($item.VersionInfo.ProductVersion -cne $Pin.version) {throw 'Unexpected setup version.'}

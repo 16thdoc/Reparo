@@ -20,6 +20,7 @@ internal record DesktopOffer(string State,string Installed,string Available,stri
     // The existing updater signs off on the original version grammar. Keep
     // the wire identity separate from each release's public name.
     internal static string DisplayVersion(string value)=>value switch {
+        "2.0.0-preview.23"=>"2.0.1 RC5",
         "2.0.0-preview.22"=>"2.0.1 RC4",
         "2.0.0-preview.21"=>"2.0.1 RC4 (pilot)",
         "2.0.0-preview.20"=>"2.0.1 RC3",
@@ -54,15 +55,14 @@ internal static class SelfUpdate
 {
     private static readonly string Result=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
         "Reparo Preview Updates","desktop-action.json");
-    private static ProcessStartInfo Controller(bool approve=false)
+    private static ProcessStartInfo Controller()
     {
         var start=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe")){
-            WorkingDirectory=Environment.SystemDirectory,UseShellExecute=approve,CreateNoWindow=!approve,
-            RedirectStandardOutput=!approve,RedirectStandardError=!approve,WindowStyle=ProcessWindowStyle.Hidden
+            WorkingDirectory=Environment.SystemDirectory,UseShellExecute=false,CreateNoWindow=true,
+            RedirectStandardOutput=true,RedirectStandardError=true,WindowStyle=ProcessWindowStyle.Hidden
         };
-        if (approve) start.Verb="runas";
         foreach (var arg in new[]{"-NoProfile","-NoLogo","-NonInteractive","-ExecutionPolicy","Bypass","-File",
-            Path.Combine(AppContext.BaseDirectory,"Update-ReparoPreview.ps1"),"-Mode",approve?"Desktop":"Inspect"})
+            Path.Combine(AppContext.BaseDirectory,"Update-ReparoPreview.ps1"),"-Mode","Inspect"})
             start.ArgumentList.Add(arg);
         return start;
     }
@@ -124,7 +124,7 @@ internal static class SelfUpdate
         } catch { return "The last desktop update result could not be read."; }
     }
 
-    internal static async Task<bool> Apply(DesktopOffer offer,Func<bool> approveOnce)
+    internal static async Task<bool> Apply(DesktopOffer offer)
     {
         if (!offer.CanInstall) throw new InvalidOperationException("No newer desktop build is available.");
         var ticket=Guid.NewGuid().ToString("N");
@@ -135,17 +135,7 @@ internal static class SelfUpdate
         int pid;
         if (reply=="UNAVAILABLE")
         {
-            if (!approveOnce()) return false;
-            using var user=WindowsIdentity.GetCurrent();
-            var start=Controller(true);
-            foreach (string arg in new[]{"-Approval",offer.Approval,"-Ticket",ticket,"-Owner",user.User!.Value})
-                start.ArgumentList.Add(arg);
-            try
-            {
-                using var updater=Process.Start(start)??throw new IOException("Updater did not start.");
-                pid=updater.Id;
-            }
-            catch(System.ComponentModel.Win32Exception e) when(e.NativeErrorCode==1223) {return false;}
+            throw new IOException("Maintenance unavailable. Repair the Reparo service to update this installation.");
         }
         else
         {

@@ -18,7 +18,15 @@ internal static class Program
     static int Main(string[] args)
     {
         var command=args.Length==0 ? "--open" : args.Length==1 ? args[0] : "";
-        if (command is not ("--tray" or "--resident" or "--open" or "--enable" or "--disable" or "--startup-enable" or "--startup-disable")) return 2;
+        if(args.Length==2 && args[0]=="--scheduled" && Guid.TryParseExact(args[1],"N",out var ticket))
+        {
+            try {
+                var plan=OncePlan.Read();
+                if(plan==null || plan.Id!=ticket || plan.Expired(DateTimeOffset.UtcNow)) return 0;
+                command="--scheduled";
+            } catch {return 2;}
+        }
+        if (command is not ("--scheduled" or "--tray" or "--resident" or "--open" or "--enable" or "--disable" or "--startup-enable" or "--startup-disable")) return 2;
         try
         {
             using var identity=WindowsIdentity.GetCurrent();
@@ -73,7 +81,7 @@ internal static class Program
                 if (reload.WaitOne(0)) host.Sync();
             };
             signals.Start();
-            app.Startup+=(_,_)=>host.Start(command=="--open");
+            app.Startup+=(_,_)=>host.Start(command=="--open",command=="--scheduled");
             return app.Run();
         }
         catch(Exception error)
@@ -84,7 +92,7 @@ internal static class Program
     }
 }
 
-internal sealed class Host : IDisposable
+internal sealed partial class Host : IDisposable
 {
     private readonly Application app;
     private readonly EventWaitHandle live;
@@ -123,10 +131,11 @@ internal sealed class Host : IDisposable
             Change(()=>Exclusion.Change(package.Key,mode=="Restore"?null:Exclusion.From(package,mode)));
             ApplyRules();
         };
-        progress.Tick+=(_,_)=>{ PollJob(); _=Watch(); };
+        progress.Tick+=(_,_)=>{ PollJob(); _=Watch(); PollOnce(); };
         TrackMinimize(window,()=>!leaving && tray.Visible && settings.CloseToTray);
         window.Closing+=(_,e)=>{
             if (leaving) return;
+            if(counting){cancelPower=true;e.Cancel=true;return;}
             if ((tray.Visible && settings.CloseToTray) || updating) {
                 e.Cancel=true;
                 exitWhenDone=updating && !(tray.Visible && settings.CloseToTray);
@@ -140,7 +149,8 @@ internal sealed class Host : IDisposable
             ()=>{ Open(); Journal.Show(window); },()=>OptionsDialog(),
             value=>Change(()=>Startup.Set(value)),()=>Change(()=>Startup.SetTray(false)),
             hours=>Change(()=>(settings with {SnoozedUntil=Preferences.Snooze(hours,DateTimeOffset.Now)}).Save()),
-            ()=>Startup.Enabled,()=>settings.CatchUpRequest(),()=>window.CatchUpActive);
+            ()=>Startup.Enabled,()=>window.RestartSettings.CatchUpRequest(),()=>window.CatchUpActive);
+        ConfigureTiming();
         tray.ContextMenuStrip=menu;
         timer.Tick+=(_,_)=>_=Refresh();
         animation.Tick+=(_,_)=>Draw();
@@ -159,7 +169,7 @@ internal sealed class Host : IDisposable
         }
         Action("Update",new(Scope.All));
         Action("Force update",new(Scope.All,true));
-        Action("Force update and allow reboot…",new(Scope.All,true,true));
+        if(OncePlan.Workstation) Action("Force and restart if needed",new(Scope.All,true,true));
         var run=menu.Items.Add("Catch Up",null,(_,_)=>requestUpdate(active()?new(Scope.Cancel):catchUp()));
         menu.Items.Add(new Forms.ToolStripSeparator());
         Action("Windows only",new(Scope.Windows));
@@ -213,7 +223,7 @@ internal sealed class Host : IDisposable
     private void Change(Action write)
     {
         try { write(); }
-        catch(Exception e) { MessageBox.Show(e.Message,"Reparo · Settings"); }
+        catch(Exception e) { window.Status.Text=e.Message; }
         settings=Preferences.Read();
         Sync();
     }
@@ -252,7 +262,7 @@ internal sealed class Host : IDisposable
                 ApplyRules();
             }
         }
-        catch(Exception e) { MessageBox.Show(window,e.Message,"Reparo · Settings"); }
+        catch(Exception e) { window.Status.Text=e.Message; }
         finally { optionsOpen=false; }
     }
 
@@ -349,13 +359,15 @@ internal sealed class Host : IDisposable
         catch(Exception) { window.Status.Text="Catch Up status unavailable. Check reparo -CatchUpStatus."; }
     }
 
-    internal void Start(bool show)
+    internal void Start(bool show,bool scheduled=false)
     {
-        if (show) Open();
+        if (show || scheduled && !Startup.Tray) Open();
         Sync();
         if (leaving) return;
         PollJob();
         progress.Start();
+        PollOnce();
+        if (scheduled || updating || managingPlan) return;
         _=Watch();
         if (show && !settings.Welcomed && !Startup.Tray && !Startup.Enabled && !window.CatchUpActive) OptionsDialog(true);
         else if (!settings.Welcomed && (Startup.Tray || Startup.Enabled)) Change((settings with { Welcomed=true }).Save);
@@ -397,7 +409,7 @@ internal sealed class Host : IDisposable
         window.OnUpdates.IsChecked=settings.Updates;
         window.Force.IsChecked=settings.Force;
         window.HideExcluded.IsChecked=settings.HideExcluded;
-        window.RestartSettings=settings;
+        window.RestartSettings=OncePlan.Workstation ? settings : settings with {CatchUpRestart=false,ForceAllRestart=false};
         window.RefreshSelection();
         timer.Interval=TimeSpan.FromHours(settings.Hours);
         timer.IsEnabled=settings.AutoCheck;
@@ -422,7 +434,7 @@ internal sealed class Host : IDisposable
         icon?.Dispose();
         icon=next;
         string prefix=window.CatchUpActive?"Catch Up · ":updating || activity!=null?"Updating · ":checking?"Checking · ":failed?"Review results · ":"";
-        var text=prefix+(last?.Tooltip??"Reparo · Updates and reboot unknown");
+        var text=(timingHint.Length==0?"":timingHint+"\n")+prefix+(last?.Tooltip??"Reparo · Updates and reboot unknown");
         tray.Text=text[..Math.Min(127,text.Length)];
         animation.IsEnabled=updating || activity!=null || checking;
     }
@@ -477,19 +489,21 @@ internal sealed class Host : IDisposable
     }
 
     private bool cancelling;
-    private async Task Update(Request request)
+    private async Task Update(Request request,Finish after=Finish.None)
     {
-        bool OfferOnce()=>MessageBox.Show(window,
-            "Maintenance service unavailable. Request administrator approval once for this run?\n\n"+
-            "Choose No to continue with standard permissions and report skipped work.",
-            "Reparo · Administrator approval",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)==MessageBoxResult.Yes;
+        if (!OncePlan.Workstation) { request=request with { Reboot=false }; after=Finish.None; }
+        if (request.Reboot && request.Target!=Scope.CatchUp)
+        {
+            after=Finish.IfPending;
+            request=request with { Reboot=false };
+        }
         if (request.Target==Scope.Cancel)
         {
             Open();
             if (leaving || cancelling || !window.CatchUpActive) return;
             cancelling=true;
             resultFile=null;
-            try { results=(await Engine.Run(request,Guid.NewGuid(),OfferOnce)).Summary; }
+            try { results=(await Engine.Run(request,Guid.NewGuid())).Summary; }
             catch(Exception ex) { results=ex.Message; }
             finally { cancelling=false; window.Results.Visibility=Visibility.Visible; PollJob(); }
             return;
@@ -502,22 +516,19 @@ internal sealed class Host : IDisposable
         try
         {
             Open();
-            // The dashboard, results viewer and tray all dispatch here. A click
-            // starts the selected action. Only automatic restarts need approval.
-            if (Engine.RestartQuestion(request) is string question &&
-                MessageBox.Show(window,question,"Reparo · Allow automatic restarts?",MessageBoxButton.YesNo,
-                    MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes) return;
             started=true;
             clock.Start();
             DiagnosticLog.Current.Record(ActivityKind.Update,ActivityState.Started,request:request,trace:trace);
             window.SetBusy(true,"Update in progress. You can close this window while Reparo works.");
             Draw();
-            var outcome=await Engine.Run(request,trace,OfferOnce);
+            var outcome=await Engine.Run(request,trace);
             failed=!outcome.Success;
             DiagnosticLog.Current.Record(ActivityKind.Update,outcome.Status,clock,request:request,trace:trace);
             window.Results.Content="View results";
             resultFile=outcome.File;
             results=outcome.Summary;
+            if(after!=Finish.None)
+                await FinishRun(after,outcome.File);
         }
         catch(Exception error)
         {
@@ -544,6 +555,7 @@ internal sealed class Host : IDisposable
 
     private void Exit()
     {
+        if (counting) cancelPower=true;
         if (updating) { exitWhenDone=true; window.Hide(); tray.Visible=false; live.Reset(); return; }
         leaving=true;
         app.Shutdown();

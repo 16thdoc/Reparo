@@ -126,7 +126,8 @@
       <Grid ClipToBounds="True">
         <local:Chart/>
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,34,0">
-          <Button x:Name="DesktopUpdates" Content="Check for Reparo updates" Padding="12,10" Margin="0,0,9,0"
+          <Button x:Name="PlanButton" Content="Plan ▾" Padding="12,10" Margin="0,0,9,0" ToolTip="Update and restart, shut down or schedule a one-time update"/>
+          <Button x:Name="DesktopUpdates" Content="Reparo updates" Padding="12,10" Margin="0,0,9,0"
                   ToolTip="Check for a manual Reparo update (reparo -N)"/>
           <Button x:Name="Journal" Content="History" Margin="0,0,9,0"/>
           <Button x:Name="SettingsButton" ToolTip="Preferences, exclusions and scheduled maintenance">
@@ -283,6 +284,15 @@
         </StackPanel>
         <Border Height="7"/>
       </StackPanel>
+      <DockPanel x:Name="NextPanel" Visibility="Collapsed" Margin="0,0,0,7">
+        <Button DockPanel.Dock="Right" x:Name="CancelNext" Content="Cancel" Padding="9,4"/>
+        <StackPanel DockPanel.Dock="Right" x:Name="PlanActions" Orientation="Horizontal">
+          <Button x:Name="StartNext" Content="Run now" Padding="9,4" Margin="0,0,6,0"/>
+          <Button x:Name="EditNext" Content="Edit" Padding="9,4" Margin="0,0,6,0"/>
+          <Button x:Name="DelayNext" Content="+15 min" Padding="9,4" Margin="0,0,6,0"/>
+        </StackPanel>
+        <TextBlock x:Name="NextText" VerticalAlignment="Center" Foreground="#FFE9BD" TextWrapping="Wrap"/>
+      </DockPanel>
       <DockPanel>
         <Button x:Name="CancelJob" DockPanel.Dock="Right" Content="Cancel Catch Up" Visibility="Collapsed" Padding="9,4"/>
         <Button x:Name="Results" DockPanel.Dock="Right" Content="View results" Margin="8,0,0,0" Padding="8,3"

@@ -50,6 +50,7 @@ function Test-RebootNeeded { return $script:pending }
 function Get-BootTime { return $script:boot }
 function Set-MaintenanceTask($Name) { $script:registered=$true }
 function Remove-MaintenanceTask($Name) { $script:registered=$false }
+function Test-ReparoWorkstation { return $true }
 function Wait-RestartConsent($Job,$End) { return (-not $script:defer) }
 function Request-MaintenanceRestart { $script:restartCount++ }
 function Get-ScheduledTask { return $script:fakeTask }

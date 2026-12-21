@@ -186,15 +186,17 @@ public partial class Dashboard : Window
         Policy.Text=forced ? "Save work. Apps may close." : "Reparo won’t force apps to close.";
         Selected.IsEnabled=!busy && !CatchUpActive && n>0;
         Selected.Content=(forced ? "Force selected" : "Update selected")+$"  ({n})";
-        All.Content=forced ? (RestartSettings.ForceAllRestart ? "Force all…" : "Force all") : "Update all";
+        All.Content=forced ? (RestartSettings.ForceAllRestart ? "Force all + restart if needed" : "Force all") : "Update all";
         All.ToolTip=Engine.Describe(new(Scope.All,forced,forced && RestartSettings.ForceAllRestart));
         var plan=(RestartSettings with {Force=forced}).CatchUpRequest();
-        CatchUp.Content=plan.Reboot ? "Catch Up…" : "Catch Up";
+        CatchUp.Content=plan.Reboot ? "Catch Up + restarts" : "Catch Up";
         CatchUp.ToolTip=Engine.Describe(plan);
         Selected.ToolTip=n==0 ? "Select an app first." : Engine.Describe(new(Scope.Selected,forced,false,Keys()));
     }
 
     private Guid? liveTrace;
+    private string stepKey="";
+    private readonly System.Diagnostics.Stopwatch stepTime=new();
     private void CopyTrace(object sender,RoutedEventArgs args)
     {
         if (liveTrace is Guid trace) Reparo.Desktop.Journal.CopyId(trace);
@@ -205,6 +207,8 @@ public partial class Dashboard : Window
         liveTrace=current?.Trace;
         Live.Visibility=current==null?Visibility.Collapsed:Visibility.Visible;
         if (current==null) { Meter.IsIndeterminate=false; return; }
+        string step=$"{current.Trace}/{current.Stage}/{current.Index}/{current.Label}";
+        if(step!=stepKey) { stepKey=step; stepTime.Restart(); }
         Operation.Text=current.Title;
         Operation.ToolTip=current.Title;
         var elapsed=DateTime.UtcNow-new DateTime(long.Parse(current.Start),DateTimeKind.Utc);
@@ -215,7 +219,8 @@ public partial class Dashboard : Window
         Meter.Value=Math.Max(0,current.Index-1);
         string events=string.Join(Environment.NewLine,current.History);
         if (Events.Text!=events) { Events.Text=events; Events.ScrollToEnd(); }
-        Status.Text=current.Counts;
+        Status.Text=current.Counts+(current.Total>0 ?
+            $"     ·     {Math.Max(0,current.Total-current.Index)} left after this app     ·     {(int)stepTime.Elapsed.TotalMinutes}:{stepTime.Elapsed.Seconds:00} on this app":"");
     }
 
     internal void SetBusy(bool value, string message)

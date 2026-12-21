@@ -45,15 +45,6 @@ internal static class Engine
         return args.ToArray();
     }
 
-    internal static string? RestartQuestion(Request run)
-    {
-        _ = Arguments(run);
-        if (!run.Reboot) return null;
-        return run.Target==Scope.CatchUp
-            ? $"Catch Up can restart Windows up to {run.Limit} times. Save your work before continuing.\n\nAllow automatic restarts for this run?"
-            : "Force all can close apps and restart Windows. Save your work before continuing.\n\nAllow an automatic restart for this run?";
-    }
-
     internal static string Describe(Request run)
     {
         _ = Arguments(run);
@@ -80,7 +71,7 @@ internal static class Engine
         else if (parsec)
             scope+="\n\nReparo will check Parsec's running version and drivers. Close Parsec and choose Force to update it.";
         return scope+(run.Force && (!parsec || run.Apps!.Length>1) ? "\n\nForce can close matching apps after five seconds. Unsaved changes may be lost." : "")+
-            (run.Reboot ? "\n\nReparo will ask before allowing automatic restarts." : "");
+            (run.Reboot ? "\n\nRestart if needed. Cancel during the 30-second countdown." : "");
     }
 
     // Textual WinGet output can be localized, truncated or incomplete. Never turn
@@ -141,7 +132,7 @@ internal static class Engine
         catch (Exception) { return ([],true); }
     }
 
-    private static bool? Restart()
+    internal static bool? Restart()
     {
         try
         {
@@ -343,20 +334,6 @@ internal static class Engine
         return true;
     }
 
-    // This path is offered only after a manual confirmation and an unavailable
-    // service. A refused or ambiguous request never falls through to another run.
-    private static ProcessStartInfo Once(Request request)
-    {
-        using var user=System.Security.Principal.WindowsIdentity.GetCurrent();
-        var start=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe")) {
-            UseShellExecute=true,Verb="runas",WindowStyle=ProcessWindowStyle.Hidden,WorkingDirectory=Environment.SystemDirectory
-        };
-        foreach(string arg in new[]{"-NoLogo","-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",
-            Path.Combine(AppContext.BaseDirectory,"Reparo.ps1"),"-DesktopOwner",user.User!.Value}.Concat(Arguments(request)))
-            start.ArgumentList.Add(arg);
-        return start;
-    }
-
     internal static ActivityState ClassifyUpdate(RunDetails? details,bool selected,bool restartSkipped,bool complete)
     {
         if(!complete || details is null || details.Status==ActivityState.Failed) return ActivityState.Failed;
@@ -364,7 +341,7 @@ internal static class Engine
         return details.Status;
     }
 
-    internal static async Task<(bool Success,string Summary,string? File,ActivityState Status)> Run(Request run,Guid? trace=null,Func<bool>? offerOnce=null)
+    internal static async Task<(bool Success,string Summary,string? File,ActivityState Status)> Run(Request run,Guid? trace=null)
     {
         var began=DateTime.UtcNow.AddSeconds(-2);
         bool elevated=true;
@@ -372,9 +349,9 @@ internal static class Engine
         var reply=await Service(Arguments(run));
         if (reply=="UNAVAILABLE")
         {
-            elevated=offerOnce?.Invoke()==true;
+            elevated=false;
             if (!elevated && AdminAction(run) is string reason) return (false,reason,null,ActivityState.Skipped);
-            var start=elevated?Once(run):Worker(run);
+            var start=Worker(run);
             if (!elevated) start.Environment["REPARO_USER_ONLY"]="1";
             try
             {
