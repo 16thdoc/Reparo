@@ -29,6 +29,18 @@ jobs:
       - name: Catch Up and app rules on PowerShell 7
         shell: pwsh
         run: .\Tests\Test-ReparoCatchUp.ps1
+      - name: Power cancellation and receipt guards on Windows PowerShell
+        shell: powershell
+        run: .\Tests\Test-ReparoPower.ps1
+      - name: Power cancellation and receipt guards on PowerShell 7
+        shell: pwsh
+        run: .\Tests\Test-ReparoPower.ps1
+      - name: Application version and installer outcomes on Windows PowerShell
+        shell: powershell
+        run: .\Tests\Test-ReparoAppOutcomes.ps1
+      - name: Application version and installer outcomes on PowerShell 7
+        shell: pwsh
+        run: .\Tests\Test-ReparoAppOutcomes.ps1
       - name: Steam integration regression
         shell: powershell
         run: .\Tests\Test-ReparoSteamHeadless.ps1

@@ -7,7 +7,7 @@ if ($errors) {throw ($errors|Out-String)}
 foreach ($name in 'Test-ReparoPortableManifest','Get-ReparoUserInstaller','Get-ReparoUserInstallerFlags',
     'ConvertFrom-ReparoWingetTable','ConvertFrom-ReparoWingetListTable','Get-ReparoWingetVersionEvidence',
     'Get-ReparoInstallerCode','Complete-ReparoWingetPackage','Invoke-ReparoWingetPackageQueue','Get-ReparoDiagnosticSnapshot',
-    'Get-ReparoRunReport','ConvertFrom-ReparoGlobalTools','Get-ReparoWingetWorkerFailureReason') {
+    'Get-ReparoRunReport','ConvertFrom-ReparoGlobalTools','Get-ReparoWingetWorkerFailureReason','Get-ReparoRepairView') {
     $def=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true)
     if(!$def){throw "Missing $name"}
     . ([scriptblock]::Create($def.Extent.Text))
@@ -119,3 +119,18 @@ $readyAt=50;$reads=0
 Complete-ReparoWingetPackage $row -InstallerCode $native
 Check ($bucket -eq 'Failed' -and $why -match '1008' -and $why -match '1.5') 'real installer failure remains a failure'
 Check ([IO.File]::ReadAllText($path).Contains('--list-sdks')) 'detect runtime-only computers before probing global tools'
+
+$sample=@{parent=@{execution_finished=$true};as_of='';workers=@{};commands=@{};evidence_health='complete';records=@{
+    wrapper=@{id='wrapper';backend='Winget:Example.Tool';phase='command';outcome='failed';code=@{value=1};capture_health='complete';evidence=@()}
+    package=@{id='package';backend='winget';package_id='Example.Tool';phase='package';outcome='failed';code=@{value=1008};capture_health='complete';evidence=@()}
+}}
+$result=Get-ReparoRepairView -Ledger $sample -Root $PSScriptRoot
+Check ($result.counts.failed -eq 1 -and $result.records.wrapper.outcome -eq 'attempt' -and
+       $result.records.wrapper.code.value -eq 1 -and $result.records.package.code.value -eq 1008 -and
+       $sample.records.wrapper.outcome -eq 'failed') 'count a failed app once and keep the original evidence'
+$sample.records.package.outcome='changed'
+Check ((Get-ReparoRepairView -Ledger $sample -Root $PSScriptRoot).counts.failed -eq 0) 'verified installer result supersedes matching wrapper'
+$sample.records.wrapper.backend='Winget(msstore):Example.Tool'
+Check ((Get-ReparoRepairView -Ledger $sample -Root $PSScriptRoot).counts.failed -eq 1) 'other source cannot erase a true command failure'
+$sample.records.package.backend='winget/msstore'
+Check ((Get-ReparoRepairView -Ledger $sample -Root $PSScriptRoot).counts.failed -eq 0) 'Store outcome supersedes only the matching Store wrapper'

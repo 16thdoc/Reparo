@@ -168,6 +168,21 @@ try {
     Assert-Case ($rows.Count -eq 1 -and 'winget' -in $script:ReparoDesktopSources) 'Parsed inventory evidence'
     [void](Read-ReparoDesktopDiscovery msstore msstore @{Output=@('unreadable');ExitCode=0})
     Assert-Case ('msstore' -notin $script:ReparoDesktopSources) 'Unreadable inventory is not empty'
+    Assert-Case ($script:skips.Count -eq 1 -and $script:skips[0] -like 'Incomplete source*') 'Incomplete inventory gets an actionable result'
+    $one='Demo   Some.App   1.0   2.0 msstore'
+    foreach ($case in @(
+        @{Output=@($one,$one,'2 upgrades available.');ExitCode=0}
+        @{Output=@($one,'1 upgrade available.');ExitCode=1}
+        @{Output=@($one.Replace('msstore','winget'),'1 upgrade available.');ExitCode=0}
+        @{Output=@($one.Replace('2.0','2.0...'),'1 upgrade available.');ExitCode=0}
+    )) {
+        $script:skips=@()
+        $unsafe=@(Read-ReparoDesktopDiscovery msstore 'winget/msstore' $case)
+        Assert-Case (!$unsafe.Count -and $script:skips.Count -eq 1 -and 'msstore' -notin $script:ReparoDesktopSources) 'Duplicate, failed, wrong-source or truncated inventory cannot launch an installer'
+    }
+    $script:skips=@()
+    [void](Read-ReparoDesktopDiscovery msstore 'winget/msstore' @{Output=@('No available upgrade found.');ExitCode=0})
+    Assert-Case ('msstore' -in $script:ReparoDesktopSources -and !$script:skips.Count) 'A verified empty inventory remains clean'
     $rule=@{Key='winget:My.Browser';Mode='Once'}
     $Preview=$true
     Assert-Case (@(Select-ReparoDesktopRows winget $rows @($rule)).Count -eq 0 -and -not $script:ReparoConsumedRules) 'Preview preserves one-shot rule'

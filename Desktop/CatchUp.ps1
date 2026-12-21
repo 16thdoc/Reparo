@@ -264,6 +264,10 @@ function Test-JobCancelled($Job) {
 
 function Request-MaintenanceRestart {
     if (-not (Test-ReparoWorkstation)) { throw 'Automatic restart disabled for this computer role.' }
+    if ((Get-Process -Name 'winget','setup','TiWorker','UpdateAssistant','Windows10UpgraderApp' -ErrorAction SilentlyContinue) -or
+        (Test-Path -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\InProgress' -ErrorAction Stop)) {
+        throw 'Automatic restart deferred because an installer is active. Check maintenance history.'
+    }
     # Nonzero shutdown.exe timeouts imply forced closure. Count down in the
     # controller and request a non-forced restart only after the final check.
     & (Join-Path ([Environment]::SystemDirectory) 'shutdown.exe') /r /t 0

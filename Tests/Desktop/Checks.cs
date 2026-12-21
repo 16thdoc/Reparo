@@ -23,6 +23,19 @@ internal static class Checks
         AppContext.SetSwitch("Switch.System.Windows.Media.ShouldRenderEvenWhenNoDisplayDevicesAreAvailable",true);
         System.Windows.Media.RenderOptions.ProcessRenderMode=System.Windows.Interop.RenderMode.SoftwareOnly;
         if(args is ["--inspect-pilot"]) { StatusChecks.Inspect(); return; }
+        if(args is ["--review-receipts"]) {
+            // Read only local history, with no desktop events or service requests.
+            int matched=0, unverified=0;
+            foreach(var file in PatchHistory.Logs()) {
+                if(file.Name.EndsWith("_STALE.log")) continue;
+                var receipt=RunDetails.Read(file.FullName);
+                if(receipt?.Terminal==true && Journal.Report(file.FullName)!="No final report in this log.") matched++;
+                else unverified++;
+                if(matched+unverified>=32) break;
+            }
+            Console.WriteLine($"Matched {matched} finished local runs. Unverified {unverified}.");
+            return;
+        }
         Expect(Engine.Receipt("RESULT 123 0")== (123,0),"service PID and success");
         Expect(Engine.Receipt("RESULT 42 -1")== (42,-1),"service negative exit preserved");
         foreach(var response in new[]{"BUSY","REJECTED","UNKNOWN","RESULT 0 0","RESULT 75 0 extra","RESULT 5 0\n"})
@@ -38,15 +51,15 @@ internal static class Checks
         var window = new Dashboard();
         string Offer(string state,string version)=>System.Text.Json.JsonSerializer.Serialize(new {
             channel="desktop-edge",installed=DesktopOffer.Version,available="2.0.0-preview."+version,state,approval=new string('A',64)});
-        string offered=Offer("Available","24");
+        string offered=Offer("Available","25");
         var newer=DesktopOffer.Parse(offered,DesktopOffer.Version);
-        var same=DesktopOffer.Parse(Offer("Current","23"),DesktopOffer.Version);
+        var same=DesktopOffer.Parse(Offer("Current","24"),DesktopOffer.Version);
         var older=DesktopOffer.Parse(Offer("Ahead","7"),DesktopOffer.Version);
         Expect(newer.CanInstall && !same.CanInstall && !older.CanInstall,"desktop offer uses numeric order and never downgrades");
         foreach(string invalidOffer in new[]{offered.Replace("desktop-edge","stable"),Offer("Available","7"),
-            Offer("Current","24"),Offer("Available","018"),Offer("Available","65536"),
+            Offer("Current","25"),Offer("Available","018"),Offer("Available","65536"),
             offered.Replace(new string('A',64),"file.exe"),offered.Replace("}",",\"path\":\"bad\"}"),
-            offered.Replace("preview.23","preview.22")})
+            offered.Replace("preview.24","preview.23")})
         {
             bool rejected=false;
             try { DesktopOffer.Parse(invalidOffer,DesktopOffer.Version); } catch(InvalidDataException) { rejected=true; }
@@ -98,6 +111,18 @@ internal static class Checks
         Expect(!restoredPlan.Due(now) && restoredPlan.Due(now.AddMinutes(135)) && restoredPlan.Expired(now.AddMinutes(165)) &&
             restoredPlan.Run.Apps![0]=="winget:Microsoft.PowerShell","plan round trip, due and expiry");
         Expect(OncePlan.AtClock(now,"10:30 PM").LocalDateTime.Hour==22,"local clock input");
+        var moved=planned.Postpone(now);
+        Expect(moved.Id!=planned.Id && moved.Start==planned.Start.AddMinutes(15) &&
+               moved.After==planned.After && moved.Run==planned.Run && moved.Wake,"editing retires the old ticket and keeps the selected action");
+        Expect(planned.Postpone(planned.Start.AddMinutes(2)).Start==planned.Start.AddMinutes(17),"postponing a late plan starts from now");
+        foreach(var invalid in new[]{now.AddDays(31),now.AddMinutes(-30)}) {
+            bool refused=false;
+            try { (planned with {Start=invalid}).Postpone(now); }
+            catch(Exception e) when(e is ArgumentException or InvalidOperationException) {refused=true;}
+            Expect(refused,"postpone cannot revive an expired plan or exceed the scheduling limit");
+        }
+        Expect(!planned.Expired(planned.Start.AddMinutes(30).AddTicks(-1)) &&
+               planned.Expired(planned.Start.AddMinutes(30)) && !planned.Due(planned.Start.AddTicks(-1)),"start and expiration boundaries");
         foreach(var finish in Enum.GetValues<Finish>()){
             Expect(!OncePlan.ShouldFinish(finish,false,true,true) && !OncePlan.ShouldFinish(finish,true,true,false),
                 $"no {finish} on server or unfinished worker");
@@ -111,7 +136,7 @@ internal static class Checks
             !Engine.HealthDue(true,null,null,"1",null) && !Engine.HealthDue(true,null,null,null,"1"),
             "per-build health check respects all sharing opt-outs and skips repeats");
         var updateDialog=new DesktopUpdate(window);
-        Expect(window.Title=="Reparo" && updateDialog.Current.Text=="2.0.1 RC5" &&
+        Expect(window.Title=="Reparo" && updateDialog.Current.Text=="2.0.1 RC6" &&
             !window.DesktopVersion.Text.Contains("preview"),"public name and build use the file version");
         foreach (var offer in new[]{older,same,newer})
         {
@@ -239,6 +264,13 @@ internal static class Checks
         Expect(Startup.CanManage(null) && Startup.CanManage(Startup.Command) && !Startup.CanManage("other.exe"),"startup entry ownership");
         var parsed=Engine.Parse("Test Browser   My.Browser    1.1  1.2 winget\r\n1 upgrade available.","winget",0);
         Expect(!parsed.Partial && parsed.Apps is [{Key:"winget:My.Browser"}],"recognize exact source rows");
+        const string valid="Test Browser   My.Browser    1.1  1.2 winget\n";
+        Expect(Engine.Parse(valid+valid+"2 upgrades available.","winget",0) is {Partial:true,Apps.Length:0},"ambiguous IDs cannot run twice");
+        Expect(Engine.Parse(valid+"No available upgrade found.","winget",0).Partial,"empty message must agree with the rows");
+        Expect(Engine.Parse(valid+"1 upgrade available.","winget",1) is {Partial:true,Apps.Length:0},"failed source cannot authorize a partial queue");
+        Expect(Engine.Parse(valid.Replace("1.2","1.2…")+"1 upgrade available.","winget",0) is {Partial:true,Apps.Length:0},"truncated version is never actionable");
+        Expect(!Engine.Parse(valid.Replace("Test Browser","Test Brow…")+"1 upgrade available.","winget",0).Partial,"display-name truncation preserves an exact offer");
+        Expect(Engine.Parse(valid.Replace("My.Browser","My.Brow…")+"1 upgrade available.","winget",0) is {Partial:true,Apps.Length:0},"truncated ID is never actionable");
         var extra=Engine.Parse("App One   My.One  1.2  1.3\n2 upgrades available.\nThe following packages have an upgrade available, but require explicit targeting for upgrade:\nTool   Example.Tool   < 150.1 150.1\n","winget",0);
         Expect(!extra.Partial && extra.Apps is [{ExplicitOnly:false},{Key:"winget:Example.Tool",Installed:"< 150.1",Available:"150.1",ExplicitOnly:true}],"recognize separate explicit-only rows with comparison versions");
         Expect(Engine.Parse("", "winget",1).Partial && Engine.Parse("Test  My.App  1.0 2.0\n2 upgrades available.", "winget",0).Partial,"unreadable or incomplete source never all-clear");
@@ -316,6 +348,29 @@ internal static class Checks
             cli.Delete();
         }
         var reportPath=Path.Combine(folder,"update_COMPLETE.log");
+        using(var lease=OncePlan.HoldPlan(folder)){
+            bool blocked=false;
+            try { using var second=OncePlan.HoldPlan(folder); } catch(IOException){blocked=true;}
+            Expect(blocked,"two desktop sessions cannot consume the same timer");
+        }
+        using(OncePlan.HoldPlan(folder)) Expect(true,"a completed plan releases its lock");
+        bool Terminal(string status="COMPLETE",bool done=true,string id="update",string worker="command-success",
+            string? machine=null,string? suffix=null)
+        {
+            var log=Path.Combine(folder,"update_"+(suffix??status)+".log");
+            var receipt=new {
+                schema="reparo-repair/1",platform="windows",host=machine??Environment.MachineName,run_id=id,
+                parent=new {execution_finished=done,reported_status=status},finality=new {parent_finished=done},
+                records=new {child=new {id="child",phase="worker",outcome=worker}},workers=new {child=new {id="child"}},
+                desktop_report=new {Updated=Array.Empty<string>()}
+            };
+            File.WriteAllText(RunDetails.Receipt(log),System.Text.Json.JsonSerializer.Serialize(receipt));
+            return RunDetails.Read(log)?.Terminal==true;
+        }
+        Expect(Terminal() && Terminal("FAILED",worker:"failed"),"both successful and failed terminal passes qualify for explicit power");
+        Expect(!Terminal(done:false) && !Terminal("RUNNING") && !Terminal("FAILED",suffix:"COMPLETE"),"unfinished and inconsistent runs cannot trigger power");
+        Expect(!Terminal(id:"stale") && !Terminal(machine:"wrong-host"),"require this machine and run");
+        Expect(!Terminal(worker:"pending") && !Terminal(worker:"unknown"),"wait for a verifiable worker result");
         ActivityState ReadState(int failed,int blocked,int pending,int gaps,bool selected=false)
         {
             var sample=new {
@@ -327,6 +382,7 @@ internal static class Checks
             return Engine.ClassifyUpdate(RunDetails.Read(reportPath),selected,false,true);
         }
         Expect(ReadState(0,0,0,0)==ActivityState.Finished,"telemetry warning and prose independent from installation");
+        Expect(RunDetails.Read(reportPath) is {Terminal:false},"legacy reports display without authorizing power");
         Expect(ReadState(0,1,0,0)==ActivityState.Partial && ReadState(0,0,1,0)==ActivityState.Partial &&
                ReadState(0,0,0,1)==ActivityState.Partial && ReadState(0,0,0,0,true)==ActivityState.Partial,"partial work remains visible");
         Expect(ReadState(1,0,0,0)==ActivityState.Failed && Engine.ClassifyUpdate(null,false,false,true)==ActivityState.Failed,"failed packages and missing receipt cannot succeed");

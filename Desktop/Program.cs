@@ -17,7 +17,7 @@ internal static class Program
     [STAThread]
     static int Main(string[] args)
     {
-        var command=args.Length==0 ? "--open" : args.Length==1 ? args[0] : "";
+        var command=args.Length==0 ? "--open" : args.Length==1 && args[0]!="--scheduled" ? args[0] : "";
         if(args.Length==2 && args[0]=="--scheduled" && Guid.TryParseExact(args[1],"N",out var ticket))
         {
             try {
@@ -135,7 +135,7 @@ internal sealed partial class Host : IDisposable
         TrackMinimize(window,()=>!leaving && tray.Visible && settings.CloseToTray);
         window.Closing+=(_,e)=>{
             if (leaving) return;
-            if(counting){cancelPower=true;e.Cancel=true;return;}
+            if(counting){CancelPower();e.Cancel=true;return;}
             if ((tray.Visible && settings.CloseToTray) || updating) {
                 e.Cancel=true;
                 exitWhenDone=updating && !(tray.Visible && settings.CloseToTray);
@@ -441,7 +441,7 @@ internal sealed partial class Host : IDisposable
 
     private async Task Refresh()
     {
-        if (leaving || checking || updating || activity!=null || window.CatchUpActive) return;
+        if (leaving || checking || updating || managingPlan || activity!=null || window.CatchUpActive) return;
         checking=true;
         var clock=Stopwatch.StartNew();
         var trace=Guid.NewGuid();
@@ -489,7 +489,7 @@ internal sealed partial class Host : IDisposable
     }
 
     private bool cancelling;
-    private async Task Update(Request request,Finish after=Finish.None)
+    private async Task Update(Request request,Finish after=Finish.None,bool fromPlan=false)
     {
         if (!OncePlan.Workstation) { request=request with { Reboot=false }; after=Finish.None; }
         if (request.Reboot && request.Target!=Scope.CatchUp)
@@ -508,8 +508,10 @@ internal sealed partial class Host : IDisposable
             finally { cancelling=false; window.Results.Visibility=Visibility.Visible; PollJob(); }
             return;
         }
-        if (updating || checking || leaving || activity!=null || window.CatchUpActive) { Open(); return; }
+        if (InUse || (managingPlan && !fromPlan) || optionsOpen) { Open(); return; }
         updating=true;
+        pendingAction=after;
+        cancelPower=false;
         bool started=false;
         var trace=Guid.NewGuid();
         var clock=new Stopwatch();
@@ -520,6 +522,7 @@ internal sealed partial class Host : IDisposable
             clock.Start();
             DiagnosticLog.Current.Record(ActivityKind.Update,ActivityState.Started,request:request,trace:trace);
             window.SetBusy(true,"Update in progress. You can close this window while Reparo works.");
+            DisplayTiming();
             Draw();
             var outcome=await Engine.Run(request,trace);
             failed=!outcome.Success;
@@ -540,6 +543,8 @@ internal sealed partial class Host : IDisposable
         finally
         {
             updating=false;
+            pendingAction=Finish.None;
+            DisplayTiming();
             activity=null;
             window.ShowActivity(null);
             window.Results.Visibility=results.Length>0?Visibility.Visible:Visibility.Collapsed;
@@ -547,7 +552,10 @@ internal sealed partial class Host : IDisposable
             Draw();
             PollJob();
             if (exitWhenDone || (!tray.Visible && !window.IsVisible)) Exit();
-            else if (started && !window.CatchUpActive) _=Refresh();
+            else if (started && !window.CatchUpActive) {
+                if(fromPlan) managingPlan=false;
+                _=Refresh();
+            }
         }
     }
 
@@ -555,7 +563,7 @@ internal sealed partial class Host : IDisposable
 
     private void Exit()
     {
-        if (counting) cancelPower=true;
+        if (pendingAction!=Finish.None) CancelPower();
         if (updating) { exitWhenDone=true; window.Hide(); tray.Visible=false; live.Reset(); return; }
         leaving=true;
         app.Shutdown();

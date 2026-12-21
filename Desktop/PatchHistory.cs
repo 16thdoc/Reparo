@@ -66,6 +66,38 @@ internal record PatchRow(string Group,string Name,string Id,string Method,string
 internal record RunDetails(PatchRow[] Rows,string[] Notes,string Restart,ActivityState Status=ActivityState.Partial)
 {
     internal bool InstallerRestart {get;init;}
+    internal bool Terminal {get;init;}
+    // History may display older or incomplete receipts. Only a matching, finished
+    // run with every child accounted for can authorize an unattended power action.
+    private static bool IsTerminal(JsonElement root,string log)
+    {
+        static bool Field(JsonElement obj,string name,JsonValueKind kind,out JsonElement value) {
+            value=default;
+            return obj.ValueKind==JsonValueKind.Object && obj.TryGetProperty(name,out value) && value.ValueKind==kind;
+        }
+        static string? Text(JsonElement obj,string name)=>Field(obj,name,JsonValueKind.String,out var v)?v.GetString():null;
+        var name=Path.GetFileNameWithoutExtension(log);
+        int split=name.LastIndexOf('_');
+        if(split<=0 || !Path.GetExtension(log).Equals(".log",StringComparison.OrdinalIgnoreCase)) return false;
+        var status=name[(split+1)..];
+        if(status is not ("COMPLETE" or "FAILED") || Text(root,"schema")!="reparo-repair/1" ||
+            Text(root,"platform")!="windows" || Text(root,"run_id")!=name[..split] ||
+            !string.Equals(Text(root,"host"),Environment.MachineName,StringComparison.OrdinalIgnoreCase) ||
+            !Field(root,"parent",JsonValueKind.Object,out var parent) || Text(parent,"reported_status")!=status ||
+            !Field(parent,"execution_finished",JsonValueKind.True,out _) ||
+            !Field(root,"finality",JsonValueKind.Object,out var final) ||
+            !Field(final,"parent_finished",JsonValueKind.True,out _) ||
+            !Field(root,"workers",JsonValueKind.Object,out var workers) ||
+            !Field(root,"records",JsonValueKind.Object,out var records)) return false;
+        foreach(var worker in workers.EnumerateObject())
+        {
+            if(Text(worker.Value,"id")!=worker.Name ||
+               !Field(records,worker.Name,JsonValueKind.Object,out var record) ||
+               Text(record,"id")!=worker.Name || Text(record,"phase")!="worker" ||
+               Text(record,"outcome") is not ("command-success" or "failed")) return false;
+        }
+        return true;
+    }
     internal static readonly string[] Groups=["Failed","Pending","Skipped","Updated"];
     internal static string Receipt(string log)=>log[..log.LastIndexOf('_')]+"_repair.json";
     internal static RunDetails? Read(string log)
@@ -119,6 +151,7 @@ internal record RunDetails(PatchRow[] Rows,string[] Notes,string Restart,Activit
                     state=ActivityState.Finished;
             }
             return new(rows.ToArray(),notes,reboot,state) {
+                Terminal=IsTerminal(root,log),
                 InstallerRestart=c.ValueKind==JsonValueKind.Object && c.TryGetProperty("installer_restart",out var ir) && ir.ToString()=="required"
             };
         } catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or ArgumentException){return null;}

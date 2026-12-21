@@ -16,7 +16,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Win32.SafeHandles;
 
-[assembly: System.Reflection.AssemblyFileVersion("2.0.1.5")]
+[assembly: System.Reflection.AssemblyFileVersion("2.0.1.6")]
 
 internal static class MaintenancePlan
 {
@@ -49,7 +49,7 @@ internal sealed class Maintenance : ServiceBase
     #if PREVIOUS
     const string NameId="ReparoMaintenanceValidation01a26ec3", Folder="Reparo Validation 01a26ec3";
     #elif VALIDATION
-    const string NameId="ReparoMaintenanceValidation01a26ec3", Folder="Reparo Validation RC5 01a26ec3";
+    const string NameId="ReparoMaintenanceValidation01a26ec3", Folder="Reparo Validation RC6 01a26ec3";
     #else
     const string NameId="ReparoMaintenancePreview", Folder="Reparo";
     #endif

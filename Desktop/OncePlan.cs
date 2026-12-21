@@ -51,14 +51,21 @@ internal sealed record OncePlan(Guid Id, DateTimeOffset Start, Request Run, Fini
         if(!DateTime.TryParseExact(time.Trim(),new[]{"HH:mm","H:mm","h:mm tt","h:mmtt","h tt","htt"},
             CultureInfo.InvariantCulture,DateTimeStyles.AllowWhiteSpaces,out var parsed))
             throw new ArgumentException("Enter a local time such as 22:30 or 10:30 PM.");
-        var target=now.LocalDateTime.Date.Add(parsed.TimeOfDay);
+        var target=DateTime.SpecifyKind(now.LocalDateTime.Date.Add(parsed.TimeOfDay),DateTimeKind.Unspecified);
         if(target<=now.LocalDateTime) target=target.AddDays(1);
         if(TimeZoneInfo.Local.IsInvalidTime(target) || TimeZoneInfo.Local.IsAmbiguousTime(target))
             throw new ArgumentException("That clock time crosses a time change. Choose a delay instead.");
         return new DateTimeOffset(target);
     }
-    internal bool Expired(DateTimeOffset now)=>now>=Start.AddMinutes(30);
+    internal bool Expired(DateTimeOffset now)=>now-Start>=TimeSpan.FromMinutes(30);
     internal bool Due(DateTimeOffset now)=>now>=Start && !Expired(now);
+    internal OncePlan Postpone(DateTimeOffset now)
+    {
+        if(Expired(now)) throw new InvalidOperationException("The scheduled update expired. Create a new plan.");
+        var at=(Start>now?Start:now).AddMinutes(15);
+        if(at-now>TimeSpan.FromDays(31)) throw new ArgumentException("The new start would be more than 31 days away.");
+        return this with {Id=Guid.NewGuid(),Start=at};
+    }
     internal string Remaining(DateTimeOffset now)
     {
         var m=(int)Math.Ceiling((Start-now).TotalMinutes);
@@ -72,21 +79,37 @@ internal sealed record OncePlan(Guid Id, DateTimeOffset Start, Request Run, Fini
         if(data.Length>32000) throw new InvalidDataException("Update plan is too large.");
         return (JsonSerializer.Deserialize<OncePlan>(data)??throw new InvalidDataException("Invalid schedule.")).Validate();
     }
-    internal static void Forget(Guid id)
+    // Two signed-in sessions can share HKCU even though each has a desktop
+    // instance. Keep compare, replace and consume exclusive across sessions.
+    internal static FileStream HoldPlan(string? directory=null)
     {
-        using var key=Registry.CurrentUser.OpenSubKey(Key,true);
-        if(Read()?.Id==id) key?.DeleteValue(Value,false);
+        directory??=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Reparo","Desktop");
+        Directory.CreateDirectory(directory);
+        return new FileStream(Path.Combine(directory,"NextUpdate.lock"),FileMode.OpenOrCreate,
+            FileAccess.ReadWrite,FileShare.None,1,FileOptions.DeleteOnClose);
     }
-    internal async Task Save()
+    internal static bool Forget(Guid id)
+    {
+        using var lease=HoldPlan();
+        using var key=Registry.CurrentUser.OpenSubKey(Key,true);
+        if(key==null || Read()?.Id!=id) return false;
+        key.DeleteValue(Value,true);
+        return Read()==null;
+    }
+    internal async Task Save(OncePlan? previous)
     {
         Validate();
+        var data=JsonSerializer.Serialize(this);
+        if(data.Length>32000)throw new InvalidDataException("Select fewer apps for this plan.");
+        using var lease=HoldPlan();
+        if(Read()?.Id!=previous?.Id)throw new IOException("The scheduled update changed. Reopen the planner.");
+        using var key=Registry.CurrentUser.CreateSubKey(Key);
         var reply=await Engine.Service("-Mode","ArmOnce","-Due",Start.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture),
             "-Ticket",Id.ToString("N"),"-Wake",Wake?"1":"0");
         if(reply=="UNAVAILABLE" || Engine.Receipt(reply).Exit!=0)
             throw new IOException("Could not schedule the update. Check the maintenance service and try again.");
-        using var key=Registry.CurrentUser.CreateSubKey(Key);
-        key.SetValue(Value,JsonSerializer.Serialize(this));
-        if(Read()?.Id!=Id) throw new IOException("Could not verify the saved plan.");
+        key.SetValue(Value,data);
+        if(key.GetValue(Value) as string!=data || Read()?.Id!=Id) throw new IOException("Could not verify the saved plan.");
     }
     internal async Task Disarm()
     {
