@@ -9,10 +9,10 @@ umask 077
 # Interactive Esc cancellation is Windows-only: this POSIX runner does not own
 # a portable cooperative-cancel API for native package managers. No fake skip,
 # keyboard polling, or wrapper kill is substituted for installer completion.
-REPARO_LINUX_VERSION='2.0.1.4'
-REPARO_VERSION_QUOTE="This is a new day, a new beginning."
-REPARO_VERSION_SOURCE='Ahsoka Tano, StarWars.com - 15 Star Wars Quotes to Use in Everyday Life'
-REPARO_VERSION_ART="  (* )============  AHSOKA  ========( *)"
+REPARO_LINUX_VERSION='2.0.1.5'
+REPARO_VERSION_QUOTE="Rebellions are built on hope."
+REPARO_VERSION_SOURCE='Jyn Erso, Rogue One - A Star Wars Story (2016)'
+REPARO_VERSION_ART="  X===\(o)/===X   ROGUE ONE   X===\(o)/===X"
 REPARO_INSTALLER_URL="${REPARO_INSTALLER_URL:-}"
 REPARO_RELEASE_URL="${REPARO_RELEASE_URL:-https://raw.githubusercontent.com/16thdoc/Reparo/main/deploy/reparo-release.json}"
 LATEST=0
@@ -1562,7 +1562,7 @@ case "$ACTION" in
     help) usage; exit 0 ;;
     version)
         printf '%s\n' "Reparo Linux $REPARO_LINUX_VERSION"
-        printf '%s\n' 'Release candidate 4'
+        printf '%s\n' 'Release candidate 5'
         printf '%s\n' "Runtime: $0"
         printf '  "%s"\n' "$REPARO_VERSION_QUOTE"
         printf '  - %s\n' "$REPARO_VERSION_SOURCE"

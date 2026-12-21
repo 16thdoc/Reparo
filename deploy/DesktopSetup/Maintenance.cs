@@ -16,7 +16,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Win32.SafeHandles;
 
-[assembly: System.Reflection.AssemblyFileVersion("2.0.1.4")]
+[assembly: System.Reflection.AssemblyFileVersion("2.0.1.5")]
 
 internal static class MaintenancePlan
 {
@@ -28,6 +28,7 @@ internal static class MaintenancePlan
         @"|-DesktopUpdate [0-9A-F]{64} [a-f0-9]{32}"+
         @"|-App "+App+@"(?:,"+App+@"){0,99}(?: -Force)?"+
         @"|-CatchUp(?: -Force)?(?: -AllowReboot -MaxReboots (?:[1-9]|10))?|-CancelCatchUp"+
+        @"|-Mode ArmOnce -Due [1-9][0-9]{9} -Ticket [a-f0-9]{32} -Wake [01]|-Mode RemoveOnce -Ticket [a-f0-9]{32}"+
         @"|-Mode RemoveSchedule|-Mode SetSchedule -Minute (?:0|[1-9][0-9]{0,3}) -Minutes (?:30|60|90|120|180|240|360)(?: -Aggressive)?(?: -AutoRestart)?)\z",
         RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(200));
 
@@ -48,7 +49,7 @@ internal sealed class Maintenance : ServiceBase
     #if PREVIOUS
     const string NameId="ReparoMaintenanceValidation01a26ec3", Folder="Reparo Validation 01a26ec3";
     #elif VALIDATION
-    const string NameId="ReparoMaintenanceValidation01a26ec3", Folder="Reparo Validation RC4 01a26ec3";
+    const string NameId="ReparoMaintenanceValidation01a26ec3", Folder="Reparo Validation RC5 01a26ec3";
     #else
     const string NameId="ReparoMaintenancePreview", Folder="Reparo";
     #endif

@@ -200,8 +200,11 @@ if (-not $windowsUpdateBootstrap.Value.Contains("Import-ReparoBootstrapModule -N
 
 $windowsUpdate = [regex]::Match($source, '(?s)if \(Test-ReparoSectionSelected ''WindowsUpdate''\) \{.*')
 if (-not $windowsUpdate.Success) { throw 'Could not locate the Windows Update section.' }
+if ($windowsUpdate.Value.Contains('New-ReparoWindowsUpdateCommand -AutoReboot')) { throw 'An early reboot could interrupt results.' }
 foreach ($required in @(
-    'New-ReparoWindowsUpdateCommand -AutoReboot',
+    'WindowsUpdate reboot deferred to the end of the run.',
+    '$script:ReparoPendingRebootDetected -or $rebootBefore',
+
     '$windowsUpdateCommand = New-ReparoWindowsUpdateCommand',
     'WindowsUpdate started; console heartbeat enabled every 60 seconds while active.'
 )) {

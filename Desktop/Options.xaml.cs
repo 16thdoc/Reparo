@@ -79,6 +79,12 @@ public partial class Options : Window
         ShowWindow();
         ScheduledForce.IsChecked=plan.Force;
         ScheduledRestart.IsChecked=plan.Reboot;
+        if (!OncePlan.Workstation)
+        {
+            CatchUpRestart.IsChecked=ForceAllRestart.IsChecked=ScheduledRestart.IsChecked=false;
+            CatchUpRestart.IsEnabled=ForceAllRestart.IsEnabled=ScheduledRestart.IsEnabled=false;
+            PowerProfile.Text="Server or unknown role. Automatic power actions are disabled.";
+        }
         if (first)
         {
             Heading.Text="Welcome to Reparo";
@@ -113,18 +119,7 @@ public partial class Options : Window
                 var next=Plan();
                 if (next!=previous && (next.Enabled || previous.Enabled) && !Engine.ScheduleMatches(next) && !await Engine.Schedule(next))
                 {
-                    var text=new TextBox {
-                        IsReadOnly=true,TextWrapping=TextWrapping.Wrap,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
-                        Background=Page.Background,Padding=new Thickness(20),FontSize=14,
-                        Text="Schedule unchanged. This change needs administrator approval.\n\n"+
-                            (next.Enabled ? $"Daily at {At.SelectedItem} while signed in for {next.Minutes} minutes.\n"+
-                                (next.Force?"Force can close apps with unsaved work.\n":"")+
-                                (next.Reboot?"Automatic restarts allowed in this window.\n":"") : "Remove daily maintenance.\n")+
-                            "\nRun the following command in an administrator PowerShell window for this account, then choose Save settings again.\n\n"+
-                            Engine.ScheduleCommand(next)
-                    };
-                    TitleBar.StyleWindow(new Window { Title="Reparo · Schedule",Content=text,Owner=this,Height=360,Width=620,
-                        WindowStartupLocation=WindowStartupLocation.CenterOwner }).ShowDialog();
+                    Hint.Text="Schedule unchanged. Repair the maintenance service to save this change.";
                     return;
                 }
                 foreach(string key in restored) Exclusion.Change(key,null);
@@ -134,7 +129,7 @@ public partial class Options : Window
                 saving=false;
                 DialogResult=true;
             }
-            catch(Exception e) { MessageBox.Show(this,e.Message,"Reparo · Check settings before retrying"); }
+            catch(Exception e) { Hint.Text=e.Message; }
             finally { saving=false; Page.IsEnabled=true; }
         };
     }

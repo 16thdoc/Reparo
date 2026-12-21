@@ -38,15 +38,15 @@ internal static class Checks
         var window = new Dashboard();
         string Offer(string state,string version)=>System.Text.Json.JsonSerializer.Serialize(new {
             channel="desktop-edge",installed=DesktopOffer.Version,available="2.0.0-preview."+version,state,approval=new string('A',64)});
-        string offered=Offer("Available","23");
+        string offered=Offer("Available","24");
         var newer=DesktopOffer.Parse(offered,DesktopOffer.Version);
-        var same=DesktopOffer.Parse(Offer("Current","22"),DesktopOffer.Version);
+        var same=DesktopOffer.Parse(Offer("Current","23"),DesktopOffer.Version);
         var older=DesktopOffer.Parse(Offer("Ahead","7"),DesktopOffer.Version);
         Expect(newer.CanInstall && !same.CanInstall && !older.CanInstall,"desktop offer uses numeric order and never downgrades");
         foreach(string invalidOffer in new[]{offered.Replace("desktop-edge","stable"),Offer("Available","7"),
-            Offer("Current","23"),Offer("Available","018"),Offer("Available","65536"),
+            Offer("Current","24"),Offer("Available","018"),Offer("Available","65536"),
             offered.Replace(new string('A',64),"file.exe"),offered.Replace("}",",\"path\":\"bad\"}"),
-            offered.Replace("preview.22","preview.21")})
+            offered.Replace("preview.23","preview.22")})
         {
             bool rejected=false;
             try { DesktopOffer.Parse(invalidOffer,DesktopOffer.Version); } catch(InvalidDataException) { rejected=true; }
@@ -75,17 +75,43 @@ internal static class Checks
             new(Scope.Windows),new(Scope.ThirdParty),new(Scope.ThirdParty,true),new(Scope.CatchUp),
             new(Scope.CatchUp,true),new(Scope.Cancel),new(Scope.Selected,true,false,["winget:Microsoft.PowerShell"]),
             new(Scope.Selected,false,false,["scoop:beszel-agent"]) })
-            Expect(Engine.RestartQuestion(action)==null && !Engine.Describe(action).Contains("Continue?"),
+            Expect(!Engine.Describe(action).Contains("Continue?"),
                 $"no confirmation for {action.Target} force={action.Force}");
-        Expect(Engine.RestartQuestion(new(Scope.All,true,true))?.Contains("automatic restart")==true &&
-               Engine.RestartQuestion(new(Scope.CatchUp,true,true,Limit:3))?.Contains("3 times")==true,
-               "explicit restart consent retains its scope and limit");
+        Expect(Engine.Describe(new(Scope.All,true,true)).Contains("countdown") &&
+            Engine.Describe(new(Scope.CatchUp,true,true,Limit:3)).Contains("3 restarts"),"restart policy shown inline");
+        var planner=new Planner(true,["winget:Microsoft.PowerShell"]);
+        Expect(planner.Wake.IsChecked==true && planner.Power.SelectedIndex==0 &&
+               planner.When.SelectedIndex==1 && planner.Hours.Text=="2","one-time defaults wake on and no power action");
+        var canvas=(FrameworkElement)planner.Content;
+        if (canvas is System.Windows.Controls.DockPanel panel) panel.Background=planner.Background;
+        canvas.Measure(new Size(574,610)); canvas.Arrange(new Rect(0,0,574,610)); canvas.UpdateLayout();
+        var plannerShot=new RenderTargetBitmap(574,610,96,96,PixelFormats.Pbgra32);
+        plannerShot.Render(canvas);
+        var plannerPng=new PngBitmapEncoder();
+        plannerPng.Frames.Add(BitmapFrame.Create(plannerShot));
+        using(var image=File.Create(Path.Combine(Path.GetDirectoryName(args[0])!,"planner.png"))) plannerPng.Save(image);
+        planner.Close();
+        var now=new DateTimeOffset(2026,12,21,18,0,0,TimeSpan.Zero);
+        var planned=new OncePlan(Guid.NewGuid(),OncePlan.AfterDelay(now,2,15),
+            new(Scope.Selected,true,Apps:["winget:Microsoft.PowerShell"]),Finish.Shutdown,true).Validate();
+        var restoredPlan=System.Text.Json.JsonSerializer.Deserialize<OncePlan>(System.Text.Json.JsonSerializer.Serialize(planned))!.Validate();
+        Expect(!restoredPlan.Due(now) && restoredPlan.Due(now.AddMinutes(135)) && restoredPlan.Expired(now.AddMinutes(165)) &&
+            restoredPlan.Run.Apps![0]=="winget:Microsoft.PowerShell","plan round trip, due and expiry");
+        Expect(OncePlan.AtClock(now,"10:30 PM").LocalDateTime.Hour==22,"local clock input");
+        foreach(var finish in Enum.GetValues<Finish>()){
+            Expect(!OncePlan.ShouldFinish(finish,false,true,true) && !OncePlan.ShouldFinish(finish,true,true,false),
+                $"no {finish} on server or unfinished worker");
+            Expect(OncePlan.ShouldFinish(finish,true,false,true)==(finish is Finish.Restart or Finish.Shutdown) &&
+                   OncePlan.ShouldFinish(finish,true,true,true)==(finish!=Finish.None),"explicit power after a completed pass, independent of app failures");
+        }
+        Expect(!OncePlan.IsWorkstation("ServerNT") && !OncePlan.IsWorkstation("LanmanNT") &&
+            !OncePlan.IsWorkstation(null) && OncePlan.IsWorkstation("WinNT"),"server and domain controller protection");
         Expect(Engine.HealthDue(true,null,null,null,null) && !Engine.HealthDue(false,null,null,null,null) &&
             !Engine.HealthDue(true,DesktopOffer.Version,null,null,null) && !Engine.HealthDue(true,null,"1",null,null) &&
             !Engine.HealthDue(true,null,null,"1",null) && !Engine.HealthDue(true,null,null,null,"1"),
             "per-build health check respects all sharing opt-outs and skips repeats");
         var updateDialog=new DesktopUpdate(window);
-        Expect(window.Title=="Reparo" && updateDialog.Current.Text=="2.0.1 RC4" &&
+        Expect(window.Title=="Reparo" && updateDialog.Current.Text=="2.0.1 RC5" &&
             !window.DesktopVersion.Text.Contains("preview"),"public name and build use the file version");
         foreach (var offer in new[]{older,same,newer})
         {

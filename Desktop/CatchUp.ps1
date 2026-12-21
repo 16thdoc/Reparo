@@ -1,10 +1,11 @@
 #Requires -Version 5.1
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('CatchUp','ResumeCatchUp','CatchUpStatus','CancelCatchUp','Scheduled','SetSchedule','RemoveSchedule')][string]$Mode,
+    [Parameter(Mandatory)][ValidateSet('CatchUp','ResumeCatchUp','CatchUpStatus','CancelCatchUp','Scheduled','SetSchedule','RemoveSchedule','ArmOnce','RemoveOnce')][string]$Mode,
     [switch]$AutoRestart,[switch]$Aggressive,[switch]$Plan,
     [ValidateRange(1,10)][int]$Limit=5,[string]$RunId,
     [ValidateRange(0,1439)][int]$Minute=120,[ValidateRange(30,360)][int]$Minutes=120,
+    [long]$Due,[string]$Ticket,[ValidateRange(0,1)][int]$Wake=1,
     [string]$Owner
 )
 $ErrorActionPreference='Stop'
@@ -79,6 +80,53 @@ function Remove-MaintenanceTask($Name) {
         Unregister-ScheduledTask -TaskName $Name -TaskPath '\' -Confirm:$false -ErrorAction Stop
         if (Get-MaintenanceTask $Name) { throw "Remove the remaining task $Name before retrying." }
     }
+}
+
+function Test-ReparoWorkstation {
+    return ([Microsoft.Win32.Registry]::GetValue('HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\ProductOptions','ProductType','') -eq 'WinNT')
+}
+
+function Get-ReparoOnceTask($Name,$Exe) {
+    $task=Get-ScheduledTask -TaskPath '\' -ErrorAction Stop | Where-Object TaskName -EQ $Name
+    if ($task) {
+        $user=$task.Principal.UserId
+        if ($user -notlike 'S-1-*') { $user=([Security.Principal.NTAccount]$user).Translate([Security.Principal.SecurityIdentifier]).Value }
+        if ($user -ne $sid -or $task.Description -cne "Reparo one-time update / $sid" -or
+            $task.Principal.LogonType -ne 'Interactive' -or $task.Principal.RunLevel -ne 'Limited' -or
+            @($task.Actions).Count -ne 1 -or $task.Actions[0].Execute -ne $Exe -or
+            $task.Actions[0].Arguments -cnotmatch '^--scheduled [a-f0-9]{32}$') {
+            throw 'A different task is using this name. No action taken.'
+        }
+    }
+    return $task
+}
+
+function Set-ReparoOnce {
+    if ($Ticket -cnotmatch '^[a-f0-9]{32}$' -or $Owner -ne $sid) { throw 'Invalid one-time request.' }
+    $name="Reparo-Once-$sid"
+    $exe=Join-Path $PSScriptRoot 'Reparo.Desktop.exe'
+    $old=Get-ReparoOnceTask $name $exe
+    if ($Mode -eq 'RemoveOnce') {
+        if ($old -and $old.Actions[0].Arguments -ceq "--scheduled $Ticket") {
+            Unregister-ScheduledTask -TaskName $name -TaskPath '\' -Confirm:$false -ErrorAction Stop
+            if (Get-ReparoOnceTask $name $exe) { throw 'Wake trigger remains registered.' }
+        }
+        return
+    }
+    $at=[DateTimeOffset]::FromUnixTimeSeconds($Due)
+    $now=[DateTimeOffset]::UtcNow
+    if ($at -le $now -or $at -gt $now.AddDays(31)) { throw 'Invalid scheduled time.' }
+    $trigger=New-ScheduledTaskTrigger -Once -At $at.LocalDateTime
+    $trigger.StartBoundary=$at.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'",[Globalization.CultureInfo]::InvariantCulture)
+    $trigger.EndBoundary=$at.AddMinutes(30).UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'",[Globalization.CultureInfo]::InvariantCulture)
+    $action=New-ScheduledTaskAction -Execute $exe -Argument "--scheduled $Ticket" -WorkingDirectory ([Environment]::SystemDirectory)
+    $principal=New-ScheduledTaskPrincipal -UserId $sid -LogonType Interactive -RunLevel Limited
+    $settings=New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -StartWhenAvailable -DontStopIfGoingOnBatteries -AllowStartIfOnBatteries -WakeToRun:([bool]$Wake) -ExecutionTimeLimit ([TimeSpan]::Zero) -DeleteExpiredTaskAfter ([TimeSpan]::FromMinutes(5))
+    Register-ScheduledTask -TaskName $name -TaskPath '\' -Description "Reparo one-time update / $sid" -Trigger $trigger -Action $action -Principal $principal -Settings $settings -Force:([bool]$old) -ErrorAction Stop | Out-Null
+    $check=Get-ReparoOnceTask $name $exe
+    if (-not $check -or $check.State -eq 'Disabled' -or @($check.Triggers).Count -ne 1 -or
+        $check.Actions[0].Arguments -cne "--scheduled $Ticket" -or $check.Settings.WakeToRun -ne [bool]$Wake -or
+        [DateTimeOffset]::Parse($check.Triggers[0].StartBoundary).ToUnixTimeSeconds() -ne $Due) { throw 'One-time task verification failed.' }
 }
 
 function Get-WindowEnd($Schedule,[datetime]$Now) {
@@ -215,6 +263,7 @@ function Test-JobCancelled($Job) {
 }
 
 function Request-MaintenanceRestart {
+    if (-not (Test-ReparoWorkstation)) { throw 'Automatic restart disabled for this computer role.' }
     # Nonzero shutdown.exe timeouts imply forced closure. Count down in the
     # controller and request a non-forced restart only after the final check.
     & (Join-Path ([Environment]::SystemDirectory) 'shutdown.exe') /r /t 0
@@ -222,10 +271,38 @@ function Request-MaintenanceRestart {
 }
 
 function Wait-RestartConsent($Job,$End) {
-    # Visible even if the user exited the tray. Never hide a pending restart.
-    $notice=New-Object -ComObject WScript.Shell
-    $answer=$notice.Popup('Reparo plans to restart Windows in 60 seconds. Save your work. Choose Cancel to defer or OK to restart now.',60,'Reparo - Restart pending',49)
-    if ($answer -notin @(-1,1)) { return $false }
+    if (-not (Test-ReparoWorkstation)) { return $false }
+    Add-Type -AssemblyName System.Windows.Forms
+    $notice=[Windows.Forms.Form]::new()
+    try {
+        $notice.Text='Reparo'
+        $notice.StartPosition='CenterScreen'
+        $notice.FormBorderStyle='FixedDialog'
+        $notice.MinimizeBox=$false
+        $notice.MaximizeBox=$false
+        $notice.TopMost=$true
+        $notice.ClientSize=[Drawing.Size]::new(400,100)
+        $notice.BackColor=[Drawing.Color]::FromArgb(86,22,36)
+        $label=[Windows.Forms.Label]::new()
+        $label.ForeColor=[Drawing.Color]::Cornsilk
+        $label.SetBounds(16,16,368,24)
+        $cancel=[Windows.Forms.Button]::new()
+        $cancel.Text='Cancel restart'
+        $cancel.BackColor=[Drawing.Color]::Cornsilk
+        $cancel.SetBounds(238,52,144,32)
+        $cancel.add_Click({$notice.Close()})
+        $notice.Controls.AddRange(@($label,$cancel))
+        $notice.Show()
+        $clock=[Diagnostics.Stopwatch]::StartNew()
+        while ($clock.Elapsed.TotalSeconds -lt 30) {
+            $label.Text="Windows will restart in $([Math]::Ceiling(30-$clock.Elapsed.TotalSeconds)) seconds. Save your work."
+            [Windows.Forms.Application]::DoEvents()
+            if (-not $notice.Visible -or ($Job -and (Test-JobCancelled $Job)) -or ($End -and (Get-Date) -ge $End)) { return $false }
+            Start-Sleep -Milliseconds 200
+        }
+        [Windows.Forms.Application]::DoEvents()
+        if (-not $notice.Visible) { return $false }
+    } finally { $notice.Dispose() }
     if ($Job -and (Test-JobCancelled $Job)) { return $false }
     if ($End -and (Get-Date) -ge $End) { return $false }
     return $true
@@ -240,7 +317,7 @@ function Wait-ForBoot($Job) {
     Set-JobState $Job Running 'Registering a temporary sign-in task.'
     Set-MaintenanceTask ("Reparo-CatchUp-"+$Job.Id)
     if (Test-JobCancelled $Job) { Stop-CatchUp $Job Cancelled 'Cancelled before restart.'; return }
-    if (-not $Job.AutoRestart) {
+    if (-not $Job.AutoRestart -or -not (Test-ReparoWorkstation)) {
         Set-JobState $Job Waiting 'Restart manually, then sign back in with this account to continue.'
         return
     }
@@ -325,6 +402,7 @@ if ((Get-Process -Id $PID).SessionId -eq 0 -or -not ([Security.Principal.Windows
 if ($Owner -and $Owner -ne $sid) { throw 'Elevation switched accounts. Use the same signed-in administrator account.' }
 [void][IO.Directory]::CreateDirectory($root)
 if ((Get-Item -LiteralPath $root).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected maintenance folder.' }
+if (-not (Test-ReparoWorkstation)) { $AutoRestart=$false }
 $scheduleFile=Join-Path $root "schedule-$sid.json"
 if ($Mode -eq 'CancelCatchUp') {
     $job=Read-MaintenanceJson $stateFile
@@ -339,6 +417,7 @@ catch [IO.IOException] {
 }
 try {
     $job=Read-MaintenanceJson $stateFile
+    if ($Mode -in @('ArmOnce','RemoveOnce')) { Set-ReparoOnce; return }
     if ($Mode -in @('SetSchedule','RemoveSchedule')) { Save-DailyPlan; return }
     if ($Mode -eq 'CancelCatchUp') {
         if ($job.State -in $active -and $job.Owner -eq $sid -and (Test-JobCancelled $job)) { Stop-CatchUp $job Cancelled 'Cancelled. Check any interrupted installers before retrying.' }

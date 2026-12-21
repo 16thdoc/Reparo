@@ -1,4 +1,39 @@
-# Reparo 2.0.1 RC4
+# Reparo 2.0.1 RC5
+
+## One-time updates and power actions
+
+Choose **Plan** in Reparo or right-click the tray icon. Update and restart and
+Update and shut down start immediately. Schedule an update once, now,
+after 1 minute to 31 days, or at the next occurrence of a local time.
+Presets cover 15 minutes through 4 hours. Pick everything, Windows, apps or
+the selected app IDs. Force is independent of the final action. It can close
+matching apps. Save your work before enabling it.
+
+The service registers one limited interactive wake trigger for the signed-in
+user. Stay signed in. Wake starts enabled and depends on Windows power settings.
+A missed start expires after 30 minutes. The tray and dashboard show the next
+start with Run now, Edit, +15 minutes and Cancel. Existing recurring maintenance
+is separate. No recurring power job is created.
+
+Workstations can stay on, restart if needed, always restart, or shut down.
+The last two choices apply even after a package failure or with no pending
+restart. Reparo waits for a final log and receipt, checks for active installers,
+and offers 30 seconds to cancel from the window or tray. A server, domain
+controller or unknown computer role stays on. The same installer chooses
+the role locally. Per-user power decisions go to the desktop power log.
+
+RC5 retries registration checks without rerunning an installer. It records
+partial versions and native installer exits, reconciles duplicate wrapper
+failures and distinguishes missing optional SDK tools from broken runtimes.
+Marauder’s Map can request typed package checks from enrolled pilots by trace.
+Sensitive command text, paths and raw logs remain local.
+
+The release banner pairs an X-wing with Jyn Erso’s line from
+[Rogue One](https://www.starwars.com/news/how-andor-changes-how-we-view-rogue-one).
+
+Windows desktop automation, WinGet validation and the maintenance service
+are Windows-only. Native Linux keeps its existing package manager, service,
+and power policies. Both runners share the RC5 identity and banner.
 
 ## Verified app updates
 
@@ -75,7 +110,7 @@ With sharing enabled, the first normal launch of each installed build sends a
 health check. Its evidence value covers the maintenance service at that time.
 Complete means running, degraded means registered but not running, and
 unavailable means the status could not be read. The preview field identifies
-the compatibility build number (22 for RC4). The reported engine version is 2.0.1.4. A health check
+the compatibility build number (23 for RC5). The reported engine version is 2.0.1.5. A health check
 does not prove that an update succeeded. Raw MSI and startup logs stay local.
 The optional Windows Reparo.Map module provides the private management
 console. Run `mmap -Help` for offline help or `lumos mmap` in CyberShell.
@@ -88,7 +123,7 @@ npm script policy and active consumers.
 
 
 Reparo for Windows provides one CLI and an optional WPF app. In a fresh
-terminal, `reparo -v` and `reparo2 -Version` identify the same 2.0.1.4 engine,
+terminal, `reparo -v` and `reparo2 -Version` identify the same 2.0.1.5 engine,
 release candidate 2. The second spelling remains a compatibility alias. Older
 open shells may need a fresh machine PATH. Use `Get-Command reparo -All` to
 check which command wins. The source line should point into Program Files.
@@ -131,8 +166,8 @@ next sign-in leaves both preferences intact. With startup off it reads Exit
 Reparo. Disable system tray persists until you turn it back on. Neither exit
 stops a scheduled job or cancels maintenance.
 
-Clicking an update starts it immediately. Only runs with automatic restarts
-ask for restart approval. Force starts on in the dashboard
+Clicking an update starts it immediately. Restart choices appear inline.
+Force starts on in the dashboard
 and can discard unsaved work. Windows only follows Force and never requests
 an automatic restart. Settings → Updates has separate restart toggles for Catch Up and
 Force All. Both start off, even on upgrades from the shared switch. Catch Up
@@ -153,16 +188,18 @@ from a bulk run. The third-party shortcut covers WinGet, Microsoft Store,
 Chocolatey and Scoop. Update all uses the CLI's wider policy including Windows.
 Review the scope before clicking. Dashboard, retry and tray actions use the
 same rule. Hover for details. Cancelling Catch Up lets an active installer finish.
-If the maintenance service is unavailable, administrator approval remains optional.
+If the maintenance service is unavailable, Reparo reports skipped actions inline.
 A forced close requests a graceful exit first and waits five seconds before
-terminating a verified matching desktop process. No timer option is enabled.
+terminating a verified matching desktop process. The start delay is separate from this grace period.
 
 ### WinGet desktop shortcuts
 
 During a 2.0 update, Reparo checks the exact WinGet ID and installer type before
 asking the installer to skip creating a desktop shortcut. This applies to normal
 and Force runs. The local command log records the request as `REPARO-SHORTCUT requested`.
-Reparo never scans or deletes existing shortcuts. Other packages, Store apps,
+Existing links are preserved. For known publishers including Discord, newly created
+links matching both the package and target move to %LOCALAPPDATA%\Reparo\Shortcut backups.
+Other packages, Store apps,
 unrecognized manifests and restricted user installers keep their normal options.
 
 | Package | Installer option |
@@ -193,9 +230,8 @@ removed after the result is collected. Package managers run in the signed-in
 account. User-only installers still use the restricted standard-user path.
 Force, Catch Up and restart permissions remain independent.
 
-A manual dashboard update can offer a single Windows approval if no service
-connection can be established. Decline to continue with standard permissions.
-Unattended and CLI runs never request that approval. If the service is busy
+Reparo continues eligible work with standard permissions if no service
+connection can be established. If the service is busy
 or the outcome is uncertain, inspect History before retrying. A publisher's
 own installer may still have its own prompts. Reboot permission is dropped
 on a standard-only run. Standalone scripts, the stable CLI and native Linux
@@ -213,7 +249,7 @@ stable channel. The Windows CLI engine and Linux release keep their own version.
 
 The service accepts an offer digest and a one-time ticket. It accepts no
 download location or command line from the UI. If the service is unavailable,
-the owner can explicitly request one Windows approval or cancel. Active jobs
+Reparo shows repair guidance inline. Active jobs
 and other desktop sessions block the upgrade. Reparo rechecks both sources
 and verifies the package before asking the original dashboard to exit.
 Closing the dashboard alone never authorizes installation. Setup preserves
@@ -222,12 +258,12 @@ attempt. If setup fails, only a verified original or approved installation
 can reopen automatically. Use the retained installer for local repair if
 verification fails.
 
-The public label is 2.0.1 RC4, Windows FileVersion and CLI are 2.0.1.4,
-and the MSI registration uses 2.0.1.4. The compatibility channel uses
-`2.0.0-preview.22` because existing updaters validate that exact grammar.
+The public label is 2.0.1 RC5, Windows FileVersion and CLI are 2.0.1.5,
+and the MSI registration uses 2.0.1.5. The compatibility channel uses
+`2.0.0-preview.23` because existing updaters validate that exact grammar.
 Internal pilot 21 used 2.0.1.3. Build 22 also handles WinGet clients that
 return a full pin list even for exact package queries. Matching or unreadable
-pins still block that operation. Use build 22 for acceptance testing.
+pins still block that operation. Use build 23 for acceptance testing.
 The setup ProductVersion must match the legacy channel version verbatim.
 Build verification checks it before generating a manual offer. Build 15 had
 an incompatible ProductVersion and must be installed directly or superseded.
@@ -407,7 +443,7 @@ token. Reparo never stores a password or enables automatic sign-in. It works
 independently of the tray and the dashboard startup switch.
 
 Without -AllowReboot restart manually. With permission, the controller offers
-a 60-second restart warning. Cancel there to defer the restart. Cancel Catch
+a 30-second restart countdown. Cancel there to defer the restart. Cancel Catch
 Up in the dashboard asks the service to stop after the active installer pass. A blocked
 restart may need manual action. The default limit is five restarts. Use
 -MaxReboots with -AllowReboot for a limit of one to ten. A job stops at ten
@@ -487,7 +523,7 @@ and an automatic restart cannot start late.
 
 ## Installer and rollback
 
-Run Reparo-2.0.1-RC4-Setup-x64.exe on Windows x64. Close the app and
+Run Reparo-2.0.1-RC5-Setup-x64.exe on Windows x64. Close the app and
 exit the seal first. The unsigned EXE requires administrator approval, carries
 a self-contained .NET desktop app and installs its embedded MSI. A recognized
 unmanaged Preview 2 is backed up before migration. Unknown contents block

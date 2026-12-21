@@ -95,7 +95,7 @@
        <CheckBox x:Name="Force" Content="Use Force by default in the dashboard"/>
        <TextBlock Text="Force can close apps with unsaved work. It never grants restart permission." TextWrapping="Wrap"/>
        <CheckBox x:Name="ForceAllRestart" Content="Allow restarts for Force All"/>
-       <TextBlock Text="You still confirm each new run. Scheduled updates have their own settings." TextWrapping="Wrap"/>
+       <TextBlock x:Name="PowerProfile" Text="Workstation. These switches apply independently. You can cancel during the 30-second countdown." TextWrapping="Wrap"/>
        <Separator Margin="0,13" Background="#D4B580"/>
        <TextBlock Text="Catch Up" FontFamily="Georgia" FontSize="19"/>
        <CheckBox x:Name="CatchUpRestart" Content="Allow restarts for Catch Up"/>

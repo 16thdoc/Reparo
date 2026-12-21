@@ -6,7 +6,7 @@ $ast=[Management.Automation.Language.Parser]::ParseFile($path,[ref]$tokens,[ref]
 if ($errors) {throw ($errors|Out-String)}
 foreach ($name in 'Test-ReparoPortableManifest','Get-ReparoUserInstaller','Get-ReparoUserInstallerFlags',
     'ConvertFrom-ReparoWingetTable','ConvertFrom-ReparoWingetListTable','Get-ReparoWingetVersionEvidence',
-    'Complete-ReparoWingetPackage','Invoke-ReparoWingetPackageQueue','Get-ReparoDiagnosticSnapshot',
+    'Get-ReparoInstallerCode','Complete-ReparoWingetPackage','Invoke-ReparoWingetPackageQueue','Get-ReparoDiagnosticSnapshot',
     'Get-ReparoRunReport','ConvertFrom-ReparoGlobalTools','Get-ReparoWingetWorkerFailureReason') {
     $def=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true)
     if(!$def){throw "Missing $name"}
@@ -97,3 +97,25 @@ Check ($wire -match '"channel":null' -and $wire -notmatch 'private-app' -and $d.
 Check ($d.issues[1].reason -eq 'busy' -and $d.reboot -eq 'not-observed') 'application activation does not request OS reboot'
 $lines=@(Get-ReparoRunReport $view)
 Check ($lines -contains 'Unavailable tools' -and $lines -contains 'Restart app' -and $lines -match 'Keep hash verification') 'separate optional tools and app restarts in final report'
+
+$script:ReparoPackageChecks=@{}
+function Get-ReparoWingetVersionEvidence {
+    param($Row,[switch]$UserScope)
+    $script:reads++
+    if($script:reads -ge $script:readyAt){return $Row.Version}
+    return $script:observed
+}
+$observed='1.0';$row.Id='Discord.Discord';$reads=0;$readyAt=6
+Complete-ReparoWingetPackage $row
+Check ($bucket -eq 'Updated' -and $reads -eq 6 -and $why -match 'attempt 6') 'delayed registration verifies without reinstall'
+$row.Id='SoftwareFreedomConservancy.QEMU';$reads=0;$readyAt=50;$observed='1.5'
+Complete-ReparoWingetPackage $row
+Check ($bucket -eq 'Pending' -and $why -match 'Partial update.*2.0.*1.5') 'publisher delivered another version'
+$row.Id='Logitech.OptionsPlus';$reads=0;$readyAt=3
+$native=Get-ReparoInstallerCode @('Installer failed with exit code: 1008','wrapper exited 1')
+Complete-ReparoWingetPackage $row -InstallerCode $native
+Check ($bucket -eq 'Updated' -and $native -eq 1008 -and $why -match '1008' -and $ReparoPackageChecks[$row.Id].checks -eq 3) 'installer exit preserved on verified change'
+$readyAt=50;$reads=0
+Complete-ReparoWingetPackage $row -InstallerCode $native
+Check ($bucket -eq 'Failed' -and $why -match '1008' -and $why -match '1.5') 'real installer failure remains a failure'
+Check ([IO.File]::ReadAllText($path).Contains('--list-sdks')) 'detect runtime-only computers before probing global tools'

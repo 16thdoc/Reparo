@@ -65,6 +65,7 @@ internal record PatchRow(string Group,string Name,string Id,string Method,string
 
 internal record RunDetails(PatchRow[] Rows,string[] Notes,string Restart,ActivityState Status=ActivityState.Partial)
 {
+    internal bool InstallerRestart {get;init;}
     internal static readonly string[] Groups=["Failed","Pending","Skipped","Updated"];
     internal static string Receipt(string log)=>log[..log.LastIndexOf('_')]+"_repair.json";
     internal static RunDetails? Read(string log)
@@ -117,7 +118,9 @@ internal record RunDetails(PatchRow[] Rows,string[] Notes,string Restart,Activit
                         Count("evidence_gaps")==0 && !rows.Any(r=>r.Group=="Pending"))
                     state=ActivityState.Finished;
             }
-            return new(rows.ToArray(),notes,reboot,state);
+            return new(rows.ToArray(),notes,reboot,state) {
+                InstallerRestart=c.ValueKind==JsonValueKind.Object && c.TryGetProperty("installer_restart",out var ir) && ir.ToString()=="required"
+            };
         } catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or ArgumentException){return null;}
     }
 }

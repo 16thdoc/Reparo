@@ -72,6 +72,7 @@ if (-not $retryBlock) { throw 'Applicability retry block was not found' }
 function Test-ReparoCurrentProcessElevated { $true }
 function Get-ReparoWingetInstallerOverride { param($Id) $null }
 $script:ReparoDesktopPreview=$false
+$script:ReparoPackageChecks=@{}
 function Invoke-ReparoNonElevatedWingetUpdate {
     param($Id,$Source,$TimeoutSeconds,$Action='upgrade',$InstallerOverride,$ExpectedVersion)
     if ($ExpectedVersion -ne '2') { throw 'Worker target version lost' }
@@ -89,6 +90,7 @@ foreach ($case in @('success','blocked','not-applicable','unknown')) {
     $pendingUpdates=@([pscustomobject]@{ Id='fixture'; Source='winget'; Software='fixture'; CurrentVersion='1'; Version='2'; Method='winget' })
     $notApplicableWingetReason='fixture applicability'; $notApplicableWingetPackageIds=@('fixture'); $updatedWingetPackageIds=@(); $WingetTimeoutSeconds=1800
     Invoke-Expression $retryBlock.Extent.Text -WarningAction SilentlyContinue
+    if (!$script:ReparoPackageChecks[$packageId].user) { throw 'The standard user recovery attempt was not recorded' }
     $expectedAttempts='upgrade'
     if (($script:attempts -join ',') -ne $expectedAttempts -or $script:rows.Count -ne 1) { throw "Incorrect retry/receipt count for $case" }
     $expectedBucket=switch ($case) { success {'Updated'} unknown {'Pending'} default {'Skipped'} }
