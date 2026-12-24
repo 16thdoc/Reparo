@@ -20,6 +20,7 @@ param(
     [switch]$Version,
     [switch]$Install,
     [switch]$N,
+    [switch]$Json,
     [switch]$New,
     [switch]$Latest,
     [switch]$Ninja,
@@ -187,7 +188,7 @@ function Initialize-ReparoHostModulePath {
 }
 Initialize-ReparoHostModulePath
 
-$script:ReparoVersion = '2.0.1.5'
+$script:ReparoVersion = '2.0.1.7'
 $script:ReparoSourcePath = $PSCommandPath
 $script:ReparoBoundParameters = $PSBoundParameters
 
@@ -316,10 +317,49 @@ $script:ReparoDesktopPreview = $PSScriptRoot -and (Test-Path -LiteralPath (Join-
 if ($script:ReparoDesktopPreview -and [Environment]::CurrentDirectory.TrimEnd('\') -eq $PSScriptRoot.TrimEnd('\')) {
     [Environment]::CurrentDirectory=[Environment]::SystemDirectory
 }
+# Keep the controller's wire receipt intact for diagnostics and scripts.
+function Invoke-ReparoManualCheck([string]$Controller,[bool]$AsJson) {
+    $ErrorActionPreference='Stop'
+    if (!$AsJson) { Write-Output 'Checking for Reparo updates on the Edge channel...' }
+    $reply=@(& $Controller -Mode Edge)
+    if ($reply.Count -ne 1) { throw 'Expected one Reparo update receipt. Check the update log.' }
+    if ($AsJson) { return $reply[0] }
+    $result=$reply[0] | ConvertFrom-Json -ErrorAction Stop
+    $label=switch -Exact ($result.installed) {
+        '2.0.0-preview.25' {'2.0.1 RC7'}
+        '2.0.0-preview.24' {'2.0.1 RC6'}
+        '2.0.0-preview.23' {'2.0.1 RC5'}
+        '2.0.0-preview.22' {'2.0.1 RC4'}
+        '2.0.0-preview.21' {'2.0.1 RC4 (pilot)'}
+        '2.0.0-preview.20' {'2.0.1 RC3'}
+        '2.0.0-preview.19' {'2.0.1 RC2'}
+        '2.0.0-preview.18' {'2.0.1 RC1'}
+        default {
+            # A newer client may already have replaced this script.
+            $exe=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Reparo\Reparo.Desktop.exe'
+            if ([IO.File]::Exists($exe) -and $result.installed) {
+                $v=[Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
+                if ($v.ProductVersion.Split('+')[0] -ceq $result.installed) { $v.FileVersion }
+                else { $result.installed }
+            } elseif ($result.installed) { $result.installed } else { '(not installed)' }
+        }
+    }
+    $status=switch -Exact ($result.state) {
+        'Current' { 'You are up to date.' }
+        'Updated' { 'Update installed.' }
+        'RestartPending' { 'Update installed. Restart Windows to finish.' }
+        'Deferred' { 'Update deferred. Close Reparo or wait for maintenance to finish, then run reparo -N again.' }
+        default { throw 'Unrecognized Reparo update result. Check the update log.' }
+    }
+    Write-Output "Reparo $label"
+    Write-Output $status
+    if ($null -ne $result.durationMs) { Write-Output ('Checked in {0:N1} s' -f ($result.durationMs/1000.0)) }
+}
+if ($PSBoundParameters.ContainsKey('Json') -and !$N) { throw 'Use -Json with reparo -N only.' }
 if ($PSBoundParameters.ContainsKey('N')) {
-    if (-not $N -or $PSBoundParameters.Count -ne 1) { throw 'Use reparo -n by itself.' }
+    if (-not $N -or @($PSBoundParameters.Keys | Where-Object { $_ -notin 'N','Json' }).Count) { throw 'Use reparo -N with optional -Json only.' }
     if ($script:ReparoDesktopPreview) {
-        & (Join-Path $PSScriptRoot 'Update-ReparoPreview.ps1') -Mode Edge
+        Invoke-ReparoManualCheck (Join-Path $PSScriptRoot 'Update-ReparoPreview.ps1') $Json
         return
     }
     # Preserve the hash-bound, standalone bootstrap from the Windows main bridge.
@@ -370,7 +410,7 @@ if ($PSBoundParameters.ContainsKey('N')) {
     $guard = [IO.File]::Open($manual,'Open','Read','Read')
     try {
         if ((Get-FileHash -LiteralPath $manual -Algorithm SHA256).Hash -cne $hash) { throw 'Unrecognized manual updater. No changes made.' }
-        & $manual -Mode Edge
+        Invoke-ReparoManualCheck $manual $Json
     } finally {
         $guard.Dispose()
         if ($created) { [IO.File]::Delete($manual) }
@@ -746,6 +786,8 @@ function Get-ReparoVersionFlavor {
     # On every runtime version bump, add a fresh Quote/Source pair here instead
     # of reusing the previous version's quote.
     $versionFlavors = @{
+        '2.0.1.7' = [pscustomobject]@{ Quote = 'These aren''t the droids you''re looking for.'; Source = 'Obi-Wan Kenobi, Star Wars - A New Hope (1977)'; Art = '    .---.    [o o]    ASTROMECH AND PROTOCOL DROID' }
+        '2.0.1.6' = [pscustomobject]@{ Quote = 'Great, kid. Don''t get cocky.'; Source = 'Han Solo, Star Wars - A New Hope (1977)'; Art = '   __/==\__   [ + ]   FALCON GUN TURRET' }
         '2.0.1.5' = [pscustomobject]@{ Quote = 'Rebellions are built on hope.'; Source = 'Jyn Erso, Rogue One - A Star Wars Story (2016)'; Art = '  X===\(o)/===X   ROGUE ONE   X===\(o)/===X' }
         '2.0.1.4' = [pscustomobject]@{ Quote = 'This is a new day, a new beginning.'; Source = 'Ahsoka Tano, StarWars.com - 15 Star Wars Quotes to Use in Everyday Life'; Art = '  (* )============  AHSOKA  ========( *)' }
         '2.0.1.2' = [pscustomobject]@{ Quote = 'Constant vigilance!'; Source = 'J. K. Rowling, Harry Potter and the Goblet of Fire, chapter 14'; Art = '  .-=====-.   <( @ )>   MAD-EYE   <( @ )>   .-=====-.' }
@@ -920,7 +962,7 @@ if ($RemainingInclude -and $RemainingInclude.Count -gt 0 -and -not ($Search -or 
 
 function Write-ReparoVersionOutput {
     Write-Host "Reparo $script:ReparoVersion"
-    Write-Host 'Release candidate 5'
+    Write-Host 'Release candidate 7'
     Write-Host "Source: $PSCommandPath"
     $flavor = Get-ReparoVersionFlavor
     Write-Host ('  "{0}"' -f $flavor.Quote)
@@ -1165,6 +1207,7 @@ Usage:
   reparo -Install                 # offline self-install from this Reparo.ps1
   reparo -New                     # reviewed manifest-pinned release
   reparo -n                       # Windows desktop development build, manual only
+  reparo -N -Json                 # Same manual update with a machine-readable receipt
   reparo -Ninja                   # reviewed pinned refresh and Ninja field publish
   reparo -11
   reparo -7
@@ -2241,6 +2284,16 @@ function Install-ReparoCommandShim {
         [switch]$WhatIfOnly
     )
 
+    # A weekly -New refresh may update the standalone payload. It must
+    # never recreate the 1.x command or prepend another directory to PATH.
+    if ($script:ReparoIsWindows -and $script:ReparoDesktopPreview -and
+        [IO.Path]::GetFullPath($TargetRoot).TrimEnd('\') -eq (Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Reparo') -and
+        $PSScriptRoot -eq (Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Reparo') -and
+        [IO.File]::Exists((Join-Path $PSScriptRoot 'bin\reparo.cmd')) -and [IO.File]::Exists((Join-Path $PSScriptRoot 'bin\reparo2.cmd'))) {
+        Write-Info 'The installed app owns both Reparo commands. Preserving the stable runtime separately.'
+        return
+    }
+
     $scriptPath = Join-Path $TargetRoot 'Reparo.ps1'
 
     if (-not $script:ReparoIsWindows) {
@@ -2584,11 +2637,15 @@ function Get-ReparoRegistryFacts {
         if ($drive.IsReady) { $facts.volume.free_bytes = $drive.AvailableFreeSpace; $facts.volume.total_bytes = $drive.TotalSize }
     } catch {}
     try {
-        $task = Get-ScheduledTask -TaskName 'Reparo-SelfUpdate-Tuesday-1000' -ErrorAction Stop
-        $info = Get-ScheduledTaskInfo -InputObject $task -ErrorAction Stop
-        $facts.schedule.enabled = [bool]$task.Settings.Enabled
-        if ($info.NextRunTime -and $info.NextRunTime.Year -gt 2000) { $facts.schedule.next_due = $info.NextRunTime.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ') }
-        $facts.schedule.last_result = [long]$info.LastTaskResult
+        # A restricted heartbeat cannot enumerate the SYSTEM-owned job. Missing
+        # visibility is unknown. Never request elevation or report it disabled.
+        $task = Get-ScheduledTask -TaskPath '\' -ErrorAction Stop | Where-Object TaskName -EQ 'Reparo-SelfUpdate-Tuesday-1000'
+        if ($null -ne $task) {
+            $info = Get-ScheduledTaskInfo -InputObject $task -ErrorAction Stop
+            $facts.schedule.enabled = [bool]$task.Settings.Enabled
+            if ($info.NextRunTime -and $info.NextRunTime.Year -gt 2000) { $facts.schedule.next_due = $info.NextRunTime.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ') }
+            $facts.schedule.last_result = [long]$info.LastTaskResult
+        }
     } catch [Microsoft.Management.Infrastructure.CimException] {
         # Failure may mean access denied or unavailable provider, not disabled.
     } catch {}
@@ -3827,19 +3884,61 @@ function Test-ReparoPendingReboot {
     return ($evidence.Count -gt 0)
 }
 
+function Test-ReparoTerminalReceipt($View) {
+    if ($View.schema -ne 'reparo-repair/1' -or $View.run_id -cne $script:ReparoLogBaseName -or
+        $View.host -ne $env:COMPUTERNAME -or $View.parent.execution_finished -ne $true -or
+        $View.parent.reported_status -notin 'COMPLETE','FAILED' -or
+        $View.parent.reported_status -ne $script:ReparoFinalStatus -or
+        $View.finality.parent_finished -ne $true -or $null -eq $View.workers -or $null -eq $View.records) { return $false }
+    foreach ($worker in $View.workers.PSObject.Properties) {
+        $id=$worker.Name
+        $record=$View.records.PSObject.Properties[$id]
+        if ($worker.Value.id -ne $id -or !$record -or $record.Value.id -ne $id -or
+            $record.Value.phase -ne 'worker' -or $record.Value.outcome -notin 'command-success','failed') { return $false }
+    }
+    return $true
+}
+
 function Test-ReparoPowerAllowed {
     try {
         if ([Microsoft.Win32.Registry]::GetValue('HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\ProductOptions','ProductType','') -ne 'WinNT') {
             Write-Warning 'Reparo does not automatically restart or shut down a server or an unverified role.'
             return $false
         }
-        if ((Get-Process -Name 'winget','setup','Windows10UpgraderApp' -ErrorAction SilentlyContinue) -or
+        if (!$script:ReparoPowerReceipt -or ![IO.File]::Exists($script:ReparoPowerReceipt) -or
+            ![IO.File]::Exists($script:ReparoLogPath) -or
+            [IO.Path]::GetFileName($script:ReparoLogPath) -ne ($script:ReparoLogBaseName+'_'+$script:ReparoFinalStatus+'.log') -or
+            !(Test-ReparoTerminalReceipt (Get-Content -LiteralPath $script:ReparoPowerReceipt -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop))) {
+            Write-Warning 'Power action skipped. A final log or worker receipt is unverified.'
+            return $false
+        }
+        if ((Get-Process -Name 'winget','setup','TiWorker','UpdateAssistant','Windows10UpgraderApp' -ErrorAction SilentlyContinue) -or
             (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\InProgress')) {
             Write-Warning 'Installer still active. Skipping the power action.'
             return $false
         }
         return $true
     } catch { return $false }
+}
+
+function Invoke-ReparoPowerCountdown {
+    param([ValidateSet('/r','/s')][string]$Action)
+    # Windows implicitly forces app closure with a positive shutdown timeout.
+    # Keep the grace period here and recheck installers before the handoff.
+    if (Test-ReparoInteractiveSkip) { Write-Info 'Press Esc to cancel the power action.' }
+    for ($second=0; $second -lt 30; $second++) {
+        if (Read-ReparoSkipKey) { Write-ReparoLog '[POWER] Cancelled with Esc.'; Write-Info 'Power action cancelled.'; return }
+        Start-Sleep -Seconds 1
+    }
+    if (Read-ReparoSkipKey) { Write-ReparoLog '[POWER] Cancelled with Esc.'; Write-Info 'Power action cancelled.'; return }
+    if (!(Test-ReparoPowerAllowed)) { Write-ReparoLog '[POWER] Final check declined the power action.'; return }
+    & (Join-Path ([Environment]::SystemDirectory) 'shutdown.exe') $Action /t 0 /c "Reparo maintenance completed." /d p:4:1 | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        $code=$LASTEXITCODE
+        Write-Warning "Windows declined the power action (exit $code)."
+        Write-ReparoLog "[POWER] Windows declined the power action (exit $code)."
+        $script:ReparoPowerFailed=$true
+    }
 }
 
 function Invoke-ReparoForcedReboot {
@@ -3865,7 +3964,7 @@ Mode: $mode
 Log: $script:ReparoLogPath
 "@
 
-    & (Join-Path ([Environment]::SystemDirectory) 'shutdown.exe') /r /t 30 /c "Reparo completed and -Reboot/-Restart was requested." /d p:4:1 | Out-Null
+    Invoke-ReparoPowerCountdown -Action '/r'
 }
 
 function Invoke-ReparoForcedShutdown {
@@ -3891,7 +3990,7 @@ Mode: $mode
 Log: $script:ReparoLogPath
 "@
 
-    & (Join-Path ([Environment]::SystemDirectory) 'shutdown.exe') /s /t 30 /c "Reparo completed and -Shutdown was requested." /d p:4:1 | Out-Null
+    Invoke-ReparoPowerCountdown -Action '/s'
 }
 
 function Invoke-ReparoSignOutRequest {
@@ -4226,13 +4325,15 @@ function Get-ReparoRepairView {
     $terminal=@{}
     foreach ($item in $records) {
         if ($item.phase -eq 'package' -and $item.package_id -and $item.backend -match '^winget' -and $item.outcome -in 'failed','changed','blocked','pending') {
-            $terminal[$item.package_id]=$true
+            $source=if ($item.backend -in @('winget/msstore','Winget(msstore)')) { 'msstore' } else { 'winget' }
+            $terminal["$source/$($item.package_id)"]=$true
         }
     }
     foreach ($item in $records) {
         if ($item.phase -eq 'command' -and $item.outcome -eq 'failed' -and
-            $item.backend -match '^Winget(?:\(msstore\))?:(.+)$' -and $terminal[$Matches[1]]) {
-            $item.outcome='attempt'
+            $item.backend -match '^Winget(\(msstore\))?:(.+)$') {
+            $source=if ($Matches[1]) { 'msstore' } else { 'winget' }
+            if ($terminal["$source/$($Matches[2])"]) { $item.outcome='attempt' }
         }
     }
     if ($copy.evidence_health -ne 'complete') {
@@ -4427,6 +4528,7 @@ function Write-ReparoRepairSummary {
         $view = Get-ReparoRepairView -Ledger $ledger
         $path = Save-ReparoReceipt -Name 'repair' -Value $view
     }
+    $script:ReparoPowerReceipt=$path
     # Correlate the typed remote projection with this local repair file. A logging
     # failure must never alter the repair receipt or trigger a second update.
     try {
@@ -7099,6 +7201,7 @@ function ConvertFrom-ReparoWingetTable {
     $explicitOnly = $false
     foreach ($item in $Output) {
         $line = ([string]$item).TrimEnd()
+        if ($line.Length -gt 2048) { continue }
         if ($line -match 'require explicit targeting|^\s*\d+\s+upgrades?\s+available\.?$') { $explicitOnly = $true; continue }
         if ([string]::IsNullOrWhiteSpace($line)) { continue }
         if ($line -match '^(Name|[-]+)\s+') { continue }
@@ -7135,10 +7238,14 @@ function Get-ReparoPendingUpdates {
     try {
         switch ($Section) {
             'Winget' {
-                if (-not (Test-ReparoExecutable -Name 'winget' -Arguments @('--version'))) { return @() }
+                if (-not (Test-ReparoExecutable -Name 'winget' -Arguments @('--version'))) {
+                    if ($script:ReparoDesktopPreview) { Add-ReparoSummaryRecord -Bucket Pending -Software "$Section inventory" -Method $Section -Reason 'WinGet could not start. Check App Installer in this account.' }
+                    return @()
+                }
                 $shell = Resolve-ReparoShell
                 $result = Invoke-ReparoTimedCommand -ShellPath $shell -Command 'winget upgrade --source winget --include-unknown --accept-source-agreements --disable-interactivity --authentication-mode silent' -Section 'Winget(pending updates)' -TimeoutSeconds $WingetTimeoutSeconds -IgnoreTimeouts:$IgnoreTimeouts
                 if ($result.TimedOut) {
+                    if ($script:ReparoDesktopPreview) { Add-ReparoSummaryRecord -Bucket Pending -Software "$Section inventory" -Method $Section -Reason "Discovery timed out after $($result.Elapsed). Check the source and network." }
                     Add-ReparoSummaryNote ("Winget update discovery timed out after {0}." -f $result.Elapsed)
                     return @()
                 }
@@ -7146,10 +7253,14 @@ function Get-ReparoPendingUpdates {
                 return @(ConvertFrom-ReparoWingetTable -Output @($result.Output) -Method 'winget')
             }
             'Winget(msstore)' {
-                if (-not (Test-ReparoExecutable -Name 'winget' -Arguments @('--version'))) { return @() }
+                if (-not (Test-ReparoExecutable -Name 'winget' -Arguments @('--version'))) {
+                    if ($script:ReparoDesktopPreview) { Add-ReparoSummaryRecord -Bucket Pending -Software "$Section inventory" -Method $Section -Reason 'WinGet could not start. Check App Installer in this account.' }
+                    return @()
+                }
                 $shell = Resolve-ReparoShell
                 $result = Invoke-ReparoTimedCommand -ShellPath $shell -Command 'winget upgrade --source msstore --include-unknown --accept-source-agreements --disable-interactivity --authentication-mode silent' -Section 'Winget(msstore pending updates)' -TimeoutSeconds $WingetTimeoutSeconds -IgnoreTimeouts:$IgnoreTimeouts
                 if ($result.TimedOut) {
+                    if ($script:ReparoDesktopPreview) { Add-ReparoSummaryRecord -Bucket Pending -Software "$Section inventory" -Method $Section -Reason "Discovery timed out after $($result.Elapsed). Check the source and network." }
                     Add-ReparoSummaryNote ("Microsoft Store update discovery timed out after {0}." -f $result.Elapsed)
                     return @()
                 }
@@ -7220,6 +7331,9 @@ function Get-ReparoPendingUpdates {
         }
     }
     catch {
+        if ($script:ReparoDesktopPreview -and $Section -in 'Winget','Winget(msstore)') {
+            Add-ReparoSummaryRecord -Bucket Pending -Software "$Section inventory" -Method $Section -Reason "Discovery failed ($($_.Exception.GetType().Name)). Review the source log and check again."
+        }
         Add-ReparoSummaryNote ("Unable to collect package-level update list for {0}: {1}" -f $Section, $_.Exception.Message)
     }
 
@@ -7277,14 +7391,28 @@ function Read-ReparoDesktopDiscovery {
     param([string]$Source,[string]$Method,$Result)
     $rows = @(ConvertFrom-ReparoWingetTable -Output @($Result.Output) -Method $Method)
     $body = $Result.Output -join [Environment]::NewLine
-    # Only a complete, parseable source is evidence of no remaining upgrades.
-    $found = [regex]::Match($body,'(?im)^\s*(\d+)\s+upgrades?\s+available')
+    $totals = [regex]::Matches($body,'(?im)^\s*(\d+)\s+upgrades?\s+available\.?\s*$')
     $empty = $body -match '(?i)no (available upgrade|applicable upgrade|installed package|packages) found'
-    if ($Result.ExitCode -eq 0 -and (($empty -and -not $rows.Count) -or
-        ($found.Success -and [int]$found.Groups[1].Value -eq $rows.Count))) {
-        $script:ReparoDesktopSources += $Source
+    $counts=@{}
+    foreach ($row in $rows) { $counts[$row.Id]=1+$counts[$row.Id] }
+    $unique=@(foreach ($row in $rows) {
+        if ($row.Source -ne $Source -or $counts[$row.Id] -ne 1 -or
+            $row.Id -cnotmatch '\A[A-Za-z0-9][A-Za-z0-9._+-]{0,159}\z' -or $row.Id.Contains('..') -or
+            $row.Version -match '…|\.\.\.' -or $row.CurrentVersion -match '…|\.\.\.') { continue }
+        $row
+    })
+    $total=if ($totals.Count -eq 1) { $totals[0].Groups[1].Value } else { 'unknown' }
+    if ($Result.ExitCode -ne 0) {
+        Add-ReparoSummaryRecord -Bucket Pending -Software "$Source inventory" -Method $Method -Reason "Discovery exited $($Result.ExitCode). Check the source and network, then scan again."
+        return
     }
-    $rows
+    if ($unique.Count -eq $rows.Count -and
+        (($empty -and !$rows.Count -and !$totals.Count) -or (!$empty -and $total -eq [string]$rows.Count))) {
+        $script:ReparoDesktopSources += $Source
+    } else {
+        Add-ReparoSummaryRecord -Bucket Pending -Software "$Source inventory" -Method $Method -Reason "Incomplete source. Expected $total upgrades, parsed $($rows.Count), verified $($unique.Count) unique offers. Check the source before retrying."
+    }
+    $unique
 }
 
 function Select-ReparoTargetUpdates {
@@ -7309,7 +7437,9 @@ function Select-ReparoTargetUpdates {
         $id = $pair[1]
         if ($target -in (Get-Variable -Scope Script -Name ReparoLockedSelections -ValueOnly -ErrorAction SilentlyContinue)) { continue }
         $found = @($Rows | Where-Object { $_.Id -ieq $id -and (-not $_.Source -or $_.Source -eq $Source) })
-        $reason = if ($found.Count -ne 1) { 'No unique matching update in this source. Check availability again.' }
+        $reason = if ($found.Count -gt 1) { 'More than one offer matched. Check the installed versions before retrying.' }
+                  elseif (!$found.Count -and $Source -in (Get-Variable -Name ReparoDesktopSources -Scope Script -ValueOnly -ErrorAction SilentlyContinue)) { 'No applicable upgrade was offered by this source.' }
+                  elseif (!$found.Count) { 'The source scan was incomplete. Check availability again.' }
                   elseif ($id -in $ExcludedIds) { 'Version locked.' }
                   elseif ($id -eq 'SST.OpenCodeDesktop' -or ($id -eq 'Microsoft.PowerShell' -and
                       ($Source -ne 'winget' -or -not (Get-Variable -Name ReparoDesktopPreview -Scope Script -ValueOnly -ErrorAction SilentlyContinue)))) { 'Runtime host protected during a selected run.' }
@@ -10719,6 +10849,11 @@ function Invoke-ReparoSteamQueue {
     $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
     if ($identity.User.Value -eq $Desktop.Sid -and (Get-Process -Id $PID).SessionId -eq $Desktop.SessionId) { return Invoke-ReparoSteamDesktopQueue -Config $config }
     if (-not (Test-ReparoCurrentProcessElevated)) { return [pscustomobject]@{ Status='Blocked'; Reason='remote Steam queue control requires an elevated parent and a logged-in desktop'; Results=@() } }
+    $background=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Reparo\Reparo.Background.exe'
+    if ($InstallRoot.TrimEnd('\') -ne (Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Reparo') -or
+        ![IO.File]::Exists($background) -or ([IO.File]::GetAttributes($background) -band [IO.FileAttributes]::ReparsePoint)) {
+        return [pscustomobject]@{Status='Blocked';Reason='Run the Steam queue in its desktop session or install the Reparo background launcher with the standard data folder.';Results=@()}
+    }
     $runRoot=Join-Path (Join-Path $InstallRoot 'SteamQueue') $config.RunId
     $receiptRoot=Join-Path $runRoot 'Receipt'
     New-Item -ItemType Directory -Path $runRoot,$receiptRoot -Force|Out-Null
@@ -10738,9 +10873,7 @@ function Invoke-ReparoSteamQueue {
     New-ReparoSteamQueueWorker|Set-Content -LiteralPath $workerPath -Encoding UTF8
     $config|ConvertTo-Json -Depth 8|Set-Content -LiteralPath $inputPath -Encoding UTF8
     $taskName='Reparo-SteamQueue-'+$config.RunId
-    $powershell=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    $arguments='-NoProfile -NonInteractive -MTA -WindowStyle Hidden -ExecutionPolicy Bypass -File "{0}" -InputPath "{1}" -ResultPath "{2}"' -f $workerPath,$inputPath,$resultPath
-    $action=New-ScheduledTaskAction -Execute $powershell -Argument $arguments
+    $action=New-ScheduledTaskAction -Execute $background -Argument ('Steam '+$config.RunId) -WorkingDirectory ([Environment]::SystemDirectory)
     $principal=New-ScheduledTaskPrincipal -UserId $Desktop.Sid -LogonType Interactive -RunLevel Limited
     $settings=New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
     $done=$false
@@ -12594,6 +12727,8 @@ if ($Preview) {
 Finalize-ReparoLogFile -Status $script:ReparoFinalStatus
 $outcomeLedger = Get-ReparoOutcomeLedger
 $outcomeLedger.consequences.os_reboot = if ($rebootBefore) { 'pre-existing' } elseif ($script:ReparoPendingRebootDetected) { 'new' } elseif ($script:ReparoRebootProbeFailed) { 'unknown' } else { 'not-observed' }
+$script:ReparoPowerFailed=$false
+$script:ReparoPowerReceipt=$null
 try { Write-ReparoRepairSummary } catch { [Console]::Error.WriteLine('Reparo summary unavailable; inspect durable receipts: ' + $_.Exception.Message) }
 Write-ReparoNinjaMaintenanceActivity -Mode $mode -Status $script:ReparoFinalStatus
 
@@ -12672,6 +12807,6 @@ catch {
     Write-ReparoLog ("[SIGNOUT-FAILED] {0}" -f $_.Exception.Message)
     exit 1
 }
-if ($script:ReparoFinalStatus -eq 'FAILED') {
+if ($script:ReparoFinalStatus -eq 'FAILED' -or $script:ReparoPowerFailed) {
     exit 1
 }

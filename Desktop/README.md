@@ -1,4 +1,29 @@
-# Reparo 2.0.1 RC5
+# Reparo 2.0.1 RC7
+
+## RC7 changes
+
+- The Windows task scheduler now starts the GUI-subsystem Reparo.Background.exe
+  for the managed heartbeat, update, Catch Up, daily, continuation and automatic
+  update actions. A console program can be handed to Terminal before it reads
+  its own switches. The launcher starts a fixed child with no console from the
+  outset. See [Windows process creation flags](https://learn.microsoft.com/windows/win32/procthread/process-creation-flags)
+  and [terminal selection](https://learn.microsoft.com/windows/terminal/group-policy).
+  The registry worker already used no-window creation and redirected streams.
+  A headless conhost process alone is insufficient evidence of a visible window.
+- Use the setup EXE for upgrades. It migrates only known interactive actions for
+  the installing account. It retains triggers, disabled state, run level and
+  time limits. The MSI alone installs files and does not coordinate external
+  tasks. Management enrollment remains opt-in. Unrelated tasks stay untouched.
+  Steam's cross-session task requires the launcher and standard data root.
+  Same-session Steam maintenance still runs in place. Service workers and one-time
+  plans start Windows-subsystem programs. SYSTEM-only jobs run in session zero.
+- The weekly stable job keeps its historical Tuesday identifier for compatibility.
+  The schedule is Friday at 11 AM local time. A limited user may not see the
+  SYSTEM task. Heartbeats leave its facts unknown when it is inaccessible.
+- `reparo -n` and `reparo2 -N` print the public build, outcome and elapsed time.
+  `reparo -N -Json` preserves the machine receipt. Native Linux retains its
+  existing terminal, package and cron behavior. Its -n switch does not use the
+  Windows desktop channel.
 
 ## One-time updates and power actions
 
@@ -18,22 +43,35 @@ is separate. No recurring power job is created.
 Workstations can stay on, restart if needed, always restart, or shut down.
 The last two choices apply even after a package failure or with no pending
 restart. Reparo waits for a final log and receipt, checks for active installers,
-and offers 30 seconds to cancel from the window or tray. A server, domain
+and offers 30 seconds to cancel from the window or tray. Cancel power action
+is also available during installation. Cancelling power leaves updates running.
+An unfinished worker, mismatched receipt or missing final log prevents a power
+action. A server, domain
 controller or unknown computer role stays on. The same installer chooses
 the role locally. Per-user power decisions go to the desktop power log.
 
-RC5 retries registration checks without rerunning an installer. It records
+The Windows CLI also checks the finished receipt and active installers before
+handing control to Windows. Press Esc in an interactive console during the
+30-second countdown to cancel. Reparo counts down locally because Windows
+[implies forced closure for a positive shutdown timeout](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/shutdown).
+The final Windows request uses a zero timeout without forced closure.
+
+RC6 reports incomplete WinGet and Microsoft Store inventories, including
+unexpected source, duplicate ID and truncated version rows. Only an exact,
+unique offer can enter the queue. A failed inventory command queues nothing
+from that source. Retry after correcting the source or connection.
+
+Reparo retries registration checks without rerunning an installer. It records
 partial versions and native installer exits, reconciles duplicate wrapper
 failures and distinguishes missing optional SDK tools from broken runtimes.
 Marauder’s Map can request typed package checks from enrolled pilots by trace.
 Sensitive command text, paths and raw logs remain local.
 
-The release banner pairs an X-wing with Jyn Erso’s line from
-[Rogue One](https://www.starwars.com/news/how-andor-changes-how-we-view-rogue-one).
+The release banner pairs the two droids with [Obi-Wan Kenobi’s line in A New Hope](https://www.starwars.com/news/25-great-star-wars-a-new-hope-quotes).
 
 Windows desktop automation, WinGet validation and the maintenance service
 are Windows-only. Native Linux keeps its existing package manager, service,
-and power policies. Both runners share the RC5 identity and banner.
+and power policies. Both runners share the RC7 identity and banner.
 
 ## Verified app updates
 
@@ -110,7 +148,7 @@ With sharing enabled, the first normal launch of each installed build sends a
 health check. Its evidence value covers the maintenance service at that time.
 Complete means running, degraded means registered but not running, and
 unavailable means the status could not be read. The preview field identifies
-the compatibility build number (23 for RC5). The reported engine version is 2.0.1.5. A health check
+the compatibility build number (25 for RC7). The reported engine version is 2.0.1.7. A health check
 does not prove that an update succeeded. Raw MSI and startup logs stay local.
 The optional Windows Reparo.Map module provides the private management
 console. Run `mmap -Help` for offline help or `lumos mmap` in CyberShell.
@@ -123,8 +161,8 @@ npm script policy and active consumers.
 
 
 Reparo for Windows provides one CLI and an optional WPF app. In a fresh
-terminal, `reparo -v` and `reparo2 -Version` identify the same 2.0.1.5 engine,
-release candidate 2. The second spelling remains a compatibility alias. Older
+terminal, `reparo -v` and `reparo2 -Version` identify the same 2.0.1.7 engine,
+release candidate 7. The second spelling remains a compatibility alias. Older
 open shells may need a fresh machine PATH. Use `Get-Command reparo -All` to
 check which command wins. The source line should point into Program Files.
 
@@ -258,12 +296,12 @@ attempt. If setup fails, only a verified original or approved installation
 can reopen automatically. Use the retained installer for local repair if
 verification fails.
 
-The public label is 2.0.1 RC5, Windows FileVersion and CLI are 2.0.1.5,
-and the MSI registration uses 2.0.1.5. The compatibility channel uses
-`2.0.0-preview.23` because existing updaters validate that exact grammar.
+The public label is 2.0.1 RC7, Windows FileVersion and CLI are 2.0.1.7,
+and the MSI registration uses 2.0.1.7. The compatibility channel uses
+`2.0.0-preview.25` because existing updaters validate that exact grammar.
 Internal pilot 21 used 2.0.1.3. Build 22 also handles WinGet clients that
 return a full pin list even for exact package queries. Matching or unreadable
-pins still block that operation. Use build 23 for acceptance testing.
+pins still block that operation. Use build 25 for acceptance testing.
 The setup ProductVersion must match the legacy channel version verbatim.
 Build verification checks it before generating a manual offer. Build 15 had
 an incompatible ProductVersion and must be installed directly or superseded.
@@ -486,13 +524,16 @@ start the same protected engine for maintenance, status, help and configuration.
 `-WindowsUpdate -Force` stays Windows-only. Only full Force also accepts
 `-AllowReboot` in this pair of commands. Use `-Preview` to examine a plan.
 
-`-N` must be used alone. It checks the manual app channel. `-New` refreshes
+`-N` checks the manual app channel. Add `-Json` for the original receipt. `-New` refreshes
 the standalone CLI from the reviewed release. `-Latest` reads main and
 `-Install` installs an offline standalone copy. These three operations cannot
 replace the MSI installation in place. They maintain the standalone target.
-The existing Friday self-update runs the standalone script directly with
-`-New`. The automatic app channel cannot downgrade a verified newer manual build.
-Uninstalling the MSI removes its shims and leaves any standalone CLI intact.
+Setup migrates the recognized weekly task to run the installed Reparo engine
+with `-New`. Its target is still the stable standalone payload. Setup archives
+the original standard shim in the protected setup log folder. A weekly refresh
+leaves the app in charge of both public command names. After removal of the
+app the job uses the standalone script on its next run. The automatic app
+channel cannot downgrade a verified newer manual build.
 
 ## Force on WSUS clients
 
@@ -523,7 +564,7 @@ and an automatic restart cannot start late.
 
 ## Installer and rollback
 
-Run Reparo-2.0.1-RC5-Setup-x64.exe on Windows x64. Close the app and
+Run Reparo-2.0.1-RC7-Setup-x64.exe on Windows x64. Close the app and
 exit the seal first. The unsigned EXE requires administrator approval, carries
 a self-contained .NET desktop app and installs its embedded MSI. A recognized
 unmanaged Preview 2 is backed up before migration. Unknown contents block

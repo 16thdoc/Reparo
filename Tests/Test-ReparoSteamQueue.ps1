@@ -134,11 +134,26 @@ try{
     Assert-Queue ($script:requests -eq 0 -and $receipt.Results[0].Reason -match 'cancellation') 'Cancellation allowed a later UI request'
 
     # Simulate the SYSTEM-to-interactive-user bridge; no actual task or ACL mutation.
-    $InstallRoot=Join-Path $temp 'bridge'
+    # Redirect both OS known folders to this private fixture. The production
+    # bridge only dispatches a fixed task ID against the managed data root.
+    $InstallRoot=Join-Path $temp 'Reparo'
+    $fixtureApp=Join-Path $temp 'Programs'
+    $body=(Get-Command Invoke-ReparoSteamQueue).Definition
+    $body=$body.Replace("[Environment]::GetFolderPath('ProgramFiles')",'$fixtureApp').Replace("[Environment]::GetFolderPath('CommonApplicationData')",'$temp')
+    if ($body -notmatch '\$fixtureApp' -or $body -notmatch '\$temp') {throw 'Expected isolated known folder bindings'}
+    Set-Item Function:\Invoke-ReparoSteamQueue ([scriptblock]::Create($body))
+    $testLauncher=Join-Path $fixtureApp 'Reparo\Reparo.Background.exe'
+    $null=New-Item -ItemType Directory -Path (Split-Path $testLauncher)
+    $script:actionChecked=$false
     $script:principal=$null;$script:unregistered=0;$script:receiptMode='valid'
     function Test-ReparoCurrentProcessElevated {return $true}
     function Set-Acl {param($LiteralPath,$AclObject)}
-    function New-ScheduledTaskAction {param($Execute,$Argument) [pscustomobject]@{Execute=$Execute;Arguments=$Argument}}
+    function New-ScheduledTaskAction {
+        param($Execute,$Argument,$WorkingDirectory)
+        if ($Execute -ne $testLauncher -or $Argument -cnotmatch '\ASteam [0-9a-f]{32}\z' -or $WorkingDirectory -ne [Environment]::SystemDirectory) {throw 'Unexpected Steam action'}
+        $script:actionChecked=$true
+        [pscustomobject]@{Execute=$Execute;Arguments=$Argument}
+    }
     function New-ScheduledTaskPrincipal {param($UserId,$LogonType,$RunLevel) $script:principal=[pscustomobject]@{UserId=$UserId;LogonType=$LogonType;RunLevel=$RunLevel};$script:principal}
     function New-ScheduledTaskSettingsSet {param($MultipleInstances,$ExecutionTimeLimit,[switch]$AllowStartIfOnBatteries,[switch]$DontStopIfGoingOnBatteries) return 'fixture'}
     function Register-ScheduledTask {[CmdletBinding()]param($TaskName,$Action,$Principal,$Settings)}
@@ -152,8 +167,11 @@ try{
         [pscustomobject]@{RunId=$inputConfig.RunId;Done=$true;Status='Processed';Reason='';Sid=$receiptSid;SessionId=$inputConfig.SessionId;WorkerPID=123;Results=@()}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $run 'Receipt\result.json') -Encoding UTF8
     }
     $desktop=[pscustomobject]@{Sid=$sid;SessionId=$session+1}
+    $blocked=Invoke-ReparoSteamQueue -SteamPath 'C:\fixture\steam.exe' -Games @($game) -Desktop $desktop -WaitSeconds 0 -RequestTimeoutSeconds 1
+    Assert-Queue ($blocked.Status -eq 'Blocked' -and !$script:actionChecked) 'Missing launcher cannot fall back to visible PowerShell'
+    [IO.File]::WriteAllBytes($testLauncher,[byte[]]@())
     $receipt=Invoke-ReparoSteamQueue -SteamPath 'C:\fixture\steam.exe' -Games @($game) -Desktop $desktop -WaitSeconds 0 -RequestTimeoutSeconds 1
-    Assert-Queue ($receipt.Status -eq 'Processed' -and $script:principal.LogonType -eq 'Interactive' -and $script:principal.RunLevel -eq 'Limited' -and $script:unregistered -eq 1) 'Desktop bridge principal or cleanup contract failed'
+    Assert-Queue ($receipt.Status -eq 'Processed' -and $script:actionChecked -and $script:principal.LogonType -eq 'Interactive' -and $script:principal.RunLevel -eq 'Limited' -and $script:unregistered -eq 1) 'Desktop bridge principal or cleanup contract failed'
     $script:receiptMode='wrong-user'
     $receipt=Invoke-ReparoSteamQueue -SteamPath 'C:\fixture\steam.exe' -Games @($game) -Desktop $desktop -WaitSeconds 0 -RequestTimeoutSeconds 1
     Assert-Queue ($receipt.Status -eq 'Blocked' -and $receipt.Reason -match 'timed out') 'A receipt from another user was accepted'

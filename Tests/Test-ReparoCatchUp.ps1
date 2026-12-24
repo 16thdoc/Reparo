@@ -121,7 +121,7 @@ try {
     Invoke-CatchUpLoop $job $false
     Assert-Case ($job.State -eq 'Waiting' -and $restartCount -eq 0) 'Declining countdown pauses for manual restart'
     $id='a'*32
-    Assert-Case ((Get-MaintenanceArguments "Reparo-CatchUp-$id") -like "*-ResumeCatchUp $id") 'Bound continuation arguments'
+    Assert-Case ((Get-MaintenanceArguments "Reparo-CatchUp-$id") -ceq "Resume $id") 'Bound continuation arguments'
     $fakeTask=[pscustomobject]@{TaskName="Reparo-CatchUp-$id";Principal=@{UserId=$sid};Description='Unrelated';Actions=@()}
     $blocked=$false
     try { Get-MaintenanceTask "Reparo-CatchUp-$id" } catch { $blocked=$_.Exception.Message -like '*different task*' }
@@ -168,6 +168,21 @@ try {
     Assert-Case ($rows.Count -eq 1 -and 'winget' -in $script:ReparoDesktopSources) 'Parsed inventory evidence'
     [void](Read-ReparoDesktopDiscovery msstore msstore @{Output=@('unreadable');ExitCode=0})
     Assert-Case ('msstore' -notin $script:ReparoDesktopSources) 'Unreadable inventory is not empty'
+    Assert-Case ($script:skips.Count -eq 1 -and $script:skips[0] -like 'Incomplete source*') 'Incomplete inventory gets an actionable result'
+    $one='Demo   Some.App   1.0   2.0 msstore'
+    foreach ($case in @(
+        @{Output=@($one,$one,'2 upgrades available.');ExitCode=0}
+        @{Output=@($one,'1 upgrade available.');ExitCode=1}
+        @{Output=@($one.Replace('msstore','winget'),'1 upgrade available.');ExitCode=0}
+        @{Output=@($one.Replace('2.0','2.0...'),'1 upgrade available.');ExitCode=0}
+    )) {
+        $script:skips=@()
+        $unsafe=@(Read-ReparoDesktopDiscovery msstore 'winget/msstore' $case)
+        Assert-Case (!$unsafe.Count -and $script:skips.Count -eq 1 -and 'msstore' -notin $script:ReparoDesktopSources) 'Duplicate, failed, wrong-source or truncated inventory cannot launch an installer'
+    }
+    $script:skips=@()
+    [void](Read-ReparoDesktopDiscovery msstore 'winget/msstore' @{Output=@('No available upgrade found.');ExitCode=0})
+    Assert-Case ('msstore' -in $script:ReparoDesktopSources -and !$script:skips.Count) 'A verified empty inventory remains clean'
     $rule=@{Key='winget:My.Browser';Mode='Once'}
     $Preview=$true
     Assert-Case (@(Select-ReparoDesktopRows winget $rows @($rule)).Count -eq 0 -and -not $script:ReparoConsumedRules) 'Preview preserves one-shot rule'
@@ -213,10 +228,10 @@ try {
     # Exercise child launch, arguments, PID filtering and actual serialized receipts.
     # This stub is deliberately local to this scope. Never start the real updater.
     & {
-        function Start-Process {
-            param($FilePath,$ArgumentList,$WindowStyle,$WorkingDirectory,[switch]$PassThru)
-            if ($FilePath -ne 'fixture.exe' -or $ArgumentList -notlike '* -Update -LogRoot *' -or $ArgumentList -match 'AllowReboot|Force' -or $WindowStyle -ne 'Hidden') {
-                throw "Unexpected launch $ArgumentList"
+        function Start-MaintenanceWorker($Start) {
+            if ($Start.FileName -ne 'fixture.exe' -or $Start.Arguments -notlike '* -Update -LogRoot *' -or $Start.Arguments -match 'AllowReboot|Force' -or
+                !$Start.CreateNoWindow -or $Start.UseShellExecute -or $Start.WindowStyle -ne 'Hidden') {
+                throw "Unexpected launch $($Start.Arguments)"
             }
             $child=[pscustomobject]@{Id=66;ExitCode=0}
             $child|Add-Member -MemberType ScriptMethod -Name WaitForExit -Value {}

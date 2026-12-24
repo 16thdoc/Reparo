@@ -82,7 +82,7 @@ internal static class Engine
         var rows = new List<Package>();
         bool partial = exit!=0;
         bool explicitOnly=false;
-        var total=Regex.Match(text,@"(?im)^\s*(\d+)\s+upgrades?\s+available");
+        var totals=Regex.Matches(text,@"(?im)^\s*(\d+)\s+upgrades?\s+available\.?\s*$");
         foreach (string line in text.Split('\n'))
         {
             if (line.Length>2048) { partial=true; continue; }
@@ -94,14 +94,17 @@ internal static class Engine
             string value(string key)=>match.Groups[key].Value.Trim();
             var row = new Package(value("name"),value("id"),source,value("old"),value("new")) { ExplicitOnly=explicitOnly };
             if ((value("source")!="" && value("source")!=source) || !Id.IsMatch(row.Key) ||
-                line.Contains('…') || row.Id.Contains("..",StringComparison.Ordinal))
+                row.Installed.Contains('…') || row.Available.Contains('…') ||
+                row.Installed.Contains("...",StringComparison.Ordinal) || row.Available.Contains("...",StringComparison.Ordinal) ||
+                row.Id.Contains("..",StringComparison.Ordinal))
             { partial=true; continue; }
             rows.Add(row);
         }
         var unique=rows.GroupBy(a=>a.Key,StringComparer.OrdinalIgnoreCase).Where(g=>g.Count()==1).Select(g=>g.First()).ToArray();
-        if (rows.Count!=unique.Length || (total.Success && total.Groups[1].Value!=unique.Length.ToString())) partial=true;
-        if (!total.Success && !Regex.IsMatch(text,@"(?i)no (available upgrade|applicable upgrade|installed package|packages) found")) partial=true;
-        return (unique,partial);
+        bool empty=Regex.IsMatch(text,@"(?i)no (available upgrade|applicable upgrade|installed package|packages) found");
+        if(rows.Count!=unique.Length || (empty ? rows.Count!=0 || totals.Count!=0 :
+            totals.Count!=1 || totals[0].Groups[1].Value!=unique.Length.ToString())) partial=true;
+        return (exit==0?unique:[],partial);
     }
 
     private static async Task<(Package[] Apps,bool Partial)> ScanSource(string source)
@@ -376,15 +379,17 @@ internal static class Engine
         var root=Path.Combine(elevated?Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData):Local,"Reparo","Logs");
         try
         {
-            var files=new DirectoryInfo(root).GetFiles($"reparo_*_{pid}_*.log")
-                .Where(f=>f.LastWriteTimeUtc>=began && !f.Name.EndsWith("_RUNNING.log",StringComparison.OrdinalIgnoreCase)).ToArray();
+            var files=new DirectoryInfo(root).GetFiles($"reparo_{Environment.MachineName}_{pid}_*.log")
+                .Where(f=>f.LastWriteTimeUtc>=began && !f.Attributes.HasFlag(FileAttributes.ReparsePoint) &&
+                    Regex.IsMatch(f.Name,@"_\d{4}-\d{2}-\d{2}_\d{6}_(COMPLETE|FAILED)\.log\z")).ToArray();
             if (files.Length==1)
             {
                 var report=Journal.Report(files[0].FullName);
                 var details=RunDetails.Read(files[0].FullName);
+                if(details?.Terminal!=true || report=="No final report in this log.")
+                    return (false,$"Worker {pid} exited with code {code}. A final log or worker receipt is unverified. Check History.\n"+report,files[0].FullName,ActivityState.Partial);
                 var state=ClassifyUpdate(details,run.Target==Scope.Selected,run.Reboot && !elevated,
-                    code==0 && files[0].Name.EndsWith("_COMPLETE.log",StringComparison.OrdinalIgnoreCase)
-                    && report!="No final report in this log.");
+                    code==0 && files[0].Name.EndsWith("_COMPLETE.log",StringComparison.OrdinalIgnoreCase));
                 if (run.Reboot && !elevated) report+="\n\nSkipped automatic restart. Administrator privileges required.";
                 return (state==ActivityState.Finished,Journal.WithTrace(files[0].FullName,report),files[0].FullName,state);
             }

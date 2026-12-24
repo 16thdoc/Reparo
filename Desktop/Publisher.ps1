@@ -232,7 +232,12 @@ function Install-ReparoParsecProgram($Plan,$Before) {
         [void](Start-ReparoProcessWithExplorerToken -ApplicationPath $Before.Launcher -Arguments ' ' -CheckOnly)
         if (!(Test-ReparoParsecIdle)) {return $false}
         Write-ReparoLog '[PUBLISHER] Parsec Force verified the installer. Updating program files with settings protected and driver installation disabled.'
-        $p=Start-Process -FilePath $setup -WorkingDirectory $root -ArgumentList '/silent /programfiles /norun /nodrivers /nocleanuser' -WindowStyle Hidden -PassThru -ErrorAction Stop
+        $start=[Diagnostics.ProcessStartInfo]::new($setup,'/silent /programfiles /norun /nodrivers /nocleanuser')
+        $start.WorkingDirectory=$root
+        $start.CreateNoWindow=$true
+        $start.UseShellExecute=$false
+        $start.WindowStyle='Hidden'
+        $p=[Diagnostics.Process]::Start($start)
         try {
             $p.WaitForExit()
             if ($p.ExitCode -ne 0) {throw "Parsec setup exited $($p.ExitCode)"}
@@ -569,6 +574,7 @@ function Restart-ReparoInteractiveApp($Id,$Before) {
             $null=Start-ReparoProcessWithExplorerToken -ApplicationPath $state.Launch -Arguments $state.Arguments
         } else {
             $start=New-Object Diagnostics.ProcessStartInfo
+            $start.CreateNoWindow=$true
             $start.FileName=$state.Launch
             $start.Arguments=$state.Arguments
             $start.UseShellExecute=$false
@@ -721,7 +727,11 @@ function Invoke-ReparoInteractiveUpdate($Row,[switch]$ForceUpdate) {
         } elseif ($edge) {
             $log=Join-Path $stage 'edge-msi.log'
             Write-ReparoLog "[EDGE] In-place update, automatic restart suppressed. MSI log $log"
-            $proc=Start-Process -FilePath "$env:windir\System32\msiexec.exe" -WindowStyle Hidden -PassThru -ArgumentList ('/i "'+$msi+'" /qn /norestart REBOOT=ReallySuppress /L*v "'+$log+'"')
+            $start=[Diagnostics.ProcessStartInfo]::new("$env:windir\System32\msiexec.exe",('/i "'+$msi+'" /qn /norestart REBOOT=ReallySuppress /L*v "'+$log+'"'))
+            $start.UseShellExecute=$false
+            $start.CreateNoWindow=$true
+            $start.WindowStyle='Hidden'
+            $proc=[Diagnostics.Process]::Start($start)
             try { $proc.WaitForExit(); $result.Code=$proc.ExitCode } finally { $proc.Dispose() }
             if ($result.Code -notin 0,3010) { throw "Microsoft Edge MSI exited $($result.Code). See the local MSI log." }
             if ($result.Code -eq 3010) { Add-ReparoSummaryNote 'Edge MSI requested a Windows restart (3010). No reboot was initiated.' }

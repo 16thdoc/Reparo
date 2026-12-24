@@ -4,7 +4,7 @@ param([Parameter(Mandatory)][string]$Setup)
 $ErrorActionPreference='Stop'
 $dll=[Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $Setup).Path))
 $type=$dll.GetType('Relocation',$true)
-$method=$type.GetMethod('Daily',[Reflection.BindingFlags]'NonPublic,Static')
+$method=$type.GetMethod('PlanTask',[Reflection.BindingFlags]'NonPublic,Static')
 $login=$type.GetMethod('NewStartup',[Reflection.BindingFlags]'NonPublic,Static')
 $legacy=$type.GetField('Legacy',[Reflection.BindingFlags]'NonPublic,Static').GetValue($null)
 $target=$dll.GetType('Setup',$true).GetField('Target',[Reflection.BindingFlags]'NonPublic,Static').GetValue($null)
@@ -26,7 +26,7 @@ foreach($folder in $legacy,$target) {
     $desktop=' -ExecutionPolicy Bypass -File "'+$folder+'\Update-ReparoPreview.ps1" -Mode Desktop -Approval '+('A'*64)+' -Ticket '+('b'*32)+' -Owner '+$sid
     $service=$exe+' -NoLogo -NoProfile -NonInteractive'+$desktop
     $manual=$exe+'  -NoProfile -ExecutionPolicy Bypass -File "'+$folder+'\Route.ps1" -N'
-    foreach($line in $service,$manual,($exe+' -NoProfile -NoLogo -NonInteractive'+$desktop),
+    foreach($line in $service,$manual,($manual+" -Json"),($exe+' -NoProfile -NoLogo -NonInteractive'+$desktop),
             ($exe+' -NoProfile -NonInteractive -NoLogo'+$desktop),$manual.Replace('  -NoProfile',' -NoProfile')) {
         if(!(Test-ReparoSetupParent $line)){throw "Rejected self-update in $folder with command $line"}
         if((Test-ReparoSetupParent $line 11) -or (Test-ReparoSetupParent $line 10 'other.exe') -or
@@ -50,16 +50,61 @@ $xml=@"
 <Actions><Exec><Command>$shell</Command><Arguments>-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "$legacy\CatchUp.ps1" -Mode Scheduled</Arguments><WorkingDirectory>$legacy</WorkingDirectory></Exec></Actions>
 </Task>
 "@
-foreach($cwd in $legacy,[Environment]::SystemDirectory){
+$job="Reparo-Daily-$sid"
+$winexe=Join-Path $target 'Reparo.Background.exe'
+foreach($cwd in $legacy,$target,[Environment]::SystemDirectory){
     $original=$xml.Replace(">$legacy<",">$cwd<")
-    $planned=$method.Invoke($null,@($original,$sid))
-    if(!$planned -or $planned -cne ([xml]$original.Replace($legacy+'\',$target+'\').Replace(">$legacy<",">$target<")).OuterXml){throw 'Schedule fields changed'}
-    if($method.Invoke($null,@($planned,$sid))){throw 'Already moved task rewritten'}
+    $planned=$method.Invoke($null,@($original,$sid,$job))
+    $expected=[xml]$original.Replace(">$legacy<",">$target<")
+    $expected.Task.Actions.Exec.Command=[string]$winexe
+    $expected.Task.Actions.Exec.Arguments='Scheduled'
+    if(!$planned -or $planned -cne $expected.OuterXml){throw 'Schedule fields changed'}
+    if($method.Invoke($null,@($planned,$sid,$job))){throw 'Already moved task rewritten'}
     "PASS Schedule, trigger, user and disabled state retained for $cwd"
 }
 foreach($other in @($xml.Replace('Scheduled','Scheduled -Force'),$xml.Replace($shell,'other.exe'),
     $xml.Replace('</Actions>','<Exec /></Actions>'),$xml.Replace($sid,'S-1-5-18'),
     $xml.Replace('InteractiveToken','Password'),$xml.Replace(">$legacy<",'>C:\Other<'))){
-    if($method.Invoke($null,@($other,$sid))){throw 'Accepted an unrelated task'}
+    if($method.Invoke($null,@($other,$sid,$job))){throw 'Accepted an unrelated task'}
 }
 'PASS Reject other actions, owners, logon types, arguments and working directories'
+
+$updates=Join-Path (Split-Path $target) 'Reparo Preview Updates'
+foreach($mode in 'Heartbeat','Update','CatchUp','Automatic','Resume','Scheduled'){
+    $probe=[xml]$xml
+    $action=$probe.Task.Actions.Exec
+    $task=$job
+    $expected=$mode
+    if ($mode -in 'Heartbeat','Update','CatchUp'){
+        $task='Reparo-Managed-'+$mode
+        $probe.Task.RegistrationInfo.Description='Reparo pilot. Only Heartbeat runs on a timer. No forced updates or automatic restarts.'
+        $null=$action.RemoveChild($action.SelectSingleNode("*[local-name()='WorkingDirectory']"))
+        $user=$probe.Task.Principals.Principal
+        $null=$user.RemoveChild($user.SelectSingleNode("*[local-name()='RunLevel']"))
+        $action.Arguments='-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -File "'+$updates+'\Managed\Pilot.ps1" -Mode '+$mode
+    } elseif($mode -eq 'Automatic') {
+        $task='Reparo-Desktop-Preview-Update'
+        $probe.Task.RegistrationInfo.Description='Update the Reparo desktop preview from the reviewed preview channel for this signed-in account.'
+        $action.WorkingDirectory=[string]$updates
+        $action.Arguments='-NoProfile -NonInteractive -WindowStyle Hidden -File "'+$updates+'\Update-ReparoPreview.ps1" -Mode Automatic'
+    } else {
+        $action.WorkingDirectory=[string]$target
+        $action.Arguments=$action.Arguments.Replace($legacy,$target)
+        if ($mode -eq 'Resume') {
+            $ticket=[Guid]::NewGuid().ToString('N')
+            $task="Reparo-CatchUp-$ticket"
+            $probe.Task.RegistrationInfo.Description="Reparo Desktop Preview / $task / $sid"
+            $action.Arguments=$action.Arguments.Replace('CatchUp.ps1" -Mode Scheduled','Reparo.ps1" -ResumeCatchUp '+$ticket)
+            $expected+=' '+$ticket
+        }
+    }
+    $before=$probe.OuterXml
+    $result=$method.Invoke($null,@($before,$sid,$task))
+    $action.Command=[string]$winexe
+    $action.Arguments=$expected
+    if ($result -cne $probe.OuterXml -or $method.Invoke($null,@($result,$sid,$task))) {throw "Migration $mode"}
+    foreach($bad in $before.Replace('</Arguments>',' -Force</Arguments>'),$before.Replace($sid,'S-1-5-18'),$before.Replace('</Actions>','<Exec/></Actions>')){
+        if ($method.Invoke($null,@($bad,$sid,$task))) {throw "Unsafe migration $mode"}
+    }
+    "PASS $mode preserves exact account and settings"
+}

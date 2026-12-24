@@ -14,10 +14,17 @@ internal sealed partial class Host
     private OncePlan? nextPlan;
     private string timingHint="";
     private bool managingPlan,counting,cancelPower;
+    private Finish pendingAction;
+    private void CancelPower()
+    {
+        cancelPower=true;
+        DisplayTiming("Power action cancelled.");
+    }
     private readonly Forms.ToolStripMenuItem nextMenu=new("Scheduled update");
     private readonly Forms.ToolStripMenuItem stopPower=new("Cancel power action");
 
     private bool InUse=>updating || checking || leaving || activity!=null || window.CatchUpActive;
+    private bool DialogOpen=>optionsOpen || window.OwnedWindows.Count>0;
     private void ConfigureTiming()
     {
         var popup=new ContextMenu {PlacementTarget=window.PlanButton};
@@ -46,7 +53,7 @@ internal sealed partial class Host
         nextMenu.DropDownItems.Add("Postpone 15 minutes",null,(_,_)=>_=EditPlan(true));
         nextMenu.DropDownItems.Add("Cancel scheduled update",null,(_,_)=>_=CancelPlan());
         menu.Items.Insert(index,stopPower);
-        stopPower.Click+=(_,_)=>cancelPower=true;
+        stopPower.Click+=(_,_)=>CancelPower();
         window.PlanButton.Click+=(_,_)=>popup.IsOpen=true;
         window.StartNext.Click+=(_,_)=>_=RunPlan(true);
         window.DelayNext.Click+=(_,_)=>_=EditPlan(true);
@@ -57,18 +64,21 @@ internal sealed partial class Host
     private void DisplayTiming(string countdown="")
     {
         var before=timingHint;
-        timingHint=counting?countdown:nextPlan is {} p?
+        bool power=pendingAction!=Finish.None;
+        timingHint=power && cancelPower?"Power action cancelled.":counting?countdown:power?
+            $"After updates  ·  {OncePlan.Label(pendingAction)}":nextPlan is {} p?
             $"{p.Run.Target} {(p.Run.Force?"· Force ":"")}· {p.Remaining(DateTimeOffset.UtcNow)}":"";
         window.NextPanel.Visibility=timingHint.Length==0?Visibility.Collapsed:Visibility.Visible;
         window.NextText.Text=timingHint;
-        window.PlanActions.Visibility=counting?Visibility.Collapsed:Visibility.Visible;
-        window.CancelNext.Content=counting?"Cancel power action":"Cancel";
+        window.PlanActions.Visibility=power?Visibility.Collapsed:Visibility.Visible;
+        window.CancelNext.Content=power?"Cancel power action":"Cancel";
+        window.CancelNext.IsEnabled=power?!cancelPower:!managingPlan;
         window.PlanButton.IsEnabled=!managingPlan && !InUse && !counting;
         window.PlanActions.IsEnabled=!managingPlan && !InUse;
-        nextMenu.Available=!counting && nextPlan!=null;
+        nextMenu.Available=!power && nextPlan!=null;
         nextMenu.Text="Scheduled  ·  "+timingHint;
         nextMenu.Enabled=!managingPlan;
-        stopPower.Available=counting;
+        stopPower.Available=power && !cancelPower;
         if(timingHint!=before) Draw();
     }
 
@@ -84,7 +94,7 @@ internal sealed partial class Host
                 window.Status.Text="Scheduled start missed by 30 minutes. No late update or power action.";
             }
             DisplayTiming();
-            if(nextPlan?.Due(now)==true && !InUse && !optionsOpen) _=RunPlan(false);
+            if(nextPlan?.Due(now)==true && !InUse && !DialogOpen) _=RunPlan(false);
         } catch(Exception e){window.Status.Text="Schedule unavailable. "+e.Message;}
     }
 
@@ -96,31 +106,30 @@ internal sealed partial class Host
 
     private async Task EditPlan(bool postpone=false)
     {
-        if(managingPlan || InUse){Open();return;}
+        if(managingPlan || InUse || DialogOpen){Open();return;}
         managingPlan=true;
         try {
             var old=OncePlan.Read();
             if(postpone){
                 if(old==null)return;
                 var now=DateTimeOffset.UtcNow;
-                await (old with { Id=Guid.NewGuid(), Start=(old.Start>now?old.Start:now).AddMinutes(15) }).Save();
+                await old.Postpone(now).Save(old);
                 return;
             }
             Open();
             var dialog=new Planner(window.Force.IsChecked==true,window.Keys(),old){Owner=window};
             if(dialog.ShowDialog()!=true || dialog.Result is not {} plan)return;
-            if(!dialog.Immediate){await plan.Save();return;}
+            if(!dialog.Immediate){await plan.Save(old);return;}
             if(InUse)throw new InvalidOperationException("An update is in progress. The schedule is unchanged.");
             if(old!=null)await Consume(old);
-            await Update(plan.Run,plan.After);
+            await Update(plan.Run,plan.After,fromPlan:true);
         } catch(Exception e){PlanProblem(e);}
         finally {managingPlan=false;PollOnce();}
     }
 
     private async Task Consume(OncePlan plan)
     {
-        if(OncePlan.Read()?.Id!=plan.Id)throw new IOException("The scheduled update changed.");
-        OncePlan.Forget(plan.Id);
+        if(!OncePlan.Forget(plan.Id))throw new IOException("The scheduled update changed.");
         nextPlan=null;
         DisplayTiming();
         // The old ticket can never authorize a second launch, even if cleanup fails.
@@ -130,7 +139,7 @@ internal sealed partial class Host
 
     private async Task CancelPlan()
     {
-        if(counting){cancelPower=true;return;}
+        if(pendingAction!=Finish.None){CancelPower();return;}
         if(managingPlan || nextPlan==null)return;
         managingPlan=true;
         try {await Consume(nextPlan);}
@@ -140,12 +149,12 @@ internal sealed partial class Host
 
     private async Task RunPlan(bool manual)
     {
-        if(managingPlan || InUse || nextPlan is not {} plan || (!manual && !plan.Due(DateTimeOffset.UtcNow)))return;
+        if(managingPlan || InUse || DialogOpen || nextPlan is not {} plan || (!manual && !plan.Due(DateTimeOffset.UtcNow)))return;
         managingPlan=true;
         try {
             await Consume(plan);
             if(InUse || plan.Expired(DateTimeOffset.UtcNow))throw new IOException("Scheduled run missed. Start a new update when ready.");
-            await Update(plan.Run,plan.After);
+            await Update(plan.Run,plan.After,fromPlan:true);
         } catch(Exception e){PlanProblem(e);}
         finally {managingPlan=false;PollOnce();}
     }
@@ -154,6 +163,9 @@ internal sealed partial class Host
     {
         try {
             if (LiveActivity.Find()!=null) return true;
+            using var progress=Microsoft.Win32.Registry.LocalMachine.OpenSubKey(
+                @"SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\InProgress");
+            if(progress!=null) return true;
             if(Mutex.TryOpenExisting(@"Global\_MSIExecute",out var mutex)){
                 using(mutex){
                     try {if(!mutex.WaitOne(0))return true;}
@@ -182,8 +194,8 @@ internal sealed partial class Host
             } catch(IOException){} catch(UnauthorizedAccessException){}
         }
         var run=file==null?null:RunDetails.Read(file);
-        bool complete=run!=null && (file!.EndsWith("_COMPLETE.log",StringComparison.OrdinalIgnoreCase) ||
-                                     file.EndsWith("_FAILED.log",StringComparison.OrdinalIgnoreCase));
+        if(cancelPower || leaving){Report("Power action cancelled.");return;}
+        bool complete=run?.Terminal==true && File.Exists(file) && Journal.Report(file!)!="No final report in this log.";
         bool? pending=run?.InstallerRestart==true || run?.Restart is "new" or "pre-existing"?true:Engine.Restart();
         if(!OncePlan.ShouldFinish(after,OncePlan.Workstation,pending,complete)){
             Report(!complete?"No power action. Update completion could not be verified.":
@@ -191,7 +203,6 @@ internal sealed partial class Host
             return;
         }
         counting=true;
-        cancelPower=false;
         Open();
         try {
             var action=after==Finish.Shutdown?"Shut down":"Restart";
@@ -204,10 +215,14 @@ internal sealed partial class Host
                 await Task.Delay(2000);
             }
             for(int left=30;left>0 && !cancelPower && !leaving;left--){
+                // A modal Results or Settings window can obscure the only cancel button.
+                if(!tray.Visible && (DialogOpen || !window.IsEnabled || !window.IsVisible || window.WindowState==WindowState.Minimized)){
+                    Report("Power action cancelled. Countdown unavailable.");return;
+                }
                 DisplayTiming($"{action} in {left}s · Save your work");
                 await Task.Delay(1000);
             }
-            if(await Task.Run(Installing) || !OncePlan.Workstation || cancelPower || leaving){
+            if(cancelPower || leaving || await Task.Run(Installing) || !OncePlan.Workstation || cancelPower || leaving){
                 Report(cancelPower || leaving?"Power action cancelled.":"Power action skipped. Installer activity or role changed.");
                 return;
             }

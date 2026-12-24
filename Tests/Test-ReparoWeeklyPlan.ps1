@@ -24,7 +24,11 @@ foreach ($sample in $cases) {
     if(!$plan -or $plan -notlike '*2026-12-25T11:00:00</StartBoundary>*' -or $plan -notlike '*<Friday*') {throw 'Wrong next local Friday'}
     if([ReparoWeekly]::Plan($plan,$now) -cne $plan){throw 'Repeated setup rescheduled work'}
     if([ReparoWeekly]::Plan($sample,$now.AddMinutes(-1)) -notlike '*2026-12-18T11:00:00</StartBoundary>*'){throw 'Missed same-day slot'}
-    foreach($field in 'Actions','Principals','Settings'){
+    $action=([xml]$plan).Task.Actions.Exec
+    $call=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String(($action.Arguments -split ' ')[-1]))
+    $app=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Reparo\Reparo.ps1'
+    if ($action.Command -ine $powershell -or !$call.Contains("& '$app' -New } else { & '$job' -New") -or $call -match '\s-N\b|Force|Latest') {throw 'Weekly must call the installed engine with the stable switch'}
+    foreach($field in 'Principals','Settings'){
         if(([xml]$plan).Task.$field.OuterXml -cne ([xml]$sample).Task.$field.OuterXml){throw "Changed $field"}
     }
 }
