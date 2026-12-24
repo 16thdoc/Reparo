@@ -1,9 +1,11 @@
 # Both Windows command names invoke the packaged engine, even if a standalone
-# copy is installed. The weekly job has its own explicit ProgramData path.
+# copy is installed. The weekly -New target remains the separate stable payload.
 $ErrorActionPreference='Stop'
 if ($args -icontains '-n') {
-    if ($args.Count -ne 1) { throw 'Use reparo -N by itself for the manual update.' }
-    & (Join-Path $PSScriptRoot 'Update-ReparoPreview.ps1') -Mode Edge
+    if ($args[0] -ine '-N' -or $args.Count -gt 2 -or ($args.Count -eq 2 -and $args[1] -ine '-Json')) {
+        throw 'Use reparo -N with optional -Json only.'
+    }
+    & (Join-Path $PSScriptRoot 'Reparo.ps1') -N -Json:($args.Count -eq 2)
     return
 }
 function Get-ReparoCommandTarget([string[]]$Tokens) {

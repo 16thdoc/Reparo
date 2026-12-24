@@ -153,7 +153,7 @@ try {
     # would hit strict mode. Ensure the source keeps version/help utility exits.
     $source = [IO.File]::ReadAllText($sourcePath)
     Assert-Fixture ($source.IndexOf('if ($Version) {') -lt $source.IndexOf('function Invoke-ReparoRegistry {')) 'Version utility starts registry reporting.'
-    Assert-Fixture ($source.Contains("Get-ScheduledTask -TaskName 'Reparo-SelfUpdate-Tuesday-1000'")) 'Schedule probe uses a different task name from the installer.'
+    Assert-Fixture ($source.Contains("Where-Object TaskName -EQ 'Reparo-SelfUpdate-Tuesday-1000'")) 'Schedule probe uses a different task name from the installer.'
     Assert-Fixture (-not $originalFacts.Contains('InstallDate')) 'OS installation time is used as Reparo installation time.'
     Assert-Fixture (-not $originalFacts.Contains('Win32_UserAccount') -and -not $originalFacts.Contains('Win32_NetworkAdapter')) 'Unrequested user/hardware inventory entered discovery.'
     Assert-Fixture ($source.Contains("Create('https://file.thetechnologist.io/api/reparo/v1/report')") -and $source.Contains('$request.AllowAutoRedirect = $false')) 'Registry destination/redirect bound changed.'
@@ -168,7 +168,7 @@ try {
             elseif ($ClassName -eq 'Win32_OperatingSystem') { [pscustomobject]@{ Caption='Windows fixture';Version='10.0.12345';BuildNumber='12345';LastBootUpTime=[DateTime]::UtcNow.AddHours(-2);InstallDate=[DateTime]'2001-01-01' } }
             else { throw 'Unexpected WMI collection.' }
         }
-        function Get-ScheduledTask { param($TaskName,$ErrorAction) Assert-Fixture ($TaskName -eq 'Reparo-SelfUpdate-Tuesday-1000') 'Wrong task name.'; [pscustomobject]@{ Settings=[pscustomobject]@{Enabled=$true} } }
+        function Get-ScheduledTask { param($TaskPath,$ErrorAction) Assert-Fixture ($TaskPath -eq '\') 'Wrong task folder.'; [pscustomobject]@{ TaskName='Reparo-SelfUpdate-Tuesday-1000'; Settings=[pscustomobject]@{Enabled=$true} } }
         function Get-ScheduledTaskInfo { param($InputObject,$ErrorAction) [pscustomobject]@{ NextRunTime=[DateTime]::UtcNow.AddDays(1);LastTaskResult=0 } }
         function Get-Command { param($Name,$CommandType,$ErrorAction) if($Name -eq 'winget'){[pscustomobject]@{Name='winget'}} }
         function Test-Path {

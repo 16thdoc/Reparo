@@ -19,17 +19,17 @@ $Wix=(Resolve-Path -LiteralPath $Wix).Path
 $versionText=& $Wix --version
 if ($LASTEXITCODE -or $versionText -notlike '5.0.2+*') { throw 'Build with the pinned WiX CLI 5.0.2.' }
 $work=(New-Item -Path $Output -ItemType Directory -ErrorAction Stop).FullName
-$version='2.0.1.6'
+$version='2.0.1.7'
 $name='Reparo'
 $registration='Reparo Desktop Preview'
 $cli='reparo2'
 $upgrade='{4E25FF81-5956-4243-910C-2B6EC3BC56C0}'
 # Registration and the transport ID are contracts with installed updaters.
 $displayName='Reparo'
-$stem='Reparo-2.0.1-RC6-Setup-x64'
+$stem='Reparo-2.0.1-RC7-Setup-x64'
 if ($Validation) {
     $registration='Reparo Validation 01a26ec3'
-    $name='Reparo Validation RC6 01a26ec3'
+    $name='Reparo Validation RC7 01a26ec3'
     $cli='reparo-validation-01a26ec3'
     $upgrade='{301608CB-C16E-48F3-80FE-E476BCF02F17}'
     $stem='ValidationOnly'
@@ -67,7 +67,7 @@ if ((Get-FileHash "$source\Desktop\Publisher.ps1").Hash -ne (Get-FileHash "$Publ
 foreach ($adapter in 'ManagedApps.ps1','BeszelUser.ps1') {
     if ((Get-FileHash "$source\Desktop\$adapter").Hash -ne (Get-FileHash "$Published\$adapter").Hash) { throw "Adapter mismatch $adapter" }
 }
-if ((Get-Item -LiteralPath "$Published\Reparo.Desktop.exe").VersionInfo.FileVersion -ne '2.0.1.6') { throw 'Unexpected app version.' }
+if ((Get-Item -LiteralPath "$Published\Reparo.Desktop.exe").VersionInfo.FileVersion -ne '2.0.1.7') { throw 'Unexpected app version.' }
 if (Get-ChildItem -LiteralPath $Published -Directory) { throw 'Unexpected nested publish output. Review the package layout.' }
 $service='ReparoMaintenancePreview'
 if ($Validation) { $service='ReparoMaintenanceValidation01a26ec3' }
@@ -82,6 +82,10 @@ if ($PreviousValidation) { $compile+='/define:PREVIOUS' }
 if ($LASTEXITCODE) { throw 'Maintenance service compilation failed.' }
 if (-not (Test-Path "$Published\Reparo.Maintenance.exe")) { Copy-Item -LiteralPath $broker -Destination $Published }
 if (-not $Validation -and (Get-FileHash $broker).Hash -ne (Get-FileHash "$Published\Reparo.Maintenance.exe").Hash) { throw 'Unexpected service payload.' }
+$launcher=Join-Path $work 'Reparo.Background.exe'
+& $csc /nologo /target:winexe /platform:x64 /optimize+ /warnaserror+ /codepage:65001 "/out:$launcher" "$PSScriptRoot\Background.cs"
+if ($LASTEXITCODE) { throw 'Background task launcher compilation failed.' }
+Copy-Item -LiteralPath $launcher -Destination $Published -Force
 $files=@(Get-ChildItem -LiteralPath $Published -File | Sort-Object Name)
 if ($files.Name -notcontains 'coreclr.dll' -or $files.Name -notcontains 'PresentationFramework.dll') { throw 'Self-contained desktop runtime missing.' }
 $componentList=foreach($f in $files) {
@@ -107,7 +111,7 @@ $dispatch=@('@echo off','setlocal DisableDelayedExpansion','for %%I in ("%~dp0..
 [IO.File]::WriteAllLines($command,$dispatch,[Text.Encoding]::ASCII)
 [IO.File]::WriteAllLines($route,$dispatch,[Text.Encoding]::ASCII)
 $msi=Join-Path $work ($stem+'.msi')
-$buildNumber=if ($PreviousValidation) {18} else {24}
+$buildNumber=if ($PreviousValidation) {18} else {25}
 & $Wix build "$PSScriptRoot\Package.wxs" $generated -arch x64 -pdbtype none -o $msi -d "Name=$name" -d "Registration=$registration" -d "Build=$buildNumber" -d "DisplayName=$displayName" -d "Version=$version" -d "Product=$product" -d "Upgrade=$upgrade" -d "Command=$command" -d "Route=$route" -d "Icon=$icon" -intermediateFolder "$work\obj"
 if ($LASTEXITCODE) { throw 'MSI compilation or validation failed.' }
 $hash=(Get-FileHash -LiteralPath $msi).Hash
@@ -125,12 +129,12 @@ $options=@('/nologo','/target:winexe','/platform:x64','/optimize+','/warnaserror
 if ($Validation) { $options+='/define:VALIDATION' }
 & $csc @options
 if($LASTEXITCODE){ throw 'Setup compilation failed.' }
-$wireVersion='2.0.0-preview.24'
+$wireVersion='2.0.0-preview.25'
 # A digest alone cannot make a public setup consumable by older -n clients.
 # Confirm-PreviewDownload checks ProductVersion before running --verify.
 $identity=(Get-Item -LiteralPath $exe).VersionInfo
 $head=git -C $source rev-parse HEAD
-if ($identity.ProductVersion -cne $wireVersion -or $identity.FileVersion -cne '2.0.1.6' -or
+if ($identity.ProductVersion -cne $wireVersion -or $identity.FileVersion -cne '2.0.1.7' -or
     (!$Validation -and (Get-Item "$Published\Reparo.Desktop.exe").VersionInfo.ProductVersion -cne ($wireVersion+'+'+$head))) {
     throw 'Installer or application identity would be rejected by the manual desktop updater.'
 }

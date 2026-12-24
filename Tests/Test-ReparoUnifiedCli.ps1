@@ -38,10 +38,19 @@ try {
         $result=@(& $case.exe @tokens)
         Check-Command ($LASTEXITCODE -eq 23 -and $result.Count -eq 1 -and $result[0] -ceq ('ENGINE|'+($tokens -join '|'))) "arguments and exit status for $tokens"
     }
-    foreach($command in $cli,$alias) {
-        $edge=if ($command -eq $cli) { '-N' } else { '-n' }
-        $result=@(& $command $edge)
-        Check-Command ($LASTEXITCODE -eq 0 -and $result.Count -eq 1 -and $result[0] -ceq 'CHANNEL|Edge') "manual $edge"
+    Copy-Item -LiteralPath "$root\Reparo.ps1" -Destination "$temp\Reparo.ps1" -Force
+    [IO.File]::WriteAllBytes("$temp\Reparo.Desktop.exe",[byte[]]@())
+    foreach ($state in 'Current','Updated','RestartPending','Deferred') {
+        $receipt='{"state":"'+$state+'","mode":"Edge","installed":"2.0.0-preview.25","durationMs":1598,"sha256":"sentinel"}'
+        [IO.File]::WriteAllText("$temp\Update-ReparoPreview.ps1", 'param($Mode) if($Mode -cne "Edge"){throw "wrong channel"}; '+[char]39+$receipt+[char]39)
+        foreach($command in $cli,$alias) {
+            $edge=if ($command -eq $cli) { '-N' } else { '-n' }
+            $result=@(& $command $edge) -join ' '
+            $expected=@{Current='up to date';Updated='Update installed';RestartPending='Restart Windows';Deferred='deferred'}
+            Check-Command ($LASTEXITCODE -eq 0 -and $result -match $expected[$state] -and $result -match '2.0.1 RC7' -and $result -notmatch 'preview|sentinel|\{') "manual $edge $state"
+            $raw=@(& $command $edge -Json)
+            Check-Command ($LASTEXITCODE -eq 0 -and $raw.Count -eq 1 -and $raw[0] -ceq $receipt) "JSON $edge $state"
+        }
     }
     $ErrorActionPreference='Continue'
     $result=@(& $cli -n -New 2>&1)
@@ -54,8 +63,8 @@ try {
     $version=@(& $cli -v)
     $rc=$LASTEXITCODE
     $second=@(& $alias -Version)
-    Check-Command ($rc -eq 0 -and $LASTEXITCODE -eq 0 -and $version[0] -eq 'Reparo 2.0.1.6' -and
-        $version[1] -eq 'Release candidate 6' -and $version[2] -eq "Source: $temp\Reparo.ps1" -and
+    Check-Command ($rc -eq 0 -and $LASTEXITCODE -eq 0 -and $version[0] -eq 'Reparo 2.0.1.7' -and
+        $version[1] -eq 'Release candidate 7' -and $version[2] -eq "Source: $temp\Reparo.ps1" -and
         @($version|Where-Object {$_ -match '^Reparo [0-9]'}).Count -eq 1 -and
         ($version -join '|') -ceq ($second -join '|')) 'one version and source for both launcher names'
     $help=@(& $cli -Help)

@@ -16,6 +16,7 @@ $stateFile=Join-Path $root 'catchup.json'
 $engine=Join-Path $PSScriptRoot 'Reparo.ps1'
 $shell=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
 $jobScript=$PSCommandPath
+$launcher=Join-Path $PSScriptRoot 'Reparo.Background.exe'
 $active=@('Running','Waiting','Countdown','Restarting')
 
 function Write-MaintenanceJson($Path,$Data) {
@@ -42,7 +43,7 @@ function Get-MaintenanceTask($Name) {
             $principal=([Security.Principal.NTAccount]$principal).Translate([Security.Principal.SecurityIdentifier]).Value
         }
         if ($principal -ne $sid -or $task.Description -ne "Reparo Desktop Preview / $Name / $sid" -or
-            @($task.Actions).Count -ne 1 -or $task.Actions[0].Execute -ne $shell -or
+            @($task.Actions).Count -ne 1 -or $task.Actions[0].Execute -ne $launcher -or
             $task.Actions[0].Arguments -ne (Get-MaintenanceArguments $Name)) {
             throw 'A different task already uses this name. No action taken.'
         }
@@ -51,10 +52,9 @@ function Get-MaintenanceTask($Name) {
 }
 
 function Get-MaintenanceArguments($Name) {
-    $prefix='-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File '
-    if ($Name -eq "Reparo-Daily-$sid") { return $prefix+'"'+$jobScript+'" -Mode Scheduled' }
-    if ($Name -notmatch '^Reparo-CatchUp-([a-f0-9]{32})$') { throw 'Invalid continuation ID.' }
-    return $prefix+'"'+$engine+'" -ResumeCatchUp '+$Matches[1]
+    if ($Name -eq "Reparo-Daily-$sid") { return 'Scheduled' }
+    if ($Name -cnotmatch '\AReparo-CatchUp-([a-f0-9]{32})\z') { throw 'Invalid continuation ID.' }
+    return 'Resume '+$Matches[1]
 }
 
 function Set-MaintenanceTask($Name,$At=$null) {
@@ -62,7 +62,8 @@ function Set-MaintenanceTask($Name,$At=$null) {
     if ($null -eq $At -and $old) { return }
     $trigger=if ($null -eq $At) { New-ScheduledTaskTrigger -AtLogOn -User $sid }
              else { New-ScheduledTaskTrigger -Daily -At ([datetime]::Today.AddMinutes($At)) }
-    $action=New-ScheduledTaskAction -Execute $shell -Argument (Get-MaintenanceArguments $Name) -WorkingDirectory ([Environment]::SystemDirectory)
+    if (![IO.File]::Exists($launcher)) { throw 'The Reparo background launcher is missing. Repair Reparo.' }
+    $action=New-ScheduledTaskAction -Execute $launcher -Argument (Get-MaintenanceArguments $Name) -WorkingDirectory ([Environment]::SystemDirectory)
     $principal=New-ScheduledTaskPrincipal -UserId $sid -LogonType Interactive -RunLevel Highest
     $settings=New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries
     Register-ScheduledTask -TaskName $Name -TaskPath '\' -Description "Reparo Desktop Preview / $Name / $sid" -Trigger $trigger -Action $action -Principal $principal -Settings $settings -Force:([bool]$old) -ErrorAction Stop | Out-Null
@@ -204,6 +205,10 @@ function Read-PassResult($View,$Hash,$ExitCode) {
     }
 }
 
+function Start-MaintenanceWorker([Diagnostics.ProcessStartInfo]$Start) {
+    return [Diagnostics.Process]::Start($Start)
+}
+
 function Invoke-FullPass([bool]$ForcePass,$Hash) {
     $flag=if ($ForcePass) { '-Force' } else { '-Update' }
     $logs=Join-Path $root 'Logs'
@@ -214,7 +219,12 @@ function Invoke-FullPass([bool]$ForcePass,$Hash) {
     $previousController=$env:REPARO_DIAGNOSTIC_CONTROLLER
     try {
         $env:REPARO_DIAGNOSTIC_CONTROLLER=if ($Mode -eq 'Scheduled') {'scheduled'} else {'catch-up'}
-        $worker=Start-Process -FilePath $shell -ArgumentList $argsText -WindowStyle Hidden -WorkingDirectory ([Environment]::SystemDirectory) -PassThru
+        $start=[Diagnostics.ProcessStartInfo]::new($shell,$argsText)
+        $start.UseShellExecute=$false
+        $start.CreateNoWindow=$true
+        $start.WindowStyle='Hidden'
+        $start.WorkingDirectory=[Environment]::SystemDirectory
+        $worker=Start-MaintenanceWorker $start
     } finally { $env:REPARO_DIAGNOSTIC_CONTROLLER=$previousController }
     try {
         $worker.WaitForExit()

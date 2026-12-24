@@ -1,5 +1,5 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <!-- The separate preview product line never owns the 1.x maintenance job or runtime. -->
+  <!-- The MSI owns the public commands. The EXE coordinates recognized external tasks. -->
   <Package Name="$(DisplayName)" Manufacturer="Reparo" Language="1033"
            Version="$(Version)" UpgradeCode="$(Upgrade)" ProductCode="$(Product)"
            InstallerVersion="500" Scope="perMachine" Compressed="yes">
@@ -11,7 +11,7 @@
     <Property Id="REBOOT" Value="ReallySuppress"/>
     <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable"/>
     <!-- Windows Installer compares only the first three version fields. Allow
-         RC1 through RC5 to move to RC6 build 24, but refuse to replace another build in this line. -->
+         RC1 through RC6 to move to RC7 build 25, but refuse to replace another build in this line. -->
     <Property Id="REPAROPRIORBUILD">
       <RegistrySearch Id="ExistingBuild" Root="HKLM" Key="Software\Reparo\$(Registration)" Name="Build" Type="raw" Bitness="always64"/>
     </Property>

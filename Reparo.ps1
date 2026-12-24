@@ -20,6 +20,7 @@ param(
     [switch]$Version,
     [switch]$Install,
     [switch]$N,
+    [switch]$Json,
     [switch]$New,
     [switch]$Latest,
     [switch]$Ninja,
@@ -187,7 +188,7 @@ function Initialize-ReparoHostModulePath {
 }
 Initialize-ReparoHostModulePath
 
-$script:ReparoVersion = '2.0.1.6'
+$script:ReparoVersion = '2.0.1.7'
 $script:ReparoSourcePath = $PSCommandPath
 $script:ReparoBoundParameters = $PSBoundParameters
 
@@ -316,10 +317,49 @@ $script:ReparoDesktopPreview = $PSScriptRoot -and (Test-Path -LiteralPath (Join-
 if ($script:ReparoDesktopPreview -and [Environment]::CurrentDirectory.TrimEnd('\') -eq $PSScriptRoot.TrimEnd('\')) {
     [Environment]::CurrentDirectory=[Environment]::SystemDirectory
 }
+# Keep the controller's wire receipt intact for diagnostics and scripts.
+function Invoke-ReparoManualCheck([string]$Controller,[bool]$AsJson) {
+    $ErrorActionPreference='Stop'
+    if (!$AsJson) { Write-Output 'Checking for Reparo updates on the Edge channel...' }
+    $reply=@(& $Controller -Mode Edge)
+    if ($reply.Count -ne 1) { throw 'Expected one Reparo update receipt. Check the update log.' }
+    if ($AsJson) { return $reply[0] }
+    $result=$reply[0] | ConvertFrom-Json -ErrorAction Stop
+    $label=switch -Exact ($result.installed) {
+        '2.0.0-preview.25' {'2.0.1 RC7'}
+        '2.0.0-preview.24' {'2.0.1 RC6'}
+        '2.0.0-preview.23' {'2.0.1 RC5'}
+        '2.0.0-preview.22' {'2.0.1 RC4'}
+        '2.0.0-preview.21' {'2.0.1 RC4 (pilot)'}
+        '2.0.0-preview.20' {'2.0.1 RC3'}
+        '2.0.0-preview.19' {'2.0.1 RC2'}
+        '2.0.0-preview.18' {'2.0.1 RC1'}
+        default {
+            # A newer client may already have replaced this script.
+            $exe=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Reparo\Reparo.Desktop.exe'
+            if ([IO.File]::Exists($exe) -and $result.installed) {
+                $v=[Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
+                if ($v.ProductVersion.Split('+')[0] -ceq $result.installed) { $v.FileVersion }
+                else { $result.installed }
+            } elseif ($result.installed) { $result.installed } else { '(not installed)' }
+        }
+    }
+    $status=switch -Exact ($result.state) {
+        'Current' { 'You are up to date.' }
+        'Updated' { 'Update installed.' }
+        'RestartPending' { 'Update installed. Restart Windows to finish.' }
+        'Deferred' { 'Update deferred. Close Reparo or wait for maintenance to finish, then run reparo -N again.' }
+        default { throw 'Unrecognized Reparo update result. Check the update log.' }
+    }
+    Write-Output "Reparo $label"
+    Write-Output $status
+    if ($null -ne $result.durationMs) { Write-Output ('Checked in {0:N1} s' -f ($result.durationMs/1000.0)) }
+}
+if ($PSBoundParameters.ContainsKey('Json') -and !$N) { throw 'Use -Json with reparo -N only.' }
 if ($PSBoundParameters.ContainsKey('N')) {
-    if (-not $N -or $PSBoundParameters.Count -ne 1) { throw 'Use reparo -n by itself.' }
+    if (-not $N -or @($PSBoundParameters.Keys | Where-Object { $_ -notin 'N','Json' }).Count) { throw 'Use reparo -N with optional -Json only.' }
     if ($script:ReparoDesktopPreview) {
-        & (Join-Path $PSScriptRoot 'Update-ReparoPreview.ps1') -Mode Edge
+        Invoke-ReparoManualCheck (Join-Path $PSScriptRoot 'Update-ReparoPreview.ps1') $Json
         return
     }
     # Preserve the hash-bound, standalone bootstrap from the Windows main bridge.
@@ -370,7 +410,7 @@ if ($PSBoundParameters.ContainsKey('N')) {
     $guard = [IO.File]::Open($manual,'Open','Read','Read')
     try {
         if ((Get-FileHash -LiteralPath $manual -Algorithm SHA256).Hash -cne $hash) { throw 'Unrecognized manual updater. No changes made.' }
-        & $manual -Mode Edge
+        Invoke-ReparoManualCheck $manual $Json
     } finally {
         $guard.Dispose()
         if ($created) { [IO.File]::Delete($manual) }
@@ -746,6 +786,7 @@ function Get-ReparoVersionFlavor {
     # On every runtime version bump, add a fresh Quote/Source pair here instead
     # of reusing the previous version's quote.
     $versionFlavors = @{
+        '2.0.1.7' = [pscustomobject]@{ Quote = 'These aren''t the droids you''re looking for.'; Source = 'Obi-Wan Kenobi, Star Wars - A New Hope (1977)'; Art = '    .---.    [o o]    ASTROMECH AND PROTOCOL DROID' }
         '2.0.1.6' = [pscustomobject]@{ Quote = 'Great, kid. Don''t get cocky.'; Source = 'Han Solo, Star Wars - A New Hope (1977)'; Art = '   __/==\__   [ + ]   FALCON GUN TURRET' }
         '2.0.1.5' = [pscustomobject]@{ Quote = 'Rebellions are built on hope.'; Source = 'Jyn Erso, Rogue One - A Star Wars Story (2016)'; Art = '  X===\(o)/===X   ROGUE ONE   X===\(o)/===X' }
         '2.0.1.4' = [pscustomobject]@{ Quote = 'This is a new day, a new beginning.'; Source = 'Ahsoka Tano, StarWars.com - 15 Star Wars Quotes to Use in Everyday Life'; Art = '  (* )============  AHSOKA  ========( *)' }
@@ -921,7 +962,7 @@ if ($RemainingInclude -and $RemainingInclude.Count -gt 0 -and -not ($Search -or 
 
 function Write-ReparoVersionOutput {
     Write-Host "Reparo $script:ReparoVersion"
-    Write-Host 'Release candidate 6'
+    Write-Host 'Release candidate 7'
     Write-Host "Source: $PSCommandPath"
     $flavor = Get-ReparoVersionFlavor
     Write-Host ('  "{0}"' -f $flavor.Quote)
@@ -1166,6 +1207,7 @@ Usage:
   reparo -Install                 # offline self-install from this Reparo.ps1
   reparo -New                     # reviewed manifest-pinned release
   reparo -n                       # Windows desktop development build, manual only
+  reparo -N -Json                 # Same manual update with a machine-readable receipt
   reparo -Ninja                   # reviewed pinned refresh and Ninja field publish
   reparo -11
   reparo -7
@@ -2242,6 +2284,16 @@ function Install-ReparoCommandShim {
         [switch]$WhatIfOnly
     )
 
+    # A weekly -New refresh may update the standalone payload. It must
+    # never recreate the 1.x command or prepend another directory to PATH.
+    if ($script:ReparoIsWindows -and $script:ReparoDesktopPreview -and
+        [IO.Path]::GetFullPath($TargetRoot).TrimEnd('\') -eq (Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Reparo') -and
+        $PSScriptRoot -eq (Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Reparo') -and
+        [IO.File]::Exists((Join-Path $PSScriptRoot 'bin\reparo.cmd')) -and [IO.File]::Exists((Join-Path $PSScriptRoot 'bin\reparo2.cmd'))) {
+        Write-Info 'The installed app owns both Reparo commands. Preserving the stable runtime separately.'
+        return
+    }
+
     $scriptPath = Join-Path $TargetRoot 'Reparo.ps1'
 
     if (-not $script:ReparoIsWindows) {
@@ -2585,11 +2637,15 @@ function Get-ReparoRegistryFacts {
         if ($drive.IsReady) { $facts.volume.free_bytes = $drive.AvailableFreeSpace; $facts.volume.total_bytes = $drive.TotalSize }
     } catch {}
     try {
-        $task = Get-ScheduledTask -TaskName 'Reparo-SelfUpdate-Tuesday-1000' -ErrorAction Stop
-        $info = Get-ScheduledTaskInfo -InputObject $task -ErrorAction Stop
-        $facts.schedule.enabled = [bool]$task.Settings.Enabled
-        if ($info.NextRunTime -and $info.NextRunTime.Year -gt 2000) { $facts.schedule.next_due = $info.NextRunTime.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ') }
-        $facts.schedule.last_result = [long]$info.LastTaskResult
+        # A restricted heartbeat cannot enumerate the SYSTEM-owned job. Missing
+        # visibility is unknown. Never request elevation or report it disabled.
+        $task = Get-ScheduledTask -TaskPath '\' -ErrorAction Stop | Where-Object TaskName -EQ 'Reparo-SelfUpdate-Tuesday-1000'
+        if ($null -ne $task) {
+            $info = Get-ScheduledTaskInfo -InputObject $task -ErrorAction Stop
+            $facts.schedule.enabled = [bool]$task.Settings.Enabled
+            if ($info.NextRunTime -and $info.NextRunTime.Year -gt 2000) { $facts.schedule.next_due = $info.NextRunTime.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ') }
+            $facts.schedule.last_result = [long]$info.LastTaskResult
+        }
     } catch [Microsoft.Management.Infrastructure.CimException] {
         # Failure may mean access denied or unavailable provider, not disabled.
     } catch {}
@@ -10793,6 +10849,11 @@ function Invoke-ReparoSteamQueue {
     $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
     if ($identity.User.Value -eq $Desktop.Sid -and (Get-Process -Id $PID).SessionId -eq $Desktop.SessionId) { return Invoke-ReparoSteamDesktopQueue -Config $config }
     if (-not (Test-ReparoCurrentProcessElevated)) { return [pscustomobject]@{ Status='Blocked'; Reason='remote Steam queue control requires an elevated parent and a logged-in desktop'; Results=@() } }
+    $background=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Reparo\Reparo.Background.exe'
+    if ($InstallRoot.TrimEnd('\') -ne (Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Reparo') -or
+        ![IO.File]::Exists($background) -or ([IO.File]::GetAttributes($background) -band [IO.FileAttributes]::ReparsePoint)) {
+        return [pscustomobject]@{Status='Blocked';Reason='Run the Steam queue in its desktop session or install the Reparo background launcher with the standard data folder.';Results=@()}
+    }
     $runRoot=Join-Path (Join-Path $InstallRoot 'SteamQueue') $config.RunId
     $receiptRoot=Join-Path $runRoot 'Receipt'
     New-Item -ItemType Directory -Path $runRoot,$receiptRoot -Force|Out-Null
@@ -10812,9 +10873,7 @@ function Invoke-ReparoSteamQueue {
     New-ReparoSteamQueueWorker|Set-Content -LiteralPath $workerPath -Encoding UTF8
     $config|ConvertTo-Json -Depth 8|Set-Content -LiteralPath $inputPath -Encoding UTF8
     $taskName='Reparo-SteamQueue-'+$config.RunId
-    $powershell=Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    $arguments='-NoProfile -NonInteractive -MTA -WindowStyle Hidden -ExecutionPolicy Bypass -File "{0}" -InputPath "{1}" -ResultPath "{2}"' -f $workerPath,$inputPath,$resultPath
-    $action=New-ScheduledTaskAction -Execute $powershell -Argument $arguments
+    $action=New-ScheduledTaskAction -Execute $background -Argument ('Steam '+$config.RunId) -WorkingDirectory ([Environment]::SystemDirectory)
     $principal=New-ScheduledTaskPrincipal -UserId $Desktop.Sid -LogonType Interactive -RunLevel Limited
     $settings=New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
     $done=$false

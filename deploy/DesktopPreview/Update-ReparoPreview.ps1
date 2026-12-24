@@ -17,7 +17,8 @@ $app=Join-Path $programs 'Reparo'
 $desktop=Join-Path $app 'Reparo.Desktop.exe'
 $client=Join-Path $root 'Update-ReparoPreview.ps1'
 $systemShell=Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
-$command='-NoProfile -NonInteractive -WindowStyle Hidden -File "'+$client+'" -Mode Automatic'
+$background=Join-Path $app 'Reparo.Background.exe'
+$command='Automatic'
 $description='Update the Reparo desktop preview from the reviewed preview channel for this signed-in account.'
 $channel='https://file.thetechnologist.io/reparo-preview'
 $authority='https://raw.githubusercontent.com/16thdoc/Reparo/refs/heads/desktop-preview/deploy/DesktopPreview/channel.json'
@@ -282,7 +283,12 @@ function Lock-DesktopMaintenance {
 }
 
 function Invoke-PreviewSetup([string]$File,[ValidateSet('--verify','--quiet')][string]$Option) {
-    $proc=Start-Process -FilePath $File -ArgumentList $Option -WindowStyle Hidden -WorkingDirectory $root -PassThru
+    $start=[Diagnostics.ProcessStartInfo]::new($File,$Option)
+    $start.UseShellExecute=$false
+    $start.CreateNoWindow=$true
+    $start.WindowStyle='Hidden'
+    $start.WorkingDirectory=$root
+    $proc=[Diagnostics.Process]::Start($start)
     try {
         # Windows Installer owns its transaction. Never terminate it on a timer.
         $proc.WaitForExit()
@@ -308,7 +314,7 @@ function Get-OwnedTask {
         $owner=$t.Principal.UserId
         if ($owner -and $owner -notlike 'S-1-*') {$owner=([Security.Principal.NTAccount]$owner).Translate([Security.Principal.SecurityIdentifier]).Value}
         if ($owner -ne $sid -or $t.Description -cne $description -or $t.Principal.LogonType -ne 'Interactive' -or
-            $t.Principal.RunLevel -ne 'Highest' -or @($t.Actions).Count -ne 1 -or $t.Actions[0].Execute -ne $systemShell -or
+            $t.Principal.RunLevel -ne 'Highest' -or @($t.Actions).Count -ne 1 -or $t.Actions[0].Execute -ne $background -or
             $t.Actions[0].Arguments -cne $command -or $t.Actions[0].WorkingDirectory -ne $root) {
             throw 'A different task has this name. Left it intact.'
         }
@@ -330,7 +336,9 @@ function Confirm-Trigger($Task) {
 function Register-PreviewCheck {
     $existing=Get-OwnedTask
     if ($existing) {Confirm-Trigger $existing;return}
-    $run=New-ScheduledTaskAction -Execute $systemShell -Argument $command -WorkingDirectory $root
+    Assert-LocalPath $background
+    if (![IO.File]::Exists($background)) {throw 'Install Reparo with its background launcher before enrolling.'}
+    $run=New-ScheduledTaskAction -Execute $background -Argument $command -WorkingDirectory $root
     $account=New-ScheduledTaskPrincipal -UserId $sid -LogonType Interactive -RunLevel Highest
     $daily=New-ScheduledTaskTrigger -Daily -At ([datetime]::Today.AddMinutes(630))
     $login=New-ScheduledTaskTrigger -AtLogOn -User $sid
@@ -391,12 +399,20 @@ function Set-PreviewTray([ValidateSet('Enable','Disable')][string]$Choice) {
     $cli=Join-Path $app 'Reparo.ps1'
     Assert-LocalPath $cli
     # The installed CLI delegates this operation to the same user's Explorer.
-    $oldPreference=$ErrorActionPreference
+    $start=[Diagnostics.ProcessStartInfo]::new($systemShell,('-NoProfile -NonInteractive -File "'+$cli+'" -Tray '+$Choice))
+    $start.UseShellExecute=$false
+    $start.CreateNoWindow=$true
+    $start.RedirectStandardOutput=$true
+    $start.RedirectStandardError=$true
+    $start.WorkingDirectory=[Environment]::SystemDirectory
+    $child=[Diagnostics.Process]::Start($start)
     try {
-        $ErrorActionPreference='Continue'
-        $result=& $systemShell -NoProfile -NonInteractive -File $cli -Tray $Choice 2>&1
-        $code=$LASTEXITCODE
-    } finally { $ErrorActionPreference=$oldPreference }
+        $stdout=$child.StandardOutput.ReadToEndAsync()
+        $stderr=$child.StandardError.ReadToEndAsync()
+        $child.WaitForExit()
+        $code=$child.ExitCode
+        $result=@($stdout.GetAwaiter().GetResult(),$stderr.GetAwaiter().GetResult())
+    } finally { $child.Dispose() }
     if ($code -eq 0) {return}
     # Preview 4/5 lost ExitCode after waiting on an unattached Process.
     # Only accept that specific false negative with positive independent

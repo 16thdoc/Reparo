@@ -121,7 +121,7 @@ try {
     Invoke-CatchUpLoop $job $false
     Assert-Case ($job.State -eq 'Waiting' -and $restartCount -eq 0) 'Declining countdown pauses for manual restart'
     $id='a'*32
-    Assert-Case ((Get-MaintenanceArguments "Reparo-CatchUp-$id") -like "*-ResumeCatchUp $id") 'Bound continuation arguments'
+    Assert-Case ((Get-MaintenanceArguments "Reparo-CatchUp-$id") -ceq "Resume $id") 'Bound continuation arguments'
     $fakeTask=[pscustomobject]@{TaskName="Reparo-CatchUp-$id";Principal=@{UserId=$sid};Description='Unrelated';Actions=@()}
     $blocked=$false
     try { Get-MaintenanceTask "Reparo-CatchUp-$id" } catch { $blocked=$_.Exception.Message -like '*different task*' }
@@ -228,10 +228,10 @@ try {
     # Exercise child launch, arguments, PID filtering and actual serialized receipts.
     # This stub is deliberately local to this scope. Never start the real updater.
     & {
-        function Start-Process {
-            param($FilePath,$ArgumentList,$WindowStyle,$WorkingDirectory,[switch]$PassThru)
-            if ($FilePath -ne 'fixture.exe' -or $ArgumentList -notlike '* -Update -LogRoot *' -or $ArgumentList -match 'AllowReboot|Force' -or $WindowStyle -ne 'Hidden') {
-                throw "Unexpected launch $ArgumentList"
+        function Start-MaintenanceWorker($Start) {
+            if ($Start.FileName -ne 'fixture.exe' -or $Start.Arguments -notlike '* -Update -LogRoot *' -or $Start.Arguments -match 'AllowReboot|Force' -or
+                !$Start.CreateNoWindow -or $Start.UseShellExecute -or $Start.WindowStyle -ne 'Hidden') {
+                throw "Unexpected launch $($Start.Arguments)"
             }
             $child=[pscustomobject]@{Id=66;ExitCode=0}
             $child|Add-Member -MemberType ScriptMethod -Name WaitForExit -Value {}
