@@ -188,7 +188,7 @@ function Initialize-ReparoHostModulePath {
 }
 Initialize-ReparoHostModulePath
 
-$script:ReparoVersion = '2.0.1.7'
+$script:ReparoVersion = '2.0.1.8'
 $script:ReparoSourcePath = $PSCommandPath
 $script:ReparoBoundParameters = $PSBoundParameters
 
@@ -326,6 +326,7 @@ function Invoke-ReparoManualCheck([string]$Controller,[bool]$AsJson) {
     if ($AsJson) { return $reply[0] }
     $result=$reply[0] | ConvertFrom-Json -ErrorAction Stop
     $label=switch -Exact ($result.installed) {
+        '2.0.0-preview.26' {'2.0.1 RC8'}
         '2.0.0-preview.25' {'2.0.1 RC7'}
         '2.0.0-preview.24' {'2.0.1 RC6'}
         '2.0.0-preview.23' {'2.0.1 RC5'}
@@ -786,6 +787,7 @@ function Get-ReparoVersionFlavor {
     # On every runtime version bump, add a fresh Quote/Source pair here instead
     # of reusing the previous version's quote.
     $versionFlavors = @{
+        '2.0.1.8' = [pscustomobject]@{ Quote = 'Stay on target.'; Source = 'Gold Five, Star Wars - A New Hope (1977)'; Art = '  |===(+)===|   Y-WING TARGETING SCOPE' }
         '2.0.1.7' = [pscustomobject]@{ Quote = 'These aren''t the droids you''re looking for.'; Source = 'Obi-Wan Kenobi, Star Wars - A New Hope (1977)'; Art = '    .---.    [o o]    ASTROMECH AND PROTOCOL DROID' }
         '2.0.1.6' = [pscustomobject]@{ Quote = 'Great, kid. Don''t get cocky.'; Source = 'Han Solo, Star Wars - A New Hope (1977)'; Art = '   __/==\__   [ + ]   FALCON GUN TURRET' }
         '2.0.1.5' = [pscustomobject]@{ Quote = 'Rebellions are built on hope.'; Source = 'Jyn Erso, Rogue One - A Star Wars Story (2016)'; Art = '  X===\(o)/===X   ROGUE ONE   X===\(o)/===X' }
@@ -962,7 +964,7 @@ if ($RemainingInclude -and $RemainingInclude.Count -gt 0 -and -not ($Search -or 
 
 function Write-ReparoVersionOutput {
     Write-Host "Reparo $script:ReparoVersion"
-    Write-Host 'Release candidate 7'
+    Write-Host 'Release candidate 8'
     Write-Host "Source: $PSCommandPath"
     $flavor = Get-ReparoVersionFlavor
     Write-Host ('  "{0}"' -f $flavor.Quote)
@@ -1310,6 +1312,8 @@ Modes:
   -Reboot,-Restart,-R  Reboot the computer after Reparo finishes. Honors -Preview.
   -Shutdown            Shut down the computer after Reparo finishes. Honors -Preview.
                         Cannot be combined with -Reboot.
+                        Save your work before locking. Explicit restart or shutdown can close
+                        your apps after Windows error 1271 if yours is the only signed-in session.
   -SignOut             Request Windows sign-out for the invoking desktop user after
                         maintenance and reporting finish. Honors -Preview; never forces apps closed.
                         Requires the same desktop account; no SYSTEM, SSH, -Headless,
@@ -3921,10 +3925,188 @@ function Test-ReparoPowerAllowed {
     } catch { return $false }
 }
 
+# Also compiled into the desktop app. Keep this source compatible with Windows
+# PowerShell 5.1. The standalone CLI only compiles it after ERROR_MACHINE_LOCKED.
+function Initialize-ReparoLockedPower {
+    if ('Reparo.Power.LockedSession' -as [type]) { return }
+    Add-Type -ErrorAction Stop -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
+
+namespace Reparo.Power {
+    public static class LockedSession {
+        private const int WTSActive = 0, WTSListen = 6, WTSSessionInfoEx = 25;
+        private const uint ForceSelf = 2, Restart = 4, PowerOff = 8;
+        private const uint TokenAdjustPrivileges = 0x20, TokenQuery = 8, PrivilegeEnabled = 2;
+        private const uint PlannedMaintenance = 0x80040001;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Session {
+            public int Id;
+            public IntPtr Station;
+            public int State;
+        }
+
+        // Prefix of WTSINFOEXW. LogonTime preserves the native union's alignment.
+        [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)]
+        private struct LevelOne {
+            public int Id, State, Flags;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst=33)] public string Station;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst=21)] public string User;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst=18)] public string Domain;
+            public long LogonTime;
+        }
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SessionInfo { public int Level; public LevelOne Data; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Luid { public uint Low; public int High; }
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Privileges { public uint Count; public Luid Id; public uint Attributes; }
+
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        [DllImport("wtsapi32.dll", ExactSpelling=true, SetLastError=true)]
+        private static extern bool WTSEnumerateSessionsW(IntPtr server, int reserved, int version, out IntPtr rows, out int count);
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        [DllImport("wtsapi32.dll", ExactSpelling=true, SetLastError=true)]
+        private static extern bool WTSQuerySessionInformationW(IntPtr server, int session, int kind, out IntPtr data, out int size);
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        [DllImport("wtsapi32.dll")]
+        private static extern void WTSFreeMemory(IntPtr data);
+        [DllImport("advapi32.dll", SetLastError=true)]
+        private static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+        [DllImport("advapi32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+        private static extern bool LookupPrivilegeValue(string system, string name, out Luid id);
+        [DllImport("advapi32.dll", SetLastError=true)]
+        private static extern bool AdjustTokenPrivileges(IntPtr token, bool disableAll, ref Privileges value,
+            int length, out Privileges previous, out int used);
+        [DllImport("kernel32.dll")]
+        private static extern bool CloseHandle(IntPtr handle);
+        [DllImport("advapi32.dll", ExactSpelling=true, CharSet=CharSet.Unicode)]
+        private static extern int InitiateShutdownW(string machine, string message, uint grace, uint flags, uint reason);
+
+        internal static bool SingleSession(int current, int[] ids, int[] states) {
+            if (current <= 0 || ids.Length != states.Length) return false;
+            bool seen = false;
+            for (int i=0; i<ids.Length; i++) {
+                // Session zero is for services. Listeners have no signed-in user.
+                if (ids[i] == 0 || states[i] == WTSListen) continue;
+                if (ids[i] != current || seen || states[i] != WTSActive) return false;
+                seen = true;
+            }
+            return seen;
+        }
+
+        internal static bool LockedOwner(int current, int level, int id, int state, int flags,
+                                         string account, string domain, string user) {
+            return current > 0 && level == 1 && current == id && state == WTSActive && flags == 0 &&
+                !String.IsNullOrWhiteSpace(domain) && !String.IsNullOrWhiteSpace(user) &&
+                String.Equals(account, domain + "\\" + user, StringComparison.OrdinalIgnoreCase);
+        }
+
+        // This probe is read-only. Refuse even disconnected secondary sessions.
+        public static void VerifySession() {
+            if (Environment.OSVersion.Version < new Version(6,2))
+                throw new InvalidOperationException("Windows cannot reliably identify a locked session.");
+            int current;
+            using (Process self = Process.GetCurrentProcess()) current = self.SessionId;
+            if (current <= 0) throw new InvalidOperationException("A signed-in desktop session is required.");
+            IntPtr rows;
+            int count;
+            if (!WTSEnumerateSessionsW(IntPtr.Zero, 0, 1, out rows, out count))
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            try {
+                int stride = Marshal.SizeOf(typeof(Session));
+                int[] ids = new int[count], states = new int[count];
+                for (int i=0; i<count; i++) {
+                    Session row = (Session)Marshal.PtrToStructure(IntPtr.Add(rows, i*stride), typeof(Session));
+                    ids[i] = row.Id;
+                    states[i] = row.State;
+                }
+                if (!SingleSession(current, ids, states))
+                    throw new InvalidOperationException("Another session is present or the current session is no longer active.");
+            } finally { WTSFreeMemory(rows); }
+
+            IntPtr data;
+            int size;
+            if (!WTSQuerySessionInformationW(IntPtr.Zero, current, WTSSessionInfoEx, out data, out size))
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            try {
+                if (data == IntPtr.Zero || size < Marshal.SizeOf(typeof(SessionInfo)))
+                    throw new InvalidOperationException("Incomplete Windows session information.");
+                SessionInfo info = (SessionInfo)Marshal.PtrToStructure(data, typeof(SessionInfo));
+                LevelOne row = info.Data;
+                using (WindowsIdentity caller = WindowsIdentity.GetCurrent()) {
+                    if (!LockedOwner(current, info.Level, row.Id, row.State, row.Flags, caller.Name, row.Domain, row.User))
+                        throw new InvalidOperationException("Cannot confirm that your own session is still locked.");
+                }
+            } finally { WTSFreeMemory(data); }
+        }
+
+        internal static uint RetryFlags(string action, int firstResult) {
+            if (firstResult != 1271) throw new InvalidOperationException("Only a locked-session refusal permits a retry.");
+            if (action == "/r") return ForceSelf | Restart;
+            if (action == "/s") return ForceSelf | PowerOff;
+            throw new ArgumentException("Unexpected power action.");
+        }
+
+        public static int Retry(string action, int firstResult) {
+            return RetryChecked(action, firstResult, VerifySession, Submit);
+        }
+
+        internal static int RetryChecked(string action, int firstResult, Action verify, Func<uint,int> submit) {
+            uint flags = RetryFlags(action, firstResult);
+            verify();
+            return submit(flags);
+        }
+
+        private static int Submit(uint flags) {
+            // Temporarily enable only the caller's existing local shutdown right.
+            // Never request SHUTDOWN_FORCE_OTHERS. Windows checks for other users
+            // again at the handoff, including anyone who just signed in.
+            Privileges requested = new Privileges { Count=1, Attributes=PrivilegeEnabled };
+            if (!LookupPrivilegeValue(null, "SeShutdownPrivilege", out requested.Id))
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            IntPtr token;
+            using (Process self = Process.GetCurrentProcess()) {
+                if (!OpenProcessToken(self.Handle, TokenAdjustPrivileges | TokenQuery, out token))
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+            }
+            try {
+                int bytes = Marshal.SizeOf(typeof(Privileges)), used;
+                Privileges previous;
+                bool ok = AdjustTokenPrivileges(token, false, ref requested, bytes, out previous, out used);
+                int error = Marshal.GetLastWin32Error();
+                if (!ok || error != 0) throw new Win32Exception(error);
+                try {
+                    return InitiateShutdownW(null, "Reparo maintenance completed.", 0, flags, PlannedMaintenance);
+                } finally {
+                    if (previous.Count != 0) {
+                        Privileges unused;
+                        if (!AdjustTokenPrivileges(token, false, ref previous, bytes, out unused, out used) ||
+                            Marshal.GetLastWin32Error() != 0)
+                            throw new InvalidOperationException("Unable to restore the shutdown privilege after the request.");
+                    }
+                }
+            } finally { CloseHandle(token); }
+        }
+    }
+}
+'@
+}
+
 function Invoke-ReparoPowerCountdown {
     param([ValidateSet('/r','/s')][string]$Action)
     # Windows implicitly forces app closure with a positive shutdown timeout.
     # Keep the grace period here and recheck installers before the handoff.
+    # -AllowReboot can set $ForceReboot after a pending restart was detected.
+    # Only the original, explicitly bound switch can authorize forced closure.
+    $requested=if ($Action -eq '/r') { 'ForceReboot' } else { 'ForceShutdown' }
+    $explicit=$script:ReparoBoundParameters.ContainsKey($requested) -and [bool]$script:ReparoBoundParameters[$requested]
+    if ($explicit) { Write-Info 'Save your work. If locked, this action can close your apps and discard unsaved changes.' }
     if (Test-ReparoInteractiveSkip) { Write-Info 'Press Esc to cancel the power action.' }
     for ($second=0; $second -lt 30; $second++) {
         if (Read-ReparoSkipKey) { Write-ReparoLog '[POWER] Cancelled with Esc.'; Write-Info 'Power action cancelled.'; return }
@@ -3932,9 +4114,34 @@ function Invoke-ReparoPowerCountdown {
     }
     if (Read-ReparoSkipKey) { Write-ReparoLog '[POWER] Cancelled with Esc.'; Write-Info 'Power action cancelled.'; return }
     if (!(Test-ReparoPowerAllowed)) { Write-ReparoLog '[POWER] Final check declined the power action.'; return }
+    $PSNativeCommandUseErrorActionPreference=$false # Inspect the native result even in strict PowerShell 7 sessions.
     & (Join-Path ([Environment]::SystemDirectory) 'shutdown.exe') $Action /t 0 /c "Reparo maintenance completed." /d p:4:1 | Out-Null
-    if ($LASTEXITCODE -ne 0) {
-        $code=$LASTEXITCODE
+    $code=$LASTEXITCODE
+    if ($explicit -and $code -eq 1271) {
+        Write-ReparoLog "[POWER] Windows returned 1271 for $Action. Checking the locked session."
+        try {
+            Initialize-ReparoLockedPower
+            if (!(Test-ReparoPowerAllowed)) {
+                Write-ReparoLog '[POWER] Locked retry skipped. Final checks no longer passed.'
+                $script:ReparoPowerFailed=$true
+                return
+            }
+            if (Read-ReparoSkipKey) {
+                Write-ReparoLog '[POWER] Locked retry cancelled with Esc.'
+                Write-Info 'Power action cancelled.'
+                return
+            }
+            $code=[Reparo.Power.LockedSession]::Retry($Action,$code)
+            if ($code -eq 0) { Write-ReparoLog "[POWER] Windows accepted the locked-session retry for $Action." }
+        } catch {
+            $reason=$_.Exception.GetBaseException().Message
+            Write-Warning "Locked power action stopped (1271). $reason"
+            Write-ReparoLog "[POWER] Locked power action stopped (1271). $reason"
+            $script:ReparoPowerFailed=$true
+            return
+        }
+    }
+    if ($code -ne 0) {
         Write-Warning "Windows declined the power action (exit $code)."
         Write-ReparoLog "[POWER] Windows declined the power action (exit $code)."
         $script:ReparoPowerFailed=$true

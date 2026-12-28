@@ -29,12 +29,12 @@ internal sealed partial class Host
     {
         var popup=new ContextMenu {PlacementTarget=window.PlanButton};
         int index=5;
-        void Add(string title,Action click)
+        void Add(string title,Action click,string? tip=null)
         {
-            var item=new MenuItem {Header=title};
+            var item=new MenuItem {Header=title,ToolTip=tip};
             item.Click+=(_,_)=>click();
             popup.Items.Add(item);
-            menu.Items.Insert(index++,new Forms.ToolStripMenuItem(title,null,(_,_)=>click()));
+            menu.Items.Insert(index++,new Forms.ToolStripMenuItem(title,null,(_,_)=>click()){ToolTipText=tip});
         }
         void StartAll(Finish after)
         {
@@ -43,8 +43,8 @@ internal sealed partial class Host
         }
         if(OncePlan.Workstation)
         {
-            Add("Update and restart",()=>StartAll(Finish.Restart));
-            Add("Update and shut down",()=>StartAll(Finish.Shutdown));
+            Add("Update and restart",()=>StartAll(Finish.Restart),LockWarning);
+            Add("Update and shut down",()=>StartAll(Finish.Shutdown),LockWarning);
         }
         Add("Schedule an update…",()=>_=EditPlan());
         menu.Items.Insert(index++,nextMenu);
@@ -61,6 +61,7 @@ internal sealed partial class Host
         window.CancelNext.Click+=(_,_)=>_=CancelPlan();
     }
 
+    internal const string LockWarning="Save work before locking. Reparo may close your apps and discard unsaved changes.";
     private void DisplayTiming(string countdown="")
     {
         var before=timingHint;
@@ -70,6 +71,7 @@ internal sealed partial class Host
             $"{p.Run.Target} {(p.Run.Force?"· Force ":"")}· {p.Remaining(DateTimeOffset.UtcNow)}":"";
         window.NextPanel.Visibility=timingHint.Length==0?Visibility.Collapsed:Visibility.Visible;
         window.NextText.Text=timingHint;
+        window.NextText.ToolTip=pendingAction is Finish.Restart or Finish.Shutdown?LockWarning:null;
         window.PlanActions.Visibility=power?Visibility.Collapsed:Visibility.Visible;
         window.CancelNext.Content=power?"Cancel power action":"Cancel";
         window.CancelNext.IsEnabled=power?!cancelPower:!managingPlan;
@@ -182,6 +184,31 @@ internal sealed partial class Host
         } catch { return true; }
     }
 
+    // Accept only a normal request at first. A pending-reboot preference is never
+    // permission to force closure, even if the same Windows error is returned.
+    internal static async Task DispatchPower(Finish after,Func<string,Task<int>> request,
+        Func<Task<bool>> stillAllowed,Func<string,int,int> retry,Action<string> report)
+    {
+        if(after is not (Finish.IfPending or Finish.Restart or Finish.Shutdown))return;
+        string command=after==Finish.Shutdown?"/s":"/r";
+        int code=await request(command);
+        if(code==0)return;
+        if(code!=1271 || after is not (Finish.Restart or Finish.Shutdown)){
+            report($"Windows refused the power action ({code}).");
+            return;
+        }
+        report("Windows returned 1271. Checking the locked session.");
+        if(!await stillAllowed()){
+            report("Locked retry skipped. Cancelled or final checks no longer passed.");
+            return;
+        }
+        try {
+            int result=retry(command,code);
+            report(result==0?"Windows accepted the locked-session retry.":
+                $"Windows refused the locked-session retry ({result}).");
+        } catch(Exception e){report("Locked power action stopped (1271). "+e.Message);}
+    }
+
     private async Task FinishRun(Finish after,string? file)
     {
         void Report(string message){
@@ -195,7 +222,8 @@ internal sealed partial class Host
         }
         var run=file==null?null:RunDetails.Read(file);
         if(cancelPower || leaving){Report("Power action cancelled.");return;}
-        bool complete=run?.Terminal==true && File.Exists(file) && Journal.Report(file!)!="No final report in this log.";
+        bool Completed(RunDetails? details)=>details?.Terminal==true && File.Exists(file) && Journal.Report(file!)!="No final report in this log.";
+        bool complete=Completed(run);
         bool? pending=run?.InstallerRestart==true || run?.Restart is "new" or "pre-existing"?true:Engine.Restart();
         if(!OncePlan.ShouldFinish(after,OncePlan.Workstation,pending,complete)){
             Report(!complete?"No power action. Update completion could not be verified.":
@@ -219,7 +247,8 @@ internal sealed partial class Host
                 if(!tray.Visible && (DialogOpen || !window.IsEnabled || !window.IsVisible || window.WindowState==WindowState.Minimized)){
                     Report("Power action cancelled. Countdown unavailable.");return;
                 }
-                DisplayTiming($"{action} in {left}s · Save your work");
+                DisplayTiming($"{action} in {left}s · "+(after is Finish.Restart or Finish.Shutdown?
+                    "Save work. Apps may close while locked.":"Save your work"));
                 await Task.Delay(1000);
             }
             if(cancelPower || leaving || await Task.Run(Installing) || !OncePlan.Workstation || cancelPower || leaving){
@@ -227,11 +256,16 @@ internal sealed partial class Host
                 return;
             }
             Report(action+" requested after results were saved.");
-            using var power=Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"shutdown.exe"),
-                after==Finish.Shutdown?"/s /t 0":"/r /t 0"){UseShellExecute=false,CreateNoWindow=true});
-            if(power==null)throw new IOException("Windows could not start the requested power action.");
-            await power.WaitForExitAsync();
-            if(power.ExitCode!=0)Report($"Windows refused the power action ({power.ExitCode}).");
+            await DispatchPower(after,async command=>{
+                using var power=Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"shutdown.exe"),
+                    command+" /t 0"){UseShellExecute=false,CreateNoWindow=true});
+                if(power==null)throw new IOException("Windows could not start the requested power action.");
+                await power.WaitForExitAsync();
+                return power.ExitCode;
+            },async ()=>{
+                if(cancelPower || leaving || file==null || await Task.Run(Installing))return false;
+                return OncePlan.Workstation && Completed(RunDetails.Read(file)) && !cancelPower && !leaving;
+            },Reparo.Power.LockedSession.Retry,Report);
         } catch(Exception e){Report("Power action failed. "+e.Message);}
         finally {counting=false;DisplayTiming();}
     }

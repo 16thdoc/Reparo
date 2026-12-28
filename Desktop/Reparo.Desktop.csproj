@@ -6,15 +6,23 @@
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <Version>2.0.0-preview.25</Version>
-    <FileVersion>2.0.1.7</FileVersion>
+    <Version>2.0.0-preview.26</Version>
+    <FileVersion>2.0.1.8</FileVersion>
     <AssemblyName>Reparo.Desktop</AssemblyName>
     <RootNamespace>Reparo.Desktop</RootNamespace>
     <ApplicationIcon>Artwork/Reparo.ico</ApplicationIcon>
     <AssemblyTitle>Reparo</AssemblyTitle>
     <Product>Reparo</Product>
+    <PowerSource>$(BaseIntermediateOutputPath)$(Configuration)/$(TargetFramework)/$(RuntimeIdentifier)/LockedSession.g.cs</PowerSource>
+    <PowerShellExe Condition="'$(OS)' == 'Windows_NT'">$(SystemRoot)\System32\WindowsPowerShell\v1.0\powershell.exe</PowerShellExe>
+    <PowerShellExe Condition="'$(OS)' != 'Windows_NT'">pwsh</PowerShellExe>
   </PropertyGroup>
+  <Target Name="ExtractLockedPower" BeforeTargets="PrepareForBuild"
+          Inputs="../Reparo.ps1;ExtractLockedPower.ps1" Outputs="$(PowerSource)">
+    <Exec Command="&quot;$(PowerShellExe)&quot; -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)/ExtractLockedPower.ps1&quot; -OutputFile &quot;$(PowerSource)&quot;" />
+  </Target>
   <ItemGroup>
+    <Compile Include="$(PowerSource)" />
     <Resource Include="Artwork/Reparo.png" />
     <None Update="Route.ps1" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../deploy/DesktopPreview/Update-ReparoPreview.ps1" Link="Update-ReparoPreview.ps1" CopyToOutputDirectory="PreserveNewest" />

@@ -13,7 +13,10 @@ foreach($f in 'Test-ReparoTerminalReceipt','Invoke-ReparoPowerCountdown') {
         $target="& (Join-Path ([Environment]::SystemDirectory) 'shutdown.exe')"
         if(!$body.Contains($target)){throw 'Review countdown fixture isolation'}
         $body=$body.Replace($target,'Invoke-FixtureRequest')
-        if($body -match 'shutdown\.exe|Start-Process|Restart-Computer|Stop-Computer'){throw 'Unsafe countdown fixture'}
+        $target='[Reparo.Power.LockedSession]::Retry($Action,$code)'
+        if(!$body.Contains($target)){throw 'Review locked-session fixture isolation'}
+        $body=$body.Replace($target,'(Invoke-FixtureRetry $Action $code)')
+        if($body -match 'shutdown\.exe|Start-Process|Restart-Computer|Stop-Computer|Reparo\.Power|InitiateShutdown|Add-Type'){throw 'Unsafe countdown fixture'}
     }
     . ([scriptblock]::Create($body))
 }
@@ -38,20 +41,57 @@ Assert-Power (!(Test-ReparoTerminalReceipt $view)) 'In-progress pass cannot requ
 function Start-Sleep {param($Seconds) $script:elapsed+=$Seconds}
 function Test-ReparoInteractiveSkip {return $true}
 function Write-Info {}
-function Write-ReparoLog {}
+function Write-ReparoLog { $script:log+=($args -join ' ') }
 function Read-ReparoSkipKey {return $script:elapsed -eq $script:cancelAt}
 function Test-ReparoPowerAllowed {return !$script:busy}
-function Invoke-FixtureRequest { $script:requests+=($args -join ' '); $script:LASTEXITCODE=0 }
+function Invoke-FixtureRequest {
+    $script:requests+=($args -join ' ')
+    $script:LASTEXITCODE=$script:normal
+}
+function Initialize-ReparoLockedPower {
+    $script:checks++
+    if($case -eq 'activity'){ $script:busy=$true }
+    if($case -eq 'cancelRetry'){ $script:cancelAt=30 }
+    if($case -eq 'compileError'){ throw 'Helper unavailable' }
+}
+function Invoke-FixtureRetry($Action,$Code) {
+    $script:attempts+="$Action $Code"
+    if($case -eq 'shared'){throw 'Another session is present'}
+    if($case -eq 'repeat'){return 1271}
+    if($case -eq 'retryDenied'){return 5}
+    return 0
+}
 foreach($mode in '/r','/s'){
-    foreach($case in 'approved','cancel','lastSecond','busy') {
+    foreach($case in 'approved','cancel','lastSecond','busy','denied','locked','shared','repeat','activity','cancelRetry','compileError','retryDenied','pending','disabled','other') {
+        $key=if($mode -eq '/r'){'ForceReboot'}else{'ForceShutdown'}
+        $script:ReparoBoundParameters=@{}
+        if($case -eq 'pending'){ $script:ReparoBoundParameters.AllowReboot=$true }
+        elseif($case -eq 'other'){ $script:ReparoBoundParameters=@{ForceReboot=$true;ForceShutdown=$true};$script:ReparoBoundParameters.Remove($key) }
+        else{ $script:ReparoBoundParameters[$key]=($case -ne 'disabled') }
         $script:elapsed=0
         $script:requests=@()
+        $script:attempts=@()
+        $script:checks=0
+        $script:log=@()
+        $script:ReparoPowerFailed=$false
+        $script:normal=switch($case){approved{0} denied{5} default{1271}}
         $script:cancelAt=switch($case){cancel{3} lastSecond{30} default{-1}}
         $script:busy=$case -eq 'busy'
-        Invoke-ReparoPowerCountdown -Action $mode
+        Invoke-ReparoPowerCountdown -Action $mode -WarningAction SilentlyContinue
         if($case -eq 'approved') {
             Assert-Power ($script:elapsed -eq 30 -and $script:requests.Count -eq 1 -and
-                $script:requests[0] -like "$mode /t 0 *" -and $script:requests[0] -notmatch '/f') "Non-forcing $mode after 30 seconds"
-        } else { Assert-Power (!$script:requests.Count) "No $mode request for $case" }
+                $script:requests[0] -like "$mode /t 0 *" -and $script:requests[0] -notmatch '/f' -and
+                !$script:checks -and !$script:attempts.Count -and !$script:ReparoPowerFailed) "Non-forcing $mode after 30 seconds"
+        } elseif($case -in 'cancel','lastSecond','busy') {
+            Assert-Power (!$script:requests.Count -and !$script:checks -and !$script:attempts.Count) "No $mode request for $case"
+        } else {
+            $retry=$case -in 'locked','shared','repeat','retryDenied'
+            $failed=$case -notin 'locked','cancelRetry'
+            Assert-Power ($script:requests.Count -eq 1 -and $script:requests[0] -like "$mode /t 0 *" -and
+                $script:requests[0] -notmatch '/f' -and $script:elapsed -eq 30 -and
+                $script:checks -eq [int]($case -notin 'denied','pending','disabled','other') -and
+                $script:attempts.Count -eq [int]$retry -and (!$retry -or $script:attempts[0] -eq "$mode 1271") -and
+                $script:ReparoPowerFailed -eq $failed -and ($script:log -match "$script:normal")) "Guarded $mode handoff for $case"
+        }
     }
 }

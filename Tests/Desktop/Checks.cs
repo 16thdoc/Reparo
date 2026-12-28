@@ -51,15 +51,15 @@ internal static class Checks
         var window = new Dashboard();
         string Offer(string state,string version)=>System.Text.Json.JsonSerializer.Serialize(new {
             channel="desktop-edge",installed=DesktopOffer.Version,available="2.0.0-preview."+version,state,approval=new string('A',64)});
-        string offered=Offer("Available","26");
+        string offered=Offer("Available","27");
         var newer=DesktopOffer.Parse(offered,DesktopOffer.Version);
-        var same=DesktopOffer.Parse(Offer("Current","25"),DesktopOffer.Version);
+        var same=DesktopOffer.Parse(Offer("Current","26"),DesktopOffer.Version);
         var older=DesktopOffer.Parse(Offer("Ahead","7"),DesktopOffer.Version);
         Expect(newer.CanInstall && !same.CanInstall && !older.CanInstall,"desktop offer uses numeric order and never downgrades");
         foreach(string invalidOffer in new[]{offered.Replace("desktop-edge","stable"),Offer("Available","7"),
-            Offer("Current","26"),Offer("Available","018"),Offer("Available","65536"),
+            Offer("Current","27"),Offer("Available","018"),Offer("Available","65536"),
             offered.Replace(new string('A',64),"file.exe"),offered.Replace("}",",\"path\":\"bad\"}"),
-            offered.Replace("preview.25","preview.24")})
+            offered.Replace("preview.26","preview.25")})
         {
             bool rejected=false;
             try { DesktopOffer.Parse(invalidOffer,DesktopOffer.Version); } catch(InvalidDataException) { rejected=true; }
@@ -103,7 +103,13 @@ internal static class Checks
         var plannerPng=new PngBitmapEncoder();
         plannerPng.Frames.Add(BitmapFrame.Create(plannerShot));
         using(var image=File.Create(Path.Combine(Path.GetDirectoryName(args[0])!,"planner.png"))) plannerPng.Save(image);
+        foreach(var finish in Enum.GetValues<Finish>()){
+            planner.Power.SelectedIndex=(int)finish;
+            Expect(planner.Details.Text.Contains(Host.LockWarning)==(finish is Finish.Restart or Finish.Shutdown),
+                $"planner discloses locked closure for explicit actions only ({finish})");
+        }
         planner.Close();
+        LockedPowerChecks.Run(Expect);
         var now=new DateTimeOffset(2026,12,21,18,0,0,TimeSpan.Zero);
         var planned=new OncePlan(Guid.NewGuid(),OncePlan.AfterDelay(now,2,15),
             new(Scope.Selected,true,Apps:["winget:Microsoft.PowerShell"]),Finish.Shutdown,true).Validate();
@@ -136,7 +142,7 @@ internal static class Checks
             !Engine.HealthDue(true,null,null,"1",null) && !Engine.HealthDue(true,null,null,null,"1"),
             "per-build health check respects all sharing opt-outs and skips repeats");
         var updateDialog=new DesktopUpdate(window);
-        Expect(window.Title=="Reparo" && updateDialog.Current.Text=="2.0.1 RC7" &&
+        Expect(window.Title=="Reparo" && updateDialog.Current.Text=="2.0.1 RC8" &&
             !window.DesktopVersion.Text.Contains("preview"),"public name and build use the file version");
         foreach (var offer in new[]{older,same,newer})
         {

@@ -1,4 +1,29 @@
-# Reparo 2.0.1 RC7
+# Reparo 2.0.1 RC8
+
+## RC8 changes
+
+- **Save work before locking.** On Windows workstations, an explicit **Update
+  and restart** or **Update and shut down** can now finish after you lock
+  the PC. The same rule covers the tray, one-time **Always restart** and
+  **Shut down** plans, and explicit CLI -Reboot and -Shutdown actions.
+- Windows can refuse a normal request with
+  [error 1271, ERROR_MACHINE_LOCKED](https://learn.microsoft.com/en-us/windows/win32/debug/system-error-codes--1000-1299-).
+  RC7 logged that exit and stopped. RC8 checks again for cancellation, completed
+  results, workstation role and installer activity. Only a 1271 refusal can
+  trigger one more request. Reparo must verify that the current desktop is
+  [still locked](https://learn.microsoft.com/en-us/windows/win32/api/wtsapi32/ns-wtsapi32-wtsinfoex_level1_w)
+  and belongs to the caller. A second session, even a disconnected one,
+  or an unknown session state prevents the retry.
+- The retry uses [InitiateShutdownW with SHUTDOWN_FORCE_SELF](https://learn.microsoft.com/en-us/windows/win32/api/winreg/nf-winreg-initiateshutdownw).
+  Windows can close the caller's apps and discard unsaved changes. Reparo
+  never requests forced closure of other users' sessions. The caller needs
+  the existing local shutdown right. The desktop logs the decision in
+  %LOCALAPPDATA%\Reparo\Desktop\power.log and the CLI uses its run log.
+  Windows accepting a request does not establish that a reboot finished.
+- Daily maintenance, **Restart if pending**, -AllowReboot, Catch Up and Linux
+  retain their existing policies. No unlock, stored password or new task is
+  needed. The Windows CLI carries the helper in the standalone script. The
+  desktop build extracts the same source without running the script.
 
 ## RC7 changes
 
@@ -54,7 +79,8 @@ The Windows CLI also checks the finished receipt and active installers before
 handing control to Windows. Press Esc in an interactive console during the
 30-second countdown to cancel. Reparo counts down locally because Windows
 [implies forced closure for a positive shutdown timeout](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/shutdown).
-The final Windows request uses a zero timeout without forced closure.
+The first request uses a zero timeout without forced closure. Only the
+explicit locked-session case described above permits a forced retry.
 
 RC6 reports incomplete WinGet and Microsoft Store inventories, including
 unexpected source, duplicate ID and truncated version rows. Only an exact,
@@ -67,11 +93,11 @@ failures and distinguishes missing optional SDK tools from broken runtimes.
 Marauder’s Map can request typed package checks from enrolled pilots by trace.
 Sensitive command text, paths and raw logs remain local.
 
-The release banner pairs the two droids with [Obi-Wan Kenobi’s line in A New Hope](https://www.starwars.com/news/25-great-star-wars-a-new-hope-quotes).
+The RC8 banner pairs a Y-wing targeting scope with [Gold Five’s line in A New Hope](https://www.starwars.com/news/15-star-wars-quotes-to-use-in-everyday-life).
 
 Windows desktop automation, WinGet validation and the maintenance service
 are Windows-only. Native Linux keeps its existing package manager, service,
-and power policies. Both runners share the RC7 identity and banner.
+and power policies. Both runners share the RC8 identity and banner.
 
 ## Verified app updates
 
@@ -148,7 +174,7 @@ With sharing enabled, the first normal launch of each installed build sends a
 health check. Its evidence value covers the maintenance service at that time.
 Complete means running, degraded means registered but not running, and
 unavailable means the status could not be read. The preview field identifies
-the compatibility build number (25 for RC7). The reported engine version is 2.0.1.7. A health check
+the compatibility build number (26 for RC8). The reported engine version is 2.0.1.8. A health check
 does not prove that an update succeeded. Raw MSI and startup logs stay local.
 The optional Windows Reparo.Map module provides the private management
 console. Run `mmap -Help` for offline help or `lumos mmap` in CyberShell.
@@ -161,8 +187,8 @@ npm script policy and active consumers.
 
 
 Reparo for Windows provides one CLI and an optional WPF app. In a fresh
-terminal, `reparo -v` and `reparo2 -Version` identify the same 2.0.1.7 engine,
-release candidate 7. The second spelling remains a compatibility alias. Older
+terminal, `reparo -v` and `reparo2 -Version` identify the same 2.0.1.8 engine,
+release candidate 8. The second spelling remains a compatibility alias. Older
 open shells may need a fresh machine PATH. Use `Get-Command reparo -All` to
 check which command wins. The source line should point into Program Files.
 
@@ -296,12 +322,12 @@ attempt. If setup fails, only a verified original or approved installation
 can reopen automatically. Use the retained installer for local repair if
 verification fails.
 
-The public label is 2.0.1 RC7, Windows FileVersion and CLI are 2.0.1.7,
-and the MSI registration uses 2.0.1.7. The compatibility channel uses
-`2.0.0-preview.25` because existing updaters validate that exact grammar.
+The public label is 2.0.1 RC8, Windows FileVersion and CLI are 2.0.1.8,
+and the MSI registration uses 2.0.1.8. The compatibility channel uses
+`2.0.0-preview.26` because existing updaters validate that exact grammar.
 Internal pilot 21 used 2.0.1.3. Build 22 also handles WinGet clients that
 return a full pin list even for exact package queries. Matching or unreadable
-pins still block that operation. Use build 25 for acceptance testing.
+pins still block that operation. Use build 26 for acceptance testing.
 The setup ProductVersion must match the legacy channel version verbatim.
 Build verification checks it before generating a manual offer. Build 15 had
 an incompatible ProductVersion and must be installed directly or superseded.
@@ -564,7 +590,7 @@ and an automatic restart cannot start late.
 
 ## Installer and rollback
 
-Run Reparo-2.0.1-RC7-Setup-x64.exe on Windows x64. Close the app and
+Run Reparo-2.0.1-RC8-Setup-x64.exe on Windows x64. Close the app and
 exit the seal first. The unsigned EXE requires administrator approval, carries
 a self-contained .NET desktop app and installs its embedded MSI. A recognized
 unmanaged Preview 2 is backed up before migration. Unknown contents block

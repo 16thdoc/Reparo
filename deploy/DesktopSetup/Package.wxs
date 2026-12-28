@@ -11,7 +11,7 @@
     <Property Id="REBOOT" Value="ReallySuppress"/>
     <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable"/>
     <!-- Windows Installer compares only the first three version fields. Allow
-         RC1 through RC6 to move to RC7 build 25, but refuse to replace another build in this line. -->
+         RC1 through RC7 to move to RC8 build 26, but refuse to replace another build in this line. -->
     <Property Id="REPAROPRIORBUILD">
       <RegistrySearch Id="ExistingBuild" Root="HKLM" Key="Software\Reparo\$(Registration)" Name="Build" Type="raw" Bitness="always64"/>
     </Property>

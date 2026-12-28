@@ -67,7 +67,8 @@ internal partial class Planner : Window
         Wake.Visibility=When.SelectedIndex!=0?Visibility.Visible:Visibility.Collapsed;
         Commit.Content=When.SelectedIndex==0?"Start now":"Schedule update";
         Details.Text=(When.SelectedIndex==0?"":"Stay signed in. Wake depends on Windows settings. A missed start expires after 30 minutes. ")+
-            (Power.SelectedIndex>0?"The selected action still applies after app failures. Cancel during the 30-second countdown.":"");
+            (Power.SelectedIndex>0?"App failures still allow this action. Cancel during the 30-second countdown.":"")+
+            ((Finish)Power.SelectedIndex is Finish.Restart or Finish.Shutdown?" "+Host.LockWarning:"");
         try { Preview.Text=When.SelectedIndex==0?"Start immediately":$"Starts {StartAt():ddd, MMM d · h:mm tt}"; }
         catch(ArgumentException e){ Preview.Text=e.Message; }
     }
