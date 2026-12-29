@@ -5,7 +5,7 @@ using System.Security.Principal;
 using System.Text.RegularExpressions;
 using System.Reflection;
 
-[assembly: AssemblyFileVersion("2.0.1.8")]
+[assembly: AssemblyFileVersion("2.0.1.9")]
 [assembly: AssemblyTitle("Reparo background tasks")]
 
 // Windows subsystem. No initial console for the shell to delegate to Terminal.

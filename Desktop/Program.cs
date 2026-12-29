@@ -106,7 +106,8 @@ internal sealed partial class Host : IDisposable
     private Icon? icon;
     private int frame;
     private (string State,int Passes,int Restarts)? lastJob;
-    private bool checking,updating,failed,leaving,optionsOpen,exitWhenDone;
+    private readonly TrayStatus trayStatus=new();
+    private bool checking,updating,leaving,optionsOpen,exitWhenDone;
     private readonly DispatcherTimer progress=new() {Interval=TimeSpan.FromSeconds(2)};
     private string results="";
     private string? resultFile;
@@ -149,7 +150,8 @@ internal sealed partial class Host : IDisposable
             ()=>{ Open(); Journal.Show(window); },()=>OptionsDialog(),
             value=>Change(()=>Startup.Set(value)),()=>Change(()=>Startup.SetTray(false)),
             hours=>Change(()=>(settings with {SnoozedUntil=Preferences.Snooze(hours,DateTimeOffset.Now)}).Save()),
-            ()=>Startup.Enabled,()=>window.RestartSettings.CatchUpRequest(),()=>window.CatchUpActive);
+            ()=>Startup.Enabled,()=>window.RestartSettings.CatchUpRequest(),()=>window.CatchUpActive,
+            ()=>trayStatus.ShowAlert && !InUse && !counting && !managingPlan,ClearTrayStatus);
         ConfigureTiming();
         tray.ContextMenuStrip=menu;
         timer.Tick+=(_,_)=>_=Refresh();
@@ -157,7 +159,8 @@ internal sealed partial class Host : IDisposable
     }
 
     internal static void ConfigureMenu(Forms.ContextMenuStrip menu,Action open,Action check,Action<Request> requestUpdate,Action exit,
-        Action history,Action options,Action<bool> startup,Action disable,Action<int> snooze,Func<bool> isStartup,Func<Request> catchUp,Func<bool> active)
+        Action history,Action options,Action<bool> startup,Action disable,Action<int> snooze,Func<bool> isStartup,Func<Request> catchUp,Func<bool> active,
+        Func<bool> canClear,Action clearStatus)
     {
         menu.Items.Add("Open Reparo",null,(_,_)=>open());
         menu.Items.Add("Check now",null,(_,_)=>check());
@@ -181,6 +184,9 @@ internal sealed partial class Host : IDisposable
             quiet.DropDownItems.Add(name,null,(_,_)=>snooze(hours));
         menu.Items.Add(quiet);
         menu.Items.Add("Maintenance history",null,(_,_)=>history());
+        var clear=menu.Items.Add("Clear tray status",null,(_,_)=>{if(canClear())clearStatus();});
+        clear.ToolTipText="Dismiss the last alert. Keep history, available updates and reboot reminders.";
+        clear.Enabled=canClear();
         menu.Items.Add("Settings",null,(_,_)=>options());
         var toggle=new StartupSwitch(isStartup());
         toggle.Click+=(_,_)=>{startup(!isStartup());toggle.Value=isStartup();};
@@ -189,6 +195,7 @@ internal sealed partial class Host : IDisposable
         var leave=menu.Items.Add("Exit until next sign-in",null,(_,_)=>exit());
         menu.Items.Add("Disable system tray",null,(_,_)=>disable());
         menu.Opening+=(_,_)=>{
+            clear.Enabled=canClear();
             toggle.Value=isStartup();
             leave.Text=toggle.Value?"Exit until next sign-in":"Exit Reparo";
             bool running=active();
@@ -272,6 +279,7 @@ internal sealed partial class Host : IDisposable
         last=Filter(last,Exclusion.Read());
         window.Display(last);
         Draw();
+        SaveTrayStatus(last);
     }
     internal static Scan Filter(Scan scan,Exclusion[] rules)=>scan with {
         Apps=Array.ConvertAll(scan.Apps,p=>{
@@ -303,7 +311,7 @@ internal sealed partial class Host : IDisposable
                 if (!updating && previous!=null && !window.CatchUpActive)
                 {
                     var file=previous.Session+(File.Exists(previous.Session+"_FAILED.log")?"_FAILED.log":"_COMPLETE.log");
-                    failed=previous.Failed>0 || !File.Exists(file) || file.EndsWith("_FAILED.log") || RunDetails.Read(file)?.Status!=ActivityState.Finished;
+                    trayStatus.Record(previous.Failed>0 || !File.Exists(file) || file.EndsWith("_FAILED.log") || RunDetails.Read(file)?.Status!=ActivityState.Finished);
                     resultFile=File.Exists(file)?file:null;
                     results="Diagnostic ID    "+previous.Trace+"\n\n"+previous.Counts;
                     try { results+="\n\n"+Journal.Report(file); }
@@ -340,7 +348,7 @@ internal sealed partial class Host : IDisposable
             bool active=job?.Active==true;
             if (job?.State=="Stopped" && (window.CatchUpActive || results.Length==0))
             {
-                failed=true;
+                trayStatus.Record(true);
                 resultFile=null;
                 results=job.Summary;
                 window.Results.Visibility=Visibility.Visible;
@@ -425,17 +433,42 @@ internal sealed partial class Host : IDisposable
         Change(updated.Save);
     }
 
+    private void ClearTrayStatus()
+    {
+        trayStatus.Clear();
+        Draw();
+        SaveTrayStatus(last);
+    }
+
+    // Keep local diagnostics consistent with the badge between six-hour scans.
+    private void SaveTrayStatus(Scan? current)
+    {
+        try
+        {
+            var status=trayStatus.Describe(current);
+            Directory.CreateDirectory(Path.GetDirectoryName(StatePath)!);
+            string staging=StatePath+"."+Environment.ProcessId+".tmp";
+            File.WriteAllText(staging,JsonSerializer.Serialize(new {
+                pid=Environment.ProcessId, session=Process.GetCurrentProcess().SessionId, tray=tray.Visible, checkedAt=current?.Time,
+                apps=current?.Eligible, excluded=current?.Excluded, windows=current?.Windows,reboot=current?.Reboot,
+                issues=current?.Issues, notifyUpdates=settings.Updates,notifyReboot=settings.Reboot,
+                tooltip=status.Text, state=status.State.ToString()
+            }));
+            File.Move(staging,StatePath,true);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
     private void Draw()
     {
         if (leaving) return;
-        var state=Seal.State(last,updating || activity!=null || window.CatchUpActive,checking,failed);
-        var next=Seal.Draw(state,frame++);
+        var status=trayStatus.Describe(last,updating || activity!=null,checking,window.CatchUpActive,timingHint);
+        var next=Seal.Draw(status.State,frame++);
         tray.Icon=next;
         icon?.Dispose();
         icon=next;
-        string prefix=window.CatchUpActive?"Catch Up · ":updating || activity!=null?"Updating · ":checking?"Checking · ":failed?"Review results · ":"";
-        var text=(timingHint.Length==0?"":timingHint+"\n")+prefix+(last?.Tooltip??"Reparo · Updates and reboot unknown");
-        tray.Text=text[..Math.Min(127,text.Length)];
+        tray.Text=status.Text;
         animation.IsEnabled=updating || activity!=null || checking;
     }
 
@@ -458,28 +491,16 @@ internal sealed partial class Host : IDisposable
             window.Display(current);
             if (resultFile!=null && RunDetails.Read(resultFile) is {Rows.Length: >0} run)
                 window.Status.Text="Last run   ·   "+ResultsWindow.Summary(run.Rows)+"  "+string.Join(" ",current.Issues);
-            else if (failed) window.Status.Text="Last update needs attention. View results before retrying.  "+string.Join(" ",current.Issues);
+            else if (trayStatus.NeedsReview) window.Status.Text="Last update needs attention. View results before retrying.  "+string.Join(" ",current.Issues);
             if (tray.Visible && notice.Length>0) tray.ShowBalloonTip(8000,"Reparo",notice,Forms.ToolTipIcon.Info);
-            try
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(StatePath)!);
-                string staging=StatePath+"."+Environment.ProcessId+".tmp";
-                File.WriteAllText(staging,JsonSerializer.Serialize(new {
-                    pid=Environment.ProcessId, session=Process.GetCurrentProcess().SessionId, tray=tray.Visible, checkedAt=current.Time,
-                    apps=current.Eligible, windows=current.Windows,reboot=current.Reboot,
-                    issues=current.Issues, notifyUpdates=settings.Updates,notifyReboot=settings.Reboot,
-                    tooltip=current.Tooltip, state=Seal.State(current,false,false,failed).ToString()
-                }));
-                File.Move(staging,StatePath,true);
-            }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            SaveTrayStatus(current);
         }
         catch(Exception error)
         {
             DiagnosticLog.Current.Record(ActivityKind.Scan,ActivityState.Failed,clock,error:error,trace:trace);
             last=null;
             window.Display(new Scan([],null,null,["Check failed. Update and restart status unknown."],DateTime.Now));
+            SaveTrayStatus(null);
         }
         finally {
             checking=false;
@@ -525,7 +546,7 @@ internal sealed partial class Host : IDisposable
             DisplayTiming();
             Draw();
             var outcome=await Engine.Run(request,trace);
-            failed=!outcome.Success;
+            trayStatus.Record(!outcome.Success);
             DiagnosticLog.Current.Record(ActivityKind.Update,outcome.Status,clock,request:request,trace:trace);
             window.Results.Content="View results";
             resultFile=outcome.File;
@@ -538,7 +559,7 @@ internal sealed partial class Host : IDisposable
             DiagnosticLog.Current.Record(ActivityKind.Update,ActivityState.Failed,clock,request:request,error:error,trace:trace);
             resultFile=null;
             results=error.Message;
-            failed=true;
+            trayStatus.Record(true);
         }
         finally
         {
@@ -548,7 +569,7 @@ internal sealed partial class Host : IDisposable
             activity=null;
             window.ShowActivity(null);
             window.Results.Visibility=results.Length>0?Visibility.Visible:Visibility.Collapsed;
-            window.SetBusy(false,failed ? "Review the last update results before retrying." : "Ready");
+            window.SetBusy(false,trayStatus.NeedsReview ? "Review the last update results before retrying." : "Ready");
             Draw();
             PollJob();
             if (exitWhenDone || (!tray.Visible && !window.IsVisible)) Exit();

@@ -340,7 +340,7 @@ internal static class Engine
     internal static ActivityState ClassifyUpdate(RunDetails? details,bool selected,bool restartSkipped,bool complete)
     {
         if(!complete || details is null || details.Status==ActivityState.Failed) return ActivityState.Failed;
-        if(restartSkipped || (selected && details.Rows.Any(row=>row.Group=="Skipped"))) return ActivityState.Partial;
+        if(restartSkipped || (selected && details.Rows.Any(row=>row.Group=="Skipped" && !row.IsExcluded))) return ActivityState.Partial;
         return details.Status;
     }
 

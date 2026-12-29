@@ -20,6 +20,18 @@ internal record PatchState(string Label,string Reason="",int Attempts=0,string? 
 
 internal record PatchRow(string Group,string Name,string Id,string Method,string Installed,string Available,string Reason)
 {
+    // Earlier receipts had only a reason. Recognize the specific Reparo messages,
+    // never a general substring such as "lock" that could describe an installer.
+    internal bool? PolicySkip {get;init;}
+    internal bool IsExcluded=>Group=="Skipped" && (PolicySkip??(
+        Reason is "Version locked." or "Reparo version lock configured" or "version lock" or
+            "protected from Reparo-managed updates" or "Skipped once by your Reparo preference." or
+            "Automatic updates disabled for this app." or "ScanSnap is excluded from Reparo-managed updates." or
+            "Hytale Launcher updates invoke an interactive uninstall prompt and are excluded from unattended maintenance." ||
+        (Known(Available) && Reason==$"Ignored version {Available}.") ||
+        (Reason.StartsWith("Version locked to ",StringComparison.Ordinal) &&
+            (Reason.EndsWith(". Unlock in Reparo to update.",StringComparison.Ordinal) ||
+             Reason.EndsWith(". Review the changed version before unlocking.",StringComparison.Ordinal)))));
     internal string Source=>Method.ToLowerInvariant() switch {
         "winget/msstore" or "msstore" or "microsoft store"=>"msstore", _=>Method.ToLowerInvariant() };
     internal string Identity=>Source=="scoop" ? Name : Id;
@@ -33,6 +45,7 @@ internal record PatchRow(string Group,string Name,string Id,string Method,string
     public PatchState State {
         get {
             if(Group=="Updated") return new("Updated");
+            if(IsExcluded) return new("Excluded",Reason);
             if(Group=="Pending" && Has("Application restart required")) return new("Restart app",Reason);
             if(Group=="Pending" && Has("Installed version unverified")) return new("Check again",Reason);
             if(Group=="Skipped" && Has("optional executable absent")) return new("Unavailable","Optional tool unavailable in this session.");
@@ -55,7 +68,6 @@ internal record PatchRow(string Group,string Name,string Id,string Method,string
                     ?"The Beszel agent is running. Schedule service downtime before retrying."
                     :"Files are in use. Save work and close the app before retrying.");
             if(Has("Runtime host protected")) return new("Blocked","Reparo protects this runtime during selected updates.");
-            if(Has("version locked")) return new("Excluded",Reason);
             if(Has("blocked") || Has("administrator privileges required") || Has("access denied")) return new("Blocked",Reason);
             return new(Group switch {"Failed"=>"Error","Skipped"=>"Skipped",_=>"Pending"},Reason);
         }
@@ -117,7 +129,9 @@ internal record RunDetails(PatchRow[] Rows,string[] Notes,string Restart,Activit
                     if(row.ValueKind!=JsonValueKind.Object) continue;
                     string Field(string key)=>row.TryGetProperty(key,out var v) && v.ValueKind==JsonValueKind.String ? v.GetString()!.Trim() : "";
                     if(Field("Method")=="wsl/apt" && Field("Reason").StartsWith("apt commands succeeded",StringComparison.OrdinalIgnoreCase)) continue;
-                    rows.Add(new(group,Field("Software"),Field("PackageId"),Field("Method"),Field("CurrentVersion"),Field("Version"),Field("Reason")));
+                    rows.Add(new(group,Field("Software"),Field("PackageId"),Field("Method"),Field("CurrentVersion"),Field("Version"),Field("Reason")){
+                        PolicySkip=row.TryGetProperty("Excluded",out var excluded)?excluded.ValueKind==JsonValueKind.True:null
+                    });
                 }
             }
             if(root.TryGetProperty("records",out var raw) && raw.ValueKind==JsonValueKind.Object)
@@ -214,9 +228,11 @@ internal static class PatchHistory
                 bool Match(PatchRow row)=>PatchRow.Known(row.Installed) && PatchRow.Known(row.Available) &&
                     row.Installed==p.Installed && row.Available==p.Available;
                 var (last,file)=records[0];
-                if(Match(last))
+                // A consumed skip-once or removed rule should not mark a new scan
+                // excluded. Only the active rules apply to current offers.
+                if(Match(last) && !last.IsExcluded)
                 {
-                    int attempts=records.TakeWhile(r=>Match(r.Row) && r.Row.Group!="Updated").Count();
+                    int attempts=records.TakeWhile(r=>Match(r.Row) && !r.Row.IsExcluded && r.Row.Group!="Updated").Count();
                     state=last.Group=="Updated"
                         ?new("Check again","The same version is still offered after a reported update. Verify the installed version.",0,file)
                         :last.State with {Attempts=attempts,Report=file};

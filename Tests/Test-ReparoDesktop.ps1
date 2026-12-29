@@ -164,4 +164,36 @@ foreach ($bad in @(@{App='winget:*'},@{App='winget:A';Update=$true},@{ThirdParty
     Assert-PreviewCheck $failed 'reject mixed or malformed scope before any action'
 }
 
+# Exercise the actual preference, targeted and summary code with no package commands.
+& {
+    foreach ($name in 'Add-ReparoSummaryRecord','Add-ReparoLegacyOutcome','Select-ReparoDesktopRows','Get-ReparoProtectedPackageExclusion') {
+        $node = $ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true)
+        . ([scriptblock]::Create($node.Extent.Text))
+    }
+    function Add-ReparoOutcome {param($Backend,$Package,$Identity,$Outcome,$Reason) $script:outcomes+=$Outcome}
+    $script:ReparoSummary=@{Skipped=New-Object 'System.Collections.Generic.List[object]'}
+    $script:ReparoDesktopSkipped=@()
+    $script:ReparoConsumedRules=@()
+    $script:ReparoTargets=@()
+    $script:ReparoLockedSelections=@()
+    $script:outcomes=@()
+    $Preview=$false
+    $appRow=[pscustomobject]@{Id='Example.App';Software='Example';Source='winget';Method='winget';CurrentVersion='1';Version='2'}
+    foreach($mode in 'Always','Once','Version','Lock'){
+        $rule=[pscustomobject]@{Key='winget:Example.App';Mode=$mode;Version='2'}
+        $selected=@(Select-ReparoDesktopRows -Source winget -Rules @($rule) -Rows @($appRow))
+        Assert-PreviewCheck (!$selected.Count -and $script:ReparoSummary.Skipped[-1].Excluded -and $script:outcomes[-1] -eq 'skipped') "Neutral $mode exclusion"
+    }
+    $hytale=[pscustomobject]@{Id='HypixelStudios.Hytale';Software='Hytale Launcher';Source='winget'}
+    $null=Select-ReparoTargetUpdates -Source winget -Rows @($hytale,$appRow) -Targets @('winget:HypixelStudios.Hytale','winget:Missing.App','winget:Example.App') -ExcludedIds @('Example.App')
+    $records=$script:ReparoSummary.Skipped
+    Assert-PreviewCheck ($records.Count -eq 7 -and $records[4].Excluded -and !$records[5].Excluded -and $records[6].Excluded) 'Targeted protected and locked apps do not mask a missing offer'
+    Add-ReparoSummaryRecord -Bucket Skipped -Software Held -Method winget -Reason 'Reparo version lock configured' -Excluded
+    Add-ReparoSummaryRecord -Bucket Skipped -Software Protected -Method winget -Reason 'protected from Reparo-managed updates' -Excluded
+    Add-ReparoSummaryRecord -Bucket Skipped -Software Busy -Method winget -Reason 'installed files are in use or access was denied'
+    Assert-PreviewCheck (($script:outcomes[-3..-1] -join ',') -eq 'skipped,skipped,blocked' -and !$records[-1].Excluded) 'Real blockers survive alongside exclusions'
+    $saved=($records|ConvertTo-Json -Depth 4|ConvertFrom-Json)
+    Assert-PreviewCheck ($saved[6].Excluded -eq $true -and $saved[6].Reason -eq 'Version locked.' -and $saved[-1].Excluded -eq $false) 'Skip disposition survives the desktop report'
+}
+
 & "$PSScriptRoot\Test-ReparoInteractiveUpdates.ps1"

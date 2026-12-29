@@ -1,4 +1,23 @@
-# Reparo 2.0.1 RC8
+# Reparo 2.0.1 RC9
+
+## RC9 changes
+
+- Intentional exclusions and version locks stay in the run history with their
+  reasons. When a completed run only skipped apps by policy, the tray shows
+  current updates or reboot status, or the normal seal when nothing is due.
+  An unexpected skip during a selected update still needs attention. Failed
+  packages, blocked installers and incomplete results still count.
+- Right-click the tray icon and choose **Clear tray status** to dismiss the
+  current review alert. This removes the exclamation mark and the review text.
+  It leaves update counts, reboot reminders, partial scans, exclusions, logs
+  and notification settings intact. The action is available when an alert
+  is present and Reparo is idle. A later problem raises a new alert.
+- Windows records an Excluded flag on each summary row. Only a skipped row
+  can represent an intentional exclusion. Older desktop receipts use the
+  original Reparo reasons. Native Linux has no Windows notification area
+  and keeps its existing update, reporting and scheduling behavior.
+- The RC9 banner pairs a landspeeder with the sandtrooper’s line in
+  [the Mos Eisley checkpoint scene](https://www.starwars.com/video/move-along-move-along).
 
 ## RC8 changes
 
@@ -97,7 +116,7 @@ The RC8 banner pairs a Y-wing targeting scope with [Gold Five’s line in A New 
 
 Windows desktop automation, WinGet validation and the maintenance service
 are Windows-only. Native Linux keeps its existing package manager, service,
-and power policies. Both runners share the RC8 identity and banner.
+and power policies. Both runners share the RC9 identity and banner.
 
 ## Verified app updates
 
@@ -174,7 +193,7 @@ With sharing enabled, the first normal launch of each installed build sends a
 health check. Its evidence value covers the maintenance service at that time.
 Complete means running, degraded means registered but not running, and
 unavailable means the status could not be read. The preview field identifies
-the compatibility build number (26 for RC8). The reported engine version is 2.0.1.8. A health check
+the compatibility build number (27 for RC9). The reported engine version is 2.0.1.9. A health check
 does not prove that an update succeeded. Raw MSI and startup logs stay local.
 The optional Windows Reparo.Map module provides the private management
 console. Run `mmap -Help` for offline help or `lumos mmap` in CyberShell.
@@ -187,8 +206,8 @@ npm script policy and active consumers.
 
 
 Reparo for Windows provides one CLI and an optional WPF app. In a fresh
-terminal, `reparo -v` and `reparo2 -Version` identify the same 2.0.1.8 engine,
-release candidate 8. The second spelling remains a compatibility alias. Older
+terminal, `reparo -v` and `reparo2 -Version` identify the same 2.0.1.9 engine,
+release candidate 9. The second spelling remains a compatibility alias. Older
 open shells may need a fresh machine PATH. Use `Get-Command reparo -All` to
 check which command wins. The source line should point into Program Files.
 
@@ -322,12 +341,12 @@ attempt. If setup fails, only a verified original or approved installation
 can reopen automatically. Use the retained installer for local repair if
 verification fails.
 
-The public label is 2.0.1 RC8, Windows FileVersion and CLI are 2.0.1.8,
-and the MSI registration uses 2.0.1.8. The compatibility channel uses
-`2.0.0-preview.26` because existing updaters validate that exact grammar.
+The public label is 2.0.1 RC9, Windows FileVersion and CLI are 2.0.1.9,
+and the MSI registration uses 2.0.1.9. The compatibility channel uses
+`2.0.0-preview.27` because existing updaters validate that exact grammar.
 Internal pilot 21 used 2.0.1.3. Build 22 also handles WinGet clients that
 return a full pin list even for exact package queries. Matching or unreadable
-pins still block that operation. Use build 26 for acceptance testing.
+pins still block that operation. Use build 27 for acceptance testing.
 The setup ProductVersion must match the legacy channel version verbatim.
 Build verification checks it before generating a manual offer. Build 15 had
 an incompatible ProductVersion and must be installed directly or superseded.
@@ -590,7 +609,7 @@ and an automatic restart cannot start late.
 
 ## Installer and rollback
 
-Run Reparo-2.0.1-RC8-Setup-x64.exe on Windows x64. Close the app and
+Run Reparo-2.0.1-RC9-Setup-x64.exe on Windows x64. Close the app and
 exit the seal first. The unsigned EXE requires administrator approval, carries
 a self-contained .NET desktop app and installs its embedded MSI. A recognized
 unmanaged Preview 2 is backed up before migration. Unknown contents block

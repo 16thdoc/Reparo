@@ -7,6 +7,28 @@ namespace Reparo.Desktop;
 
 internal enum SealState { Ready, Available, Checking, Updating, Reboot, Attention, Unknown }
 
+// Acknowledging the tray affects this run's badge only. Results and the last
+// scan still belong to the dashboard, including any outstanding reboot.
+internal sealed class TrayStatus
+{
+    internal bool NeedsReview {get;private set;}
+    internal bool ShowAlert {get;private set;}
+    internal void Record(bool needsReview)=>ShowAlert=NeedsReview=needsReview;
+    internal void Clear()=>ShowAlert=false;
+
+    internal (SealState State,string Text) Describe(Scan? scan,bool updating=false,bool checking=false,
+        bool catchUp=false,string timing="")
+    {
+        var state=Seal.State(scan,updating || catchUp,checking,ShowAlert);
+        string prefix=catchUp?"Catch Up · ":state switch {
+            SealState.Updating=>"Updating · ",SealState.Checking=>"Checking · ",
+            SealState.Attention=>"Review results · ",_=>""
+        };
+        var text=(timing.Length==0?"":timing+"\n")+prefix+(scan?.Tooltip??"Reparo · Updates and reboot unknown");
+        return (state,text[..Math.Min(127,text.Length)]);
+    }
+}
+
 internal static class Seal
 {
     [DllImport("user32.dll")]

@@ -51,15 +51,15 @@ internal static class Checks
         var window = new Dashboard();
         string Offer(string state,string version)=>System.Text.Json.JsonSerializer.Serialize(new {
             channel="desktop-edge",installed=DesktopOffer.Version,available="2.0.0-preview."+version,state,approval=new string('A',64)});
-        string offered=Offer("Available","27");
+        string offered=Offer("Available","28");
         var newer=DesktopOffer.Parse(offered,DesktopOffer.Version);
-        var same=DesktopOffer.Parse(Offer("Current","26"),DesktopOffer.Version);
+        var same=DesktopOffer.Parse(Offer("Current","27"),DesktopOffer.Version);
         var older=DesktopOffer.Parse(Offer("Ahead","7"),DesktopOffer.Version);
         Expect(newer.CanInstall && !same.CanInstall && !older.CanInstall,"desktop offer uses numeric order and never downgrades");
         foreach(string invalidOffer in new[]{offered.Replace("desktop-edge","stable"),Offer("Available","7"),
-            Offer("Current","27"),Offer("Available","018"),Offer("Available","65536"),
+            Offer("Current","28"),Offer("Available","018"),Offer("Available","65536"),
             offered.Replace(new string('A',64),"file.exe"),offered.Replace("}",",\"path\":\"bad\"}"),
-            offered.Replace("preview.26","preview.25")})
+            offered.Replace("preview.27","preview.26")})
         {
             bool rejected=false;
             try { DesktopOffer.Parse(invalidOffer,DesktopOffer.Version); } catch(InvalidDataException) { rejected=true; }
@@ -110,6 +110,7 @@ internal static class Checks
         }
         planner.Close();
         LockedPowerChecks.Run(Expect);
+        TrayChecks.Run(Path.GetDirectoryName(args[0])!,Expect);
         var now=new DateTimeOffset(2026,12,21,18,0,0,TimeSpan.Zero);
         var planned=new OncePlan(Guid.NewGuid(),OncePlan.AfterDelay(now,2,15),
             new(Scope.Selected,true,Apps:["winget:Microsoft.PowerShell"]),Finish.Shutdown,true).Validate();
@@ -142,7 +143,7 @@ internal static class Checks
             !Engine.HealthDue(true,null,null,"1",null) && !Engine.HealthDue(true,null,null,null,"1"),
             "per-build health check respects all sharing opt-outs and skips repeats");
         var updateDialog=new DesktopUpdate(window);
-        Expect(window.Title=="Reparo" && updateDialog.Current.Text=="2.0.1 RC8" &&
+        Expect(window.Title=="Reparo" && updateDialog.Current.Text=="2.0.1 RC9" &&
             !window.DesktopVersion.Text.Contains("preview"),"public name and build use the file version");
         foreach (var offer in new[]{older,same,newer})
         {
@@ -186,14 +187,14 @@ internal static class Checks
             bool startup=false;
             Host.ConfigureMenu(trayMenu,()=>clicks.Add("open"),()=>clicks.Add("scan"),Record,()=>clicks.Add("exit"),
                 ()=>clicks.Add("history"),()=>clicks.Add("settings"),v=>startup=v,()=>clicks.Add("disable"),h=>clicks.Add("quiet"+h),
-                ()=>startup,()=>new(Scope.CatchUp),()=>false);
+                ()=>startup,()=>new(Scope.CatchUp),()=>false,()=>true,()=>clicks.Add("clear"));
             foreach(System.Windows.Forms.ToolStripItem item in trayMenu.Items)
                 if (item is System.Windows.Forms.ToolStripMenuItem entry) {
                     item.PerformClick();
                     foreach(System.Windows.Forms.ToolStripItem child in entry.DropDownItems) child.PerformClick();
                 }
             Expect(startup,"tray startup toggle");
-            Expect(string.Join("|",clicks)=="open|scan|-Update|-Force|-Force -AllowReboot|-CatchUp|-WindowsUpdate|-WindowsUpdate -Force|-ThirdParty|quiet1|quiet4|quiet24|quiet-1|quiet0|history|settings|exit|disable","actual tray menu click routing");
+            Expect(string.Join("|",clicks)=="open|scan|-Update|-Force|-Force -AllowReboot|-CatchUp|-WindowsUpdate|-WindowsUpdate -Force|-ThirdParty|quiet1|quiet4|quiet24|quiet-1|quiet0|history|clear|settings|exit|disable","actual tray menu click routing");
         }
         clicks.Clear();
         window.Requested+=Record;

@@ -188,7 +188,7 @@ function Initialize-ReparoHostModulePath {
 }
 Initialize-ReparoHostModulePath
 
-$script:ReparoVersion = '2.0.1.8'
+$script:ReparoVersion = '2.0.1.9'
 $script:ReparoSourcePath = $PSCommandPath
 $script:ReparoBoundParameters = $PSBoundParameters
 
@@ -326,6 +326,7 @@ function Invoke-ReparoManualCheck([string]$Controller,[bool]$AsJson) {
     if ($AsJson) { return $reply[0] }
     $result=$reply[0] | ConvertFrom-Json -ErrorAction Stop
     $label=switch -Exact ($result.installed) {
+        '2.0.0-preview.27' {'2.0.1 RC9'}
         '2.0.0-preview.26' {'2.0.1 RC8'}
         '2.0.0-preview.25' {'2.0.1 RC7'}
         '2.0.0-preview.24' {'2.0.1 RC6'}
@@ -787,6 +788,7 @@ function Get-ReparoVersionFlavor {
     # On every runtime version bump, add a fresh Quote/Source pair here instead
     # of reusing the previous version's quote.
     $versionFlavors = @{
+        '2.0.1.9' = [pscustomobject]@{ Quote = 'Move along. Move along.'; Source = 'Sandtrooper, Star Wars - A New Hope (1977)'; Art = '   ___[o]====[o]___>   MOS EISLEY LANDSPEEDER' }
         '2.0.1.8' = [pscustomobject]@{ Quote = 'Stay on target.'; Source = 'Gold Five, Star Wars - A New Hope (1977)'; Art = '  |===(+)===|   Y-WING TARGETING SCOPE' }
         '2.0.1.7' = [pscustomobject]@{ Quote = 'These aren''t the droids you''re looking for.'; Source = 'Obi-Wan Kenobi, Star Wars - A New Hope (1977)'; Art = '    .---.    [o o]    ASTROMECH AND PROTOCOL DROID' }
         '2.0.1.6' = [pscustomobject]@{ Quote = 'Great, kid. Don''t get cocky.'; Source = 'Han Solo, Star Wars - A New Hope (1977)'; Art = '   __/==\__   [ + ]   FALCON GUN TURRET' }
@@ -964,7 +966,7 @@ if ($RemainingInclude -and $RemainingInclude.Count -gt 0 -and -not ($Search -or 
 
 function Write-ReparoVersionOutput {
     Write-Host "Reparo $script:ReparoVersion"
-    Write-Host 'Release candidate 8'
+    Write-Host 'Release candidate 9'
     Write-Host "Source: $PSCommandPath"
     $flavor = Get-ReparoVersionFlavor
     Write-Host ('  "{0}"' -f $flavor.Quote)
@@ -4460,13 +4462,13 @@ function Add-ReparoOutcome {
 }
 
 function Add-ReparoLegacyOutcome {
-    param([string]$Bucket, [string]$Software, [string]$CurrentVersion, [string]$Version, [string]$Method, [string]$Reason, [string]$PackageId)
+    param([string]$Bucket, [string]$Software, [string]$CurrentVersion, [string]$Version, [string]$Method, [string]$Reason, [string]$PackageId, [switch]$Excluded)
     # The legacy Updated bucket contains advertised versions and section rows.
     # It establishes a reported command success, never an independently observed delta.
     $outcome = switch ($Bucket) { Updated { 'command-success' }; Failed { 'failed' }; Pending { 'pending' }; default { 'coverage' } }
     if ($Reason -match 'worker status:') { return }
     elseif ($Bucket -eq 'Skipped' -and $Reason -like 'No verified prompt-free user installer*') { $outcome = 'blocked' }
-    elseif ($Bucket -eq 'Skipped' -and $Reason -like 'Version locked*') { $outcome = 'skipped' }
+    elseif ($Bucket -eq 'Skipped' -and ($Excluded -or $Reason -like 'Version locked*')) { $outcome = 'skipped' }
     elseif ($Bucket -eq 'Skipped' -and $Reason -match '(?i)denied|blocked|manual|in use|cannot|could not|privilege|sudo|elevat|lock|protected|unconfirmed') { $outcome = 'blocked' }
     Add-ReparoOutcome -Backend $Method -Package $Software -Identity $PackageId -Outcome $outcome -Reason $Reason
 }
@@ -7346,7 +7348,8 @@ function Add-ReparoSummaryRecord {
         [string]$Method,
         [string]$Reason,
         [string]$PackageId,
-        [switch]$OutcomeAlreadyRecorded
+        [switch]$OutcomeAlreadyRecorded,
+        [switch]$Excluded
     )
 
     if ([string]::IsNullOrWhiteSpace($Software)) { $Software = 'Unknown' }
@@ -7355,8 +7358,10 @@ function Add-ReparoSummaryRecord {
     if ([string]::IsNullOrWhiteSpace($Method)) { $Method = '-' }
     if ([string]::IsNullOrWhiteSpace($Reason)) { $Reason = '-' }
 
+    # A policy skip differs from a locked file or an unverified installer.
+    $policySkip = $Bucket -eq 'Skipped' -and ($Excluded -or $Reason -eq 'Version locked.')
     if (-not $OutcomeAlreadyRecorded -and (Get-Command Add-ReparoLegacyOutcome -ErrorAction SilentlyContinue)) {
-        Add-ReparoLegacyOutcome -Bucket $Bucket -Software $Software -CurrentVersion $CurrentVersion -Version $Version -Method $Method -Reason $Reason -PackageId $PackageId
+        Add-ReparoLegacyOutcome -Bucket $Bucket -Excluded:$policySkip -Software $Software -CurrentVersion $CurrentVersion -Version $Version -Method $Method -Reason $Reason -PackageId $PackageId
     }
     # Summary aggregation is idempotent even when per-package receipts are replayed.
     foreach ($existing in $script:ReparoSummary[$Bucket]) {
@@ -7364,6 +7369,7 @@ function Add-ReparoSummaryRecord {
     }
     [void]$script:ReparoSummary[$Bucket].Add([pscustomobject]@{
         PackageId      = $PackageId
+        Excluded       = $policySkip
         Software       = $Software
         CurrentVersion = $CurrentVersion
         Version        = $Version
@@ -7565,7 +7571,7 @@ function Select-ReparoDesktopRows {
             }
             default { throw 'Unknown exclusion. Review Reparo settings.' }
         }
-        Add-ReparoSummaryRecord -Bucket Skipped -Software $row.Software -CurrentVersion $row.CurrentVersion -Version $row.Version -Method $row.Method -PackageId $row.Id -Reason $why
+        Add-ReparoSummaryRecord -Bucket Skipped -Software $row.Software -CurrentVersion $row.CurrentVersion -Version $row.Version -Method $row.Method -PackageId $row.Id -Reason $why -Excluded
         if ($Source -eq 'winget') { $script:ReparoDesktopSkipped += $row.Id }
         if ($Explicit) { $script:ReparoLockedSelections += @($key) }
         if ($match[0].Mode -eq 'Once' -and -not $Preview) { $script:ReparoConsumedRules += $key }
@@ -7644,6 +7650,7 @@ function Select-ReparoTargetUpdates {
         $id = $pair[1]
         if ($target -in (Get-Variable -Scope Script -Name ReparoLockedSelections -ValueOnly -ErrorAction SilentlyContinue)) { continue }
         $found = @($Rows | Where-Object { $_.Id -ieq $id -and (-not $_.Source -or $_.Source -eq $Source) })
+        $excluded = $null
         $reason = if ($found.Count -gt 1) { 'More than one offer matched. Check the installed versions before retrying.' }
                   elseif (!$found.Count -and $Source -in (Get-Variable -Name ReparoDesktopSources -Scope Script -ValueOnly -ErrorAction SilentlyContinue)) { 'No applicable upgrade was offered by this source.' }
                   elseif (!$found.Count) { 'The source scan was incomplete. Check availability again.' }
@@ -7653,7 +7660,7 @@ function Select-ReparoTargetUpdates {
                   else { $excluded = Get-ReparoProtectedPackageExclusion -Id $id -Software $found[0].Software; if ($excluded) { $excluded.Reason } }
         if ($reason) {
             $name = if ($found.Count -eq 1) { $found[0].Software } else { $id }
-            Add-ReparoSummaryRecord -Bucket Skipped -Software $name -Version '-' -Method $method -PackageId $id -Reason $reason
+            Add-ReparoSummaryRecord -Bucket Skipped -Software $name -Version '-' -Method $method -PackageId $id -Reason $reason -Excluded:([bool]$excluded)
         } else { $found[0] }
     }
 }
@@ -11609,7 +11616,7 @@ function Invoke-ReparoCommandStep {
         foreach ($packageId in $lockedWingetPackageIds) {
             $lockedUpdate = @($pendingUpdates | Where-Object { $_.Id -ieq $packageId } | Select-Object -First 1)
             if ($lockedUpdate.Count -gt 0) {
-                Add-ReparoSummaryRecord -Bucket Skipped -Software $lockedUpdate[0].Software -CurrentVersion $lockedUpdate[0].CurrentVersion -Version $lockedUpdate[0].Version -Method $lockedUpdate[0].Method -PackageId $packageId -Reason 'Reparo version lock configured'
+                Add-ReparoSummaryRecord -Bucket Skipped -Software $lockedUpdate[0].Software -CurrentVersion $lockedUpdate[0].CurrentVersion -Version $lockedUpdate[0].Version -Method $lockedUpdate[0].Method -PackageId $packageId -Reason 'Reparo version lock configured' -Excluded
             }
         }
         $pendingUpdates = @($pendingUpdates | Where-Object { $lockedWingetPackageIds -notcontains $_.Id })
@@ -11617,7 +11624,7 @@ function Invoke-ReparoCommandStep {
         foreach ($packageId in $protectedWingetPackageIds) {
             $protectedUpdate = @($pendingUpdates | Where-Object { $_.Id -ieq $packageId } | Select-Object -First 1)
             if ($protectedUpdate.Count -gt 0) {
-                Add-ReparoSummaryRecord -Bucket Skipped -Software $protectedUpdate[0].Software -CurrentVersion $protectedUpdate[0].CurrentVersion -Version $protectedUpdate[0].Version -Method $protectedUpdate[0].Method -PackageId $packageId -Reason 'protected from Reparo-managed updates'
+                Add-ReparoSummaryRecord -Bucket Skipped -Software $protectedUpdate[0].Software -CurrentVersion $protectedUpdate[0].CurrentVersion -Version $protectedUpdate[0].Version -Method $protectedUpdate[0].Method -PackageId $packageId -Reason 'protected from Reparo-managed updates' -Excluded
             }
         }
         $pendingUpdates = @($pendingUpdates | Where-Object { $protectedWingetPackageIds -notcontains $_.Id })
@@ -11974,7 +11981,7 @@ if ((Test-ReparoSectionSelected '7Zip') -and '7zip.7zip' -notin $script:ReparoDe
     if ($sevenZipLocked.Count -gt 0) {
         Write-Skip "7-Zip is version-locked: $sevenZipWingetId"
         Write-ReparoLog "[SKIP] 7-Zip is version-locked: $sevenZipWingetId"
-        Add-ReparoSummaryRecord -Bucket Skipped -Software '7-Zip' -Version '-' -Method 'Winget' -Reason 'version lock'
+        Add-ReparoSummaryRecord -Bucket Skipped -Software '7-Zip' -Version '-' -Method 'Winget' -Reason 'version lock' -Excluded
     }
     else {
         $sevenZipCommand = Get-Command 7z -ErrorAction SilentlyContinue
